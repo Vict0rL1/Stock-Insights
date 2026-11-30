@@ -11,6 +11,15 @@ import tempfile
 # de datos real. Un test no puede tocar datos del usuario, ni para limpiar.
 _BASE_DE_TESTS = tempfile.mkdtemp(prefix="app-tests-")
 os.environ["DATABASE_PATH"] = os.path.join(_BASE_DE_TESTS, "tests.db")
+# `TestClient` llama con `Host: testserver`. Se añade aquí, solo en los tests:
+# fuera de ellos el backend solo atiende a nombres de esta máquina (A6).
+os.environ["ALLOWED_HOSTS"] = '["localhost", "127.0.0.1", "[::1]", "testserver"]'
+# Y sin correo, aunque tu .env lo tenga configurado: una variable de entorno
+# manda sobre el .env, así que ninguna pasada de la vigilancia que corra un test
+# puede mandarte un correo de verdad. Los tests del correo usan un SMTP falso.
+for _variable in ("CORREO_PARA", "CORREO_SMTP_SERVIDOR", "CORREO_SMTP_PUERTO", "CORREO_SMTP_USUARIO",
+                  "CORREO_SMTP_CONTRASENA", "CORREO_DE"):
+    os.environ[_variable] = ""
 
 import pytest  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402

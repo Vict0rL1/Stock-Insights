@@ -27,7 +27,7 @@ import json
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from app.formato import fmt_num, plural
+from app.formato import ZONA_MERCADO, fmt_fecha, fmt_num, fmt_precio, plural
 
 OPERADORES = {
     "lt": ("por debajo de", lambda precio, umbral: precio < umbral),
@@ -114,9 +114,11 @@ def evaluar(
         "precio": precio,
         "umbral": umbral,
         "motivo": (
-            f"{alerta.get('symbol')} a {fmt_num(precio)}, {etiqueta} {fmt_num(umbral)}"
+            # `fmt_precio`: con dos decimales fijos, una acción de 0,003 con la
+            # alerta en 0,004 decía «a 0,00, por debajo de 0,00» (revisión de A1).
+            f"{alerta.get('symbol')} a {fmt_precio(precio)}, {etiqueta} {fmt_precio(umbral)}"
             if cumple
-            else f"{alerta.get('symbol')} a {fmt_num(precio)}; el umbral es {fmt_num(umbral)}"
+            else f"{alerta.get('symbol')} a {fmt_precio(precio)}; el umbral es {fmt_precio(umbral)}"
         ),
         "comprobado_en": ahora.isoformat(),
     }
@@ -257,27 +259,84 @@ def ruta_de_estado(directorio: Path) -> Path:
     return Path(directorio) / NOMBRE_DE_ESTADO
 
 
+def _marca_previa(ruta: Path) -> dict:
+    try:
+        previa = json.loads(ruta.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return previa if isinstance(previa, dict) else {}
+
+
+# Lo que describe la última revisión COMPLETA. Una pasada fuera de sesión no
+# revisa nada: lo hereda de la anterior, en vez de pisarlo con ceros («0 alertas
+# revisadas» un sábado diría que no se vigila ninguna).
+_DE_LA_REVISION = ("revisadas", "total", "nuevas", "no_evaluables", "resumen_revision", "ultima_completa", "stops")
+# Lo que se arrastra hasta que una pasada traiga uno nuevo: el último correo
+# intentado y el último resumen del día.
+_ARRASTRADOS = ("ultimo_correo", "resumen_diario")
+
+
 def anotar_pasada(directorio: Path, salida: dict, ahora: datetime | None = None) -> Path:
     """Deja constancia de que el comando ha corrido. Escritura atómica.
 
     Se guarda poco a propósito: el detalle de cada alerta ya está en la base de
-    datos. Esto solo responde «¿alguien está mirando?».
+    datos. Esto solo responde «¿alguien está mirando?», y desde la vigilancia por
+    correo también «¿llegan los avisos?»: si el correo está configurado (sin
+    secretos: solo qué variables faltan) y qué pasó con el último que se intentó.
+
+    `completa` (por defecto, sí): si la pasada revisó de verdad o solo pasó fuera
+    de sesión; la pantalla dice cuál fue la última completa.
     """
     ahora = ahora or datetime.now(timezone.utc)
     ruta = ruta_de_estado(directorio)
     ruta.parent.mkdir(parents=True, exist_ok=True)
+    previa = _marca_previa(ruta)
+    completa = salida.get("completa", True)
     marca = {
         "cuando": ahora.isoformat(),
-        "revisadas": salida.get("revisadas", 0),
-        "total": salida.get("total", 0),
-        "nuevas": len(salida.get("nuevas") or []),
-        "no_evaluables": len(salida.get("no_evaluables") or []),
+        "completa": completa,
         "resumen": salida.get("resumen", ""),
     }
+    if completa:
+        marca.update({
+            "revisadas": salida.get("revisadas", 0),
+            "total": salida.get("total", 0),
+            "nuevas": len(salida.get("nuevas") or []),
+            "no_evaluables": len(salida.get("no_evaluables") or []),
+            "resumen_revision": salida.get("resumen", ""),
+            "ultima_completa": ahora.isoformat(),
+            "stops": salida.get("stops"),
+        })
+    else:
+        marca.update({k: previa.get(k) for k in _DE_LA_REVISION})
+        if salida.get("stops") is not None:  # repasó los stops para el resumen
+            marca["stops"] = salida["stops"]
+    if "correo" in salida:
+        marca["correo"] = salida["correo"]
+    elif "correo" in previa:
+        marca["correo"] = previa["correo"]
+    for clave in _ARRASTRADOS:
+        marca[clave] = salida.get(clave) or previa.get(clave)
+    _escribir(ruta, marca)
+    return ruta
+
+
+def _escribir(ruta: Path, marca: dict) -> None:
     parcial = ruta.with_suffix(".parcial")
     parcial.write_text(json.dumps(marca, ensure_ascii=False), encoding="utf-8")
     os.replace(parcial, ruta)
-    return ruta
+
+
+def anotar_correo(directorio: Path, ultimo: dict) -> bool:
+    """Apunta como el último intentado un correo mandado fuera de una pasada (el
+    de prueba), para que la pestaña diga si llegan. Solo si ya hay marca: sin
+    ella, crearla haría creer a la pestaña que la vigilancia ha corrido."""
+    ruta = ruta_de_estado(directorio)
+    marca = _marca_previa(ruta)
+    if not marca.get("cuando"):
+        return False
+    _escribir(ruta, {**marca, "ultimo_correo": ultimo})
+    return True
 
 
 def ultima_pasada(directorio: Path, ahora: datetime | None = None) -> dict:
@@ -297,33 +356,91 @@ def ultima_pasada(directorio: Path, ahora: datetime | None = None) -> dict:
             "activa": False,
             "nunca": True,
             "nota": (
-                "Nadie revisa las alertas en segundo plano: solo se evalúan cuando "
-                "abres esta pestaña. Para que te avisen sin abrir la app, programa "
-                "«scripts/revisar_alertas.py» en el cron (está en el README)."
+                "Nadie revisa las alertas ni los stops en segundo plano: solo se evalúan "
+                "cuando abres la app. Para que te avisen por correo con la app cerrada, "
+                "ejecuta «./start.sh vigilancia instalar» (en macOS la programa con "
+                "launchd; en Linux te da la línea de cron)."
             ),
         }
 
     cuando = como_utc(cuando)
     antiguedad = ahora - cuando
     fresca = antiguedad <= CADUCA_EN
+    completa = marca.get("completa", True)
+    ultima_completa = _instante(marca.get("ultima_completa")) if not completa else cuando
+    if not fresca:
+        nota = (
+            f"La última revisión en segundo plano fue hace {_hace(antiguedad)}. "
+            "La vigilancia está configurada pero no ha corrido: puede que la máquina "
+            "estuviera apagada, o que el programador (launchd o cron) haya dejado de "
+            "funcionarle. «./start.sh vigilancia estado» dice cuál."
+        )
+    elif completa:
+        nota = f"Última revisión en segundo plano hace {_hace(antiguedad)}."
+    else:
+        nota = (
+            f"Última pasada hace {_hace(antiguedad)}, fuera del horario de mercado (lunes a "
+            "viernes de 9:30 a 16:00, hora de Nueva York): fuera de él no se revisa nada. "
+            + (f"La última revisión completa fue el {fmt_fecha(ultima_completa, hora=True, zona=ZONA_MERCADO)}."
+               if ultima_completa else "Aún no ha hecho ninguna revisión completa.")
+        )
     return {
         "activa": fresca,
         "nunca": False,
         "cuando": cuando.isoformat(),
         "hace": _hace(antiguedad),
+        "completa": completa,
+        "ultima_completa": ultima_completa.isoformat() if ultima_completa else None,
         "revisadas": marca.get("revisadas"),
         "nuevas": marca.get("nuevas"),
         "no_evaluables": marca.get("no_evaluables"),
-        "nota": (
-            f"Última revisión en segundo plano hace {_hace(antiguedad)}."
-            if fresca
-            else (
-                f"La última revisión en segundo plano fue hace {_hace(antiguedad)}. "
-                "El comando está configurado pero no ha corrido: puede que la máquina "
-                "estuviera apagada, o que el cron haya dejado de funcionar."
-            )
-        ),
+        "stops": marca.get("stops"),
+        "correo": estado_del_correo(marca),
+        "resumen_diario": marca.get("resumen_diario"),
+        "nota": nota,
     }
+
+
+def _instante(valor) -> datetime | None:
+    try:
+        return como_utc(datetime.fromisoformat(valor)) if valor else None
+    except (TypeError, ValueError):
+        return None
+
+
+_QUE_SE_ENVIO = {"resumen": "el resumen del día", "stops": "un aviso de stop", "alertas": "un aviso de alerta",
+                 "atascos": "un aviso de algo que no se puede comprobar", "prueba": "el de prueba"}
+
+
+def estado_del_correo(marca: dict) -> dict | None:
+    """Lo que la pestaña dice del correo: si la última pasada lo tenía
+    configurado y si el último que se intentó se pudo enviar. `ok`: True
+    (configurado y el último salió), False (sin configurar o el último falló) o
+    None (configurado, pero aún no ha hecho falta mandar ninguno: no se sabe).
+
+    Sin secretos: de la configuración solo viaja qué variables faltan. None con
+    una marca de antes de que existiera el correo."""
+    correo = marca.get("correo")
+    if not isinstance(correo, dict):
+        return None
+    ultimo = marca.get("ultimo_correo") if isinstance(marca.get("ultimo_correo"), dict) else None
+    if not correo.get("configurado"):
+        return {
+            "configurado": False, "falta": correo.get("falta") or [], "ultimo": None, "ok": False,
+            "nota": (f"Los avisos no salen por correo: {correo.get('motivo') or 'correo sin configurar'} "
+                     "en .env (está en el README). Mientras, solo llegan al escritorio de esta máquina."),
+        }
+    if ultimo is None:
+        return {"configurado": True, "falta": [], "ultimo": None, "ok": None,
+                "nota": ("Correo configurado. Aún no ha hecho falta mandar ninguno: «./start.sh "
+                         "vigilancia probar» manda uno de prueba.")}
+    que = _QUE_SE_ENVIO.get(ultimo.get("que"), "un aviso")
+    fecha = fmt_fecha(ultimo.get("cuando"), hora=True, zona=ZONA_MERCADO)
+    if ultimo.get("enviado"):
+        nota = f"Correo configurado. El último, {que}, salió el {fecha}."
+    else:
+        nota = f"El último correo, {que}, NO se pudo enviar ({fecha}): {ultimo.get('motivo') or 'motivo desconocido'}."
+    return {"configurado": True, "falta": [], "ultimo": ultimo, "ok": bool(ultimo.get("enviado")), "nota": nota}
 
 
 def _hace(delta: timedelta) -> str:

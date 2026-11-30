@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from app import notify
 from app.analysis import alertas as al
 from app.db.models import Alert, Instrument
 from app.providers.base import DataNotFoundError, iso_utc
@@ -94,10 +95,14 @@ def correr(session_factory, tmp_path, monkeypatch):
         monkeypatch.setattr(modulo, "init_db", lambda: None)
         monkeypatch.setattr(modulo, "SessionLocal", session_factory)
         monkeypatch.setattr(modulo, "get_service", lambda: service)
-        monkeypatch.setattr(modulo, "notificar", notificar_falso)
+        # El escritorio, donde vive (`notify.avisar` lo llama); el correo está
+        # sin configurar en los tests (conftest).
+        monkeypatch.setattr(notify, "notificar", notificar_falso)
         monkeypatch.setattr(modulo.settings, "database_path", str(tmp_path / "app.db"))
 
-        salida = modulo.revisar(**kw)
+        # `siempre`: estos tests son de la evaluación, no del horario (que se
+        # prueba en test_vigilancia_correo.py con el reloj fijo en ET).
+        salida = modulo.revisar(siempre=True, **kw)
         return salida, service, enviados, session_factory, tmp_path
 
     return _correr

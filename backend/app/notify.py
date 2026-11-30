@@ -13,6 +13,11 @@ envuelto y el resultado dice qué pasó, en vez de lanzar.
 Y por eso el comando SIEMPRE escribe por salida estándar además de notificar:
 con `cron` eso acaba en el correo del sistema o en el log, que es un sitio
 donde el aviso sigue existiendo aunque el escritorio no se entere.
+
+Los canales son dos, con el mismo contrato (`{enviado, motivo}`, nunca lanzan):
+este, el escritorio, y el correo (`app/correo.py`). `avisar` es la única puerta
+de la vigilancia a los dos: un aviso corto para el escritorio, que se lee de
+reojo, y el texto entero por correo, que se lee en el teléfono.
 """
 
 from __future__ import annotations
@@ -93,4 +98,36 @@ def notificar(titulo: str, cuerpo: str) -> dict:
         "via": detalle if ok else None,
         "motivo": None if ok else detalle,
         "sistema": sistema,
+    }
+
+
+def avisar(titulo: str, cuerpo: str, *, asunto: str | None = None, texto: str | None = None,
+           escritorio: bool = True) -> dict:
+    """Avisa por los dos canales. NUNCA lanza.
+
+    `titulo`/`cuerpo`: la notificación del escritorio, corta. `asunto`/`texto`:
+    el correo (por defecto, los mismos). `escritorio=False` para lo que solo va
+    por correo (el resumen del día no es un globo que haya que ver al momento).
+
+    Devuelve `{enviado, escritorio, correo, motivo}`: `enviado` si llegó por
+    ALGÚN canal, y `motivo`, los de los que fallaron, para decirlo en voz alta.
+    """
+    from app import correo
+
+    r_escritorio = None
+    if escritorio:
+        try:
+            r_escritorio = notificar(titulo, cuerpo)
+        except Exception as exc:  # noqa: BLE001 — `notificar` no lanza; esto es por si acaso
+            r_escritorio = {"enviado": False, "via": None, "motivo": f"{type(exc).__name__}: {exc}"}
+    try:
+        r_correo = correo.enviar(asunto or titulo, texto or cuerpo)
+    except Exception as exc:  # noqa: BLE001 — ídem
+        r_correo = {"enviado": False, "via": None, "motivo": correo.sin_secretos(f"{type(exc).__name__}: {exc}")}
+    canales = {"escritorio": r_escritorio, "correo": r_correo}
+    fallos = [f"{nombre}: {r['motivo']}" for nombre, r in canales.items() if r and not r["enviado"]]
+    return {
+        "enviado": any(r and r["enviado"] for r in canales.values()),
+        **canales,
+        "motivo": "; ".join(fallos) or None,
     }

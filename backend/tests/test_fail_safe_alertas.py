@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from app import vigilancia
+from app import notify, vigilancia
 from app.analysis import alertas as al
 from app.db.models import Alert, Instrument
 from app.providers.base import DataNotFoundError
@@ -161,12 +161,14 @@ def cron(session_factory, tmp_path, monkeypatch):
         monkeypatch.setattr(modulo, "init_db", lambda: None)
         monkeypatch.setattr(modulo, "SessionLocal", session_factory)
         monkeypatch.setattr(modulo, "get_service", lambda: Servicio(comportamiento))
-        monkeypatch.setattr(modulo, "notificar",
-                            lambda t, c: avisos.append((t, c)) or {"enviado": True, "via": "x"})
+        # El escritorio, donde lo llama `notify.avisar`; el correo, sin configurar (conftest).
+        monkeypatch.setattr(notify, "notificar",
+                            lambda t, c: avisos.append((t, c)) or {"enviado": True, "via": "x", "motivo": None})
         monkeypatch.setattr(modulo, "_ahora", lambda: cuando)
         monkeypatch.setattr(modulo.settings, "database_path", str(tmp_path / "app.db"))
         monkeypatch.setattr(vigilancia, "PAUSA_REINTENTO_S", 0)
-        return modulo.revisar()
+        # `siempre`: lo que se prueba es la evaluación, no el horario.
+        return modulo.revisar(siempre=True)
 
     return preparar, correr, avisos, session_factory
 

@@ -125,7 +125,9 @@ que está en la segunda mitad de este documento.
       validan decisiones; solo cuenta uno guardado con su partición
 
 ### Registro de decisiones y forward testing
-- [x] Cada lista diaria congela lo accionable con la señal entera
+- [x] Cada lista diaria congela lo accionable con la señal entera (solo la que
+      cubre el mercado: una pasada parcial, o una con empresas que las fuentes no
+      pudieron dar, no congela nada, y Explorar lo dice)
 - [x] Instantáneas inmutables: ORM + triggers de SQLite + huella SHA-256
 - [x] Resultados en filas nuevas; una cuenta cerrada no se reabre
 - [x] `GET /api/snapshots/{id}` reconstruye «por qué dijo esto aquel día»
@@ -159,10 +161,13 @@ registro fiel de datos mal leídos.
       posición canadiense y comprueba en el panel de divisas que
       **1 USD ≈ 1,3–1,4 CAD** (no ≈ 0,7). Si sale al revés, la dirección de
       `DEXCAUS` en `fx.SERIES` está mal y todo lo convertido también.
-- [ ] **Notificación de escritorio con la app cerrada.** Programa
-      `scripts/revisar_alertas.py` en cron (o launchd), crea una alerta que
-      tenga que saltar, cierra la app y espera a la siguiente pasada. Tiene que
-      aparecer el globo; y en `~/.alertas.log`, la línea de la alerta.
+- [ ] **Avisos con la app cerrada (correo y escritorio).** Configura el correo en
+      `.env` (`CORREO_*`), `./start.sh vigilancia instalar` y `./start.sh
+      vigilancia probar`: tiene que llegar el correo de prueba y salir el globo.
+      Crea una alerta que tenga que saltar, cierra la app y espera a la siguiente
+      pasada en horario de mercado: correo, globo y, en
+      `~/Library/Logs/stock-insights-vigilancia.log`, la línea de la alerta. Tras
+      las 16:10 ET, el resumen del día.
 - [ ] **Contrastar 2-3 tickers contra tu broker**: precio, P/E, márgenes, deuda
       neta. Es la primera vez que la app se ejecutaría contra las APIs reales
       desde que existe la frontera de validación.
@@ -183,9 +188,12 @@ registro fiel de datos mal leídos.
 
 ## Tareas programadas recomendadas
 
+La vigilancia (alertas, stops y resumen diario por correo) se programa con
+`./start.sh vigilancia instalar`: en macOS, un LaunchAgent; en Linux, imprime la
+línea de cron (cada 15 minutos, a todas horas: el comando decide según la hora de
+Nueva York).
+
 ```cron
-# Alertas: cada 15 min en horario de mercado de EE. UU. (horas en UTC)
-*/15 13-21 * * 1-5  cd /ruta/al/repo/backend && /usr/bin/python3 scripts/revisar_alertas.py >> ~/.alertas.log 2>&1
 # Forward testing: medir las instantáneas una vez al día, tras el cierre
 30 22 * * 1-5       cd /ruta/al/repo/backend && /usr/bin/python3 scripts/evaluar_instantaneas.py >> ~/.instantaneas.log 2>&1
 ```
