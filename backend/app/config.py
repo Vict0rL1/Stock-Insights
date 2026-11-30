@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -52,6 +52,22 @@ class Settings(BaseSettings):
     # `localhost:8000`, y con ALLOWED_HOSTS='["mi-mac.local"]' toda la interfaz
     # recibía un 400; revisión de A6).
     allowed_hosts: list[str] = ["localhost", "127.0.0.1", "[::1]"]
+
+    # Avisos por correo de la vigilancia con la app cerrada (`app/correo.py`). Todo
+    # vacío por defecto: sin configurar, el aviso lo dice y sigue llegando al
+    # escritorio. El puerto va como texto a propósito: un «CORREO_SMTP_PUERTO=abc»
+    # en .env tumbaría la app entera al importar esto; así el que lo dice es el
+    # correo, que no se envía y explica por qué.
+    correo_para: str = ""
+    correo_smtp_servidor: str = ""
+    correo_smtp_puerto: str = ""
+    correo_smtp_usuario: str = ""
+    # `SecretStr`: no sale en ningún `repr` ni volcado de la configuración. Solo
+    # `correo.enviar` la lee, para entregársela al servidor.
+    correo_smtp_contrasena: SecretStr = SecretStr("")
+    # Opcional: por defecto, el usuario. Gmail e iCloud solo dejan mandar desde
+    # la cuenta con que se entra (o un alias suyo).
+    correo_de: str = ""
 
 
 # TTL de caché en segundos, por tipo de dato. El caché es parte del diseño

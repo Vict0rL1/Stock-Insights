@@ -16,14 +16,13 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
-from app.formato import fmt_antiguedad, fmt_fecha
+# Los datos de mercado se fechan en la hora de su bolsa (`formato.ZONA_MERCADO`,
+# gemela de la del frontend); `pregunta_ia` la sigue leyendo de aquí.
+from app.formato import ZONA_MERCADO, fmt_antiguedad, fmt_fecha
 
 # Una pregunta, no un documento: con más, el coste deja de ser el del contexto
 # (el que se enseña antes de enviar) y pasa a ser el del texto pegado.
 MAX_PREGUNTA = 500
-
-# Los datos de mercado se fechan en la hora de su bolsa (`ZONA_MERCADO` del frontend).
-ZONA_MERCADO = "America/New_York"
 
 ETIQUETA_CONTEXTO = "contexto_de_la_app"
 ETIQUETA_PREGUNTA = "pregunta_de_la_persona"

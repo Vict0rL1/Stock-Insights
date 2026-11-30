@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api } from '../../api/client'
-import type { PriceAlert, Vigilancia } from '../../api/types'
+import type { PriceAlert, Vigilancia, VigilanciaCorreo, VigilanciaStops } from '../../api/types'
 import { fmtPrecio, plural } from '../../lib/formato'
 import { leerNumero } from '../../lib/entrada'
 import { useDato } from '../../lib/useDato'
@@ -24,7 +24,9 @@ function AvisoDeVigilancia({ v }: { v: Vigilancia | null }) {
   // Bordes en el tono 100, no 200: solo 50/100/800/900 se invierten en oscuro
   // (ver index.css), y un borde 200 se queda pastel — el aviso tranquilo
   // acabaría siendo lo más llamativo de la pantalla, que es justo al revés.
-  const tono = v.activa
+  // Vigilando pero sin poder avisar por correo (sin configurar o el último no
+  // salió) no es verde: alguien mira, pero el aviso no te llega fuera del Mac.
+  const tono = v.activa && v.correo?.ok !== false
     ? 'border-emerald-100 bg-emerald-50 text-emerald-900'
     : v.nunca
       ? 'border-slate-200 bg-slate-100 text-slate-600'
@@ -40,14 +42,36 @@ function AvisoDeVigilancia({ v }: { v: Vigilancia | null }) {
           {v.no_evaluables ? `, ${v.no_evaluables} sin poder comprobar` : ''}.
         </p>
       )}
+      {v.activa && v.stops && <LineaDeStops s={v.stops} />}
+      {v.correo && <LineaDeCorreo c={v.correo} />}
       {!v.activa && (
         <p className="mt-1 opacity-80">
-          Mientras no lo esté, las alertas solo se evalúan cuando abres esta pestaña — y si
-          estás mirando la pantalla, no necesitas la alerta.
+          Mientras no lo esté, las alertas y los stops solo se miran cuando abres la app — y si
+          estás mirando la pantalla, no necesitas el aviso.
         </p>
       )}
     </div>
   )
+}
+
+/** El repaso de stops de la última revisión: el mismo que Mi cartera, contado. */
+function LineaDeStops({ s }: { s: VigilanciaStops }) {
+  if (s.error) return <p className="mt-1 font-medium">Stops: {s.error}</p>
+  // Sin posiciones abiertas no hay stops que contar.
+  if (!s.posiciones) return null
+  return (
+    <p className="mt-1 opacity-80">
+      {s.posiciones} {plural(s.posiciones, 'stop repasado', 'stops repasados')}
+      {s.perforadas ? `, ${s.perforadas} ${plural(s.perforadas, 'perforado', 'perforados')}` : ''}
+      {s.sin_comprobar ? `, ${s.sin_comprobar} sin poder comprobar` : ''}.
+    </p>
+  )
+}
+
+/** Si los avisos salen por correo. Un correo que no salió no se pinta como uno
+ *  que salió: el tono lo dice, y la frase del backend trae su motivo. */
+function LineaDeCorreo({ c }: { c: VigilanciaCorreo }) {
+  return <p className={`mt-1 ${c.ok === false ? 'font-medium' : 'opacity-80'}`}>{c.nota}</p>
 }
 
 /** La condición en palabras, sin adivinar el operador.

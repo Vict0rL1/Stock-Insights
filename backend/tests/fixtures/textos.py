@@ -130,6 +130,42 @@ def _cartera(salida: list) -> None:
                          "/api/portfolio/historial"):
                 r = c.get(ruta)
                 _recorrer(r.json(), f"cartera[{caso}]{ruta}", salida)
+                if ruta == "/api/portfolio":
+                    _recorrer(_correos(r.json()), f"correos[{caso}]", salida)
+
+
+def _correos(cartera: dict) -> dict:
+    """Los correos de la vigilancia con la app cerrada sobre el repaso de esta
+    cartera (`app/avisos.py`): también son texto para una persona, y se leen en
+    el teléfono sin la pantalla al lado que explique un código."""
+    from app import avisos as av
+
+    repaso = cartera.get("repaso") or {}
+    filas = repaso.get("posiciones") or []
+    cantidades: dict[str, float] = {}
+    for p in cartera.get("positions") or []:
+        cantidades[p["symbol"]] = cantidades.get(p["symbol"], 0.0) + p["quantity"]
+    # Además de los del caso, uno perforado por el último cierre de la lista con
+    # la cotización (vieja) por encima: la rama fail-safe del texto.
+    cotizacion = {"precio": 112.0, "fuente": "cotizacion", "estado": "viejo", "proveedor": "finnhub",
+                  "fecha": (ex.AHORA - timedelta(minutes=20)).isoformat()}
+    cierre = {"precio": 108.0, "fuente": "cierre_de_la_lista", "estado": "valido", "proveedor": "yfinance",
+              "fecha": "2026-09-11"}
+    perforados = [f for f in filas if f.get("estado") == "perforado"] + [{
+        "symbol": "FAIL", "estado": "perforado", "precio": 108.0, "precio_fuente": "cierre_de_la_lista",
+        "precio_estado": "valido", "precios": [cotizacion, cierre], "moneda": "CAD", "stop": 110.0,
+        "stop_fijado_al_abrir": False, "stop_por_clase": True, "lotes": 2}]
+    atascados = [{**f, "seguidas": 3} for f in filas if f.get("estado") == "sin_comprobar"]
+    alertas_hoy = [{"symbol": "KO", "motivo": "KO: alerta «por debajo de 58,00»", "cuando": ex.AHORA}]
+    dia = {"pasadas": 26, "completas": 26, "primera": ex.AHORA.isoformat(), "ultima": ex.AHORA.isoformat(),
+           "fallos_total": 1, "fallos": [{"cuando": ex.AHORA.isoformat(), "motivo": "No se pudo repasar el stop."}]}
+    return {
+        "stops": av.aviso_de_stops_perforados(perforados, ex.AHORA),
+        **({"sin_comprobar": av.aviso_de_stops_sin_comprobar(atascados, ex.AHORA)} if atascados else {}),
+        "resumen": list(av.resumen_del_dia(ex.AHORA, repaso, cantidades, alertas_hoy,
+                                           [{"symbol": "ROTA", "motivo": "sin cotización de ROTA"}], dia, 2)),
+        "resumen_vacio": list(av.resumen_del_dia(ex.AHORA, {"posiciones": []}, {}, [], [], {}, 0)),
+    }
 
 
 def _errores(salida: list) -> None:

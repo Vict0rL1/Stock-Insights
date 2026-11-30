@@ -1027,6 +1027,31 @@ minimatch; solo el lockfile) y el job `auditoria` del CI en verde.
 - Fuera a propósito: `contexto_cartera` sigue importando de `routers/portfolio` (`stop_del_lote`,
   `_cotizacion`): ya era así; moverlo al dominio es de la Fase 4.
 
+### Avisos por correo con la app cerrada (30 nov, pedido por Victor)
+
+Victor eligió el canal (correo), qué avisar (stops y alertas de precio) y la frecuencia (cada cosa nueva y
+un resumen diario tras el cierre). Sobre la vigilancia que ya existía para las alertas
+(`scripts/revisar_alertas.py`, cron):
+
+- **Correo** (`app/correo.py`): SMTP de la biblioteca estándar con la cuenta de Victor (contraseña de
+  aplicación en `.env`, variables `CORREO_*`); nunca lanza, nunca manda la contraseña sin cifrar y no
+  la escribe en ningún sitio (tests de cada uno). `notify.avisar` manda a escritorio y correo a la vez.
+- **Stops** con el repaso de siempre (`contexto_cartera.repaso_con_la_lista_guardada`, movido del
+  router sin cambiar su comportamiento): avisa al entrar en `perforado`, una vez, y tras tres pasadas
+  `sin_comprobar`, con enfriamiento de 24 h. Lo avisado se guarda en `avisos_enviados` (migración
+  0010, aditiva).
+- **Horario en ET** (`app/avisos.py`): revisión completa en sesión (lunes a viernes, 9:30–16:20 ET);
+  fuera de sesión no descarga nada. **Resumen diario** desde las 16:10 ET, una vez por día laborable,
+  con una sección de lo que falló que nunca se omite.
+- **`./start.sh vigilancia instalar | quitar | estado | probar`**: en macOS, un LaunchAgent cada
+  15 min; en otros sistemas, la línea de cron. La tarjeta de vigilancia de Mi cartera dice si el
+  correo está configurado y si salió el último.
+
+Probado de punta a punta con un SMTP local sin cifrado (se niega a mandar la contraseña y lo dice) y
+con una pasada completa sobre una base temporal. Sin probar aquí: un envío real y el LaunchAgent en
+un Mac. Falta: festivos de EE. UU. (un festivo se revisa como un día normal) y el resumen de un día en
+que el Mac durmió toda la tarde (se pierde).
+
 ## Informe del repaso de seguridad (0.9)
 
 | Punto | Estado | Detalle |

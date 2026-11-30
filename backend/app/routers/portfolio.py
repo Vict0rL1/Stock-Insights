@@ -941,73 +941,6 @@ def _con_estado_del_stop(posiciones: list[dict], repaso: dict) -> None:
         p["stop_perforado_por"] = por if por is not None and por["fuente"] != "cotizacion" else None
 
 
-def _repaso_con_la_lista_guardada(
-    session: Session, service: MarketDataService, simbolos: set[str] | None = None
-) -> dict:
-    """El estado de CADA posición por símbolo, de la misma fuente que Explorar.
-
-    Mi cartera e Inicio contaban con `stop_perforado` por lote y solo la
-    cotización, y Explorar con el repaso (`contexto_cartera.stops_de_la_cartera`,
-    que también mira el último cierre de la lista) y las decisiones de la lista
-    (`avisos.ts`, `avisosDeCartera`): KO era «Vender» en Explorar y «en orden» en
-    las otras dos; una venta por puntuación no salía en ninguna de ellas; y dos
-    lotes eran dos posiciones en Inicio (revisión 14). Aquí se sirve el MISMO
-    repaso, con la lista del día que Explorar enseña al abrir —la guardada de
-    `vencida=aceptar`, la vigente o la última caducada con su precio VIEJO
-    (`senales_para_el_stop`)—, sin calcular nada, y las filas de esa lista de las
-    posiciones abiertas. Las tres pantallas pasan esto por `avisosDeCartera`.
-
-    El mercado, el de Inicio y el que abre Explorar (`DEFAULT_MARKET`): el cierre
-    de reserva y la decisión de la lista son de ese mercado, como en Explorar con
-    él elegido. Sin lista guardada, `lista: None`: solo la cotización, y la
-    pantalla dice que no se ha mirado la decisión de la lista. Un fallo no se
-    calla ni cuesta la cartera: `error`, como en Hoy (`_repaso_de_stops`).
-
-    `lista` dice también si la lista es parcial (`completa`, `puntuadas` de
-    `pedidas`) y cada posición del mercado aún sin puntuar va `pendiente`: con
-    la primera pasada del día (40 de 502), Inicio afirmaba «la regla no manda
-    vender ni reducir ninguna» de posiciones que la regla no había mirado y
-    nada en la respuesta permitía saberlo (revisión 15, costuras H2).
-    `simbolos`: solo esas posiciones (la ficha de una empresa).
-    """
-    from app.analysis.markets import DEFAULT_MARKET
-    from app.contexto_cartera import pendientes_de_la_lista, senales_para_el_stop, stops_de_la_cartera
-    from app.registro import log
-    from app.routers.signals import _lista_guardada
-
-    try:
-        try:
-            lista = _lista_guardada(DEFAULT_MARKET, service)
-        except HTTPException:
-            lista = None  # ninguna guardada esta semana: un 404, no un fallo
-        estado = (lista or {}).get("estado") or datos.Estado.VALIDO.value
-        senales = senales_para_el_stop(lista, estado)
-        repaso = stops_de_la_cartera(session, service, senales, pendientes=pendientes_de_la_lista(lista),
-                                     simbolos=simbolos)
-    except Exception:  # noqa: BLE001 — la cartera sigue y lo dice
-        log("riesgo").exception("Cartera: no se pudo repasar el stop de las posiciones")
-        return {
-            "abiertas": None, "en_lista": None, "posiciones": [], "senales": [], "lista": None,
-            "error": "No se pudo repasar el stop de tus posiciones: ninguna se ha comprobado "
-                     "(el motivo está en el log del backend).",
-        }
-    abiertas = {p["symbol"] for p in repaso["posiciones"]}
-    return {
-        **repaso,
-        "senales": [s for s in senales if s.get("symbol") in abiertas],
-        "lista": None if lista is None else {
-            "mercado": DEFAULT_MARKET,
-            "as_of": lista.get("as_of"),
-            "estado": estado,
-            "antiguedad_segundos": lista.get("antiguedad_segundos") if estado == datos.Estado.VIEJO.value else None,
-            # Sin el campo (una lista guardada sin él), None: no se sabe, no «completa».
-            "completa": lista.get("complete"),
-            "puntuadas": lista.get("scored"),
-            "pedidas": lista.get("requested"),
-        },
-    }
-
-
 @router.get("")
 def get_portfolio(
     session: Session = Depends(get_session),
@@ -1062,8 +995,11 @@ def get_portfolio(
         )
 
     # El repaso por símbolo, el de Explorar, antes de marcar las filas: cada lote
-    # se mira con los mismos precios que su símbolo.
-    repaso = _repaso_con_la_lista_guardada(session, service)
+    # se mira con los mismos precios que su símbolo. El mismo que revisa la
+    # vigilancia con la app cerrada (`scripts/revisar_alertas.py`).
+    from app.contexto_cartera import repaso_con_la_lista_guardada
+
+    repaso = repaso_con_la_lista_guardada(session, service)
     _con_estado_del_stop(open_positions, repaso)
 
     # CONVERTIR ANTES DE SUMAR. Hasta aquí `market_value` está cada uno en su
@@ -1163,7 +1099,7 @@ def get_portfolio(
         "closed_positions": closed,
         # El estado de cada posición POR SÍMBOLO (perforado, sin comprobar o por
         # encima, y la decisión de la lista), el mismo que Explorar: lo leen la
-        # línea de Mi cartera e Inicio (`_repaso_con_la_lista_guardada`).
+        # línea de Mi cartera e Inicio (`contexto_cartera.repaso_con_la_lista_guardada`).
         "repaso": repaso,
         "divisas": {k: v for k, v in divisas.items() if k != "posiciones"},
         # El retorno nunca viaja solo: `con_caida_esperada` le engancha la caída

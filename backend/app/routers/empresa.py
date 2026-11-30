@@ -83,7 +83,7 @@ def analisis(
     service: MarketDataService = Depends(get_service),
     session: Session = Depends(get_session),
 ):
-    from app.routers.portfolio import _repaso_con_la_lista_guardada
+    from app.contexto_cartera import repaso_con_la_lista_guardada
 
     symbol = validar_simbolo(symbol)
     respuesta = analizar_y_congelar(symbol, service, session, congelar=congelar, con_pares=pares,
@@ -95,7 +95,7 @@ def analisis(
     # llegado a tu stop» con el mismo precio (revisión 15, costuras H1): si la
     # decisión y el repaso discrepan, la ficha avisa con el repaso. Fuera de
     # `analisis`: no se congela, es de ahora, como en Hoy.
-    respuesta["repaso"] = _repaso_con_la_lista_guardada(session, service, simbolos={symbol})
+    respuesta["repaso"] = repaso_con_la_lista_guardada(session, service, simbolos={symbol})
     return respuesta
 
 

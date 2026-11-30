@@ -547,9 +547,35 @@ export interface Vigilancia {
   nota: string
   cuando?: string
   hace?: string
+  /** Si la última pasada revisó (en sesión) o solo pasó fuera del horario de mercado. */
+  completa?: boolean
+  ultima_completa?: string | null
   revisadas?: number | null
   nuevas?: number | null
   no_evaluables?: number | null
+  /** El repaso de stops de la última revisión (el mismo de `/api/portfolio`). */
+  stops?: VigilanciaStops | null
+  /** `null` con una marca de antes de los avisos por correo. */
+  correo?: VigilanciaCorreo | null
+}
+
+/** `null` en los recuentos si el repaso reventó: no se sabe, y `error` lo dice. */
+export interface VigilanciaStops {
+  posiciones: number | null
+  perforadas: number | null
+  sin_comprobar: number | null
+  error: string | null
+}
+
+/** Si la última pasada tenía el correo configurado (sin secretos: solo qué
+ *  variables de .env faltan) y qué pasó con el último que intentó mandar. */
+export interface VigilanciaCorreo {
+  configurado: boolean
+  falta: string[]
+  /** `true` salió, `false` sin configurar o falló, `null` aún no ha hecho falta mandar ninguno. */
+  ok: boolean | null
+  nota: string
+  ultimo: { cuando: string; que: string; enviado: boolean; motivo: string | null } | null
 }
 
 export interface ScenarioRecord {

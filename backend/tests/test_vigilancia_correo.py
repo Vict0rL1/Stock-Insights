@@ -1,0 +1,611 @@
+"""La vigilancia con la app cerrada avisa por correo: el canal, los stops, el
+horario en ET y el resumen del día.
+
+Todo con dobles y sin red: un SMTP falso (`smtplib.SMTP`/`SMTP_SSL` sustituidos),
+`session_factory` y `ServicioFalso`. Lo que se fija:
+
+- el correo **nunca lanza** y la contraseña no sale en ningún sitio;
+- un stop avisa al ENTRAR en perforado, una vez, y se rearma; `sin_comprobar`
+  avisa tras el umbral y respeta el enfriamiento, como las alertas atascadas;
+- el aviso y la pestaña dicen el MISMO estado que `/api/portfolio`;
+- el horario va en ET, también el día que cambia la hora: fuera de sesión no se
+  descarga nada, y el resumen sale una vez al día y solo tras el cierre.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import logging
+import smtplib
+import sys
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from pydantic import SecretStr
+
+from app import avisos as av
+from app import correo, notify
+from app.analysis import alertas as al
+from app.config import settings
+from app.db.models import Alert, AvisoEnviado, Instrument, Position
+from app.main import app
+from tests.fakes_empresa import ServicioFalso
+from tests.fixtures import extremos as ex
+from tests.test_cartera_revision9 import _cliente
+from tests.test_revisar_alertas import _cargar
+
+CONTRASENA = "abcd efgh ijkl mnop"  # como la enseña Gmail: cuatro grupos de cuatro
+UTC = timezone.utc
+
+# Martes 1 dic 2026 (EST, UTC-5).
+EN_SESION = datetime(2026, 12, 1, 15, 0, tzinfo=UTC)          # 10:00 ET
+ANTES_DEL_RESUMEN = datetime(2026, 12, 1, 20, 55, tzinfo=UTC)  # 15:55 ET
+TRAS_EL_CIERRE = datetime(2026, 12, 1, 21, 12, tzinfo=UTC)     # 16:12 ET, aún en el margen
+NOCHE = datetime(2026, 12, 2, 0, 0, tzinfo=UTC)                # 19:00 ET del martes
+SABADO = datetime(2026, 12, 5, 15, 0, tzinfo=UTC)              # 10:00 ET
+
+
+# --- Dobles -------------------------------------------------------------------------
+
+
+class ServidorFalso:
+    """Un servidor SMTP de mentira: apunta cada conexión, y falla si se le pide."""
+
+    def __init__(self):
+        self.conexiones: list[dict] = []
+        self.enviados = []
+        self.fallo: Exception | None = None
+        self.fallo_en = "send"
+        self.sin_starttls = False
+
+    def smtp(self, host, port, timeout=None):
+        return _Conexion(self, host, port, ssl=False)
+
+    def smtp_ssl(self, host, port, timeout=None, context=None):
+        return _Conexion(self, host, port, ssl=True)
+
+
+class _Conexion:
+    def __init__(self, servidor, host, port, ssl):
+        self.s = servidor
+        self.datos = {"host": host, "port": port, "ssl": ssl, "pasos": []}
+        servidor.conexiones.append(self.datos)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.datos["pasos"].append("quit")
+        return False
+
+    def _quizas_falla(self, paso):
+        if self.s.fallo is not None and self.s.fallo_en == paso:
+            raise self.s.fallo
+
+    def ehlo(self):
+        self.datos["pasos"].append("ehlo")
+
+    def starttls(self, context=None):
+        if self.s.sin_starttls:
+            raise smtplib.SMTPNotSupportedError("STARTTLS extension not supported by server.")
+        self.datos["pasos"].append("starttls")
+
+    def login(self, usuario, contrasena):
+        self._quizas_falla("login")
+        self.datos["pasos"].append(("login", usuario, contrasena))
+
+    def send_message(self, msg):
+        self._quizas_falla("send")
+        self.datos["pasos"].append("send")
+        self.s.enviados.append(msg)
+
+
+@pytest.fixture
+def smtp(monkeypatch):
+    """El correo configurado como Gmail, contra el servidor falso."""
+    servidor = ServidorFalso()
+    for campo, valor in {"correo_para": "victor@example.com", "correo_smtp_servidor": "smtp.gmail.com",
+                         "correo_smtp_usuario": "victor@example.com", "correo_smtp_puerto": "",
+                         "correo_de": ""}.items():
+        monkeypatch.setattr(settings, campo, valor)
+    monkeypatch.setattr(settings, "correo_smtp_contrasena", SecretStr(CONTRASENA))
+    monkeypatch.setattr(correo.smtplib, "SMTP", servidor.smtp)
+    monkeypatch.setattr(correo.smtplib, "SMTP_SSL", servidor.smtp_ssl)
+    return servidor
+
+
+def _cuerpo(msg) -> str:
+    return msg.get_content()
+
+
+# --- El canal -----------------------------------------------------------------------
+
+
+def test_sin_configurar_lo_dice_y_no_conecta(monkeypatch):
+    abiertas = []
+    monkeypatch.setattr(correo.smtplib, "SMTP", lambda *a, **k: abiertas.append(a))
+    r = correo.enviar("Asunto", "Cuerpo")
+    assert r == {"enviado": False, "via": None, "motivo": (
+        "correo sin configurar: falta CORREO_PARA, CORREO_SMTP_SERVIDOR, CORREO_SMTP_USUARIO, "
+        "CORREO_SMTP_CONTRASENA")}
+    assert abiertas == []
+
+
+def test_envia_por_starttls_en_el_587_con_el_texto_entero(smtp):
+    r = correo.enviar("Stop perforado: KO", "KO cotiza a 112,00 USD.\nTu regla dice vender.")
+    assert r == {"enviado": True, "via": "smtp.gmail.com:587", "motivo": None}
+    (conexion,) = smtp.conexiones
+    assert (conexion["host"], conexion["port"], conexion["ssl"]) == ("smtp.gmail.com", 587, False)
+    # STARTTLS ANTES de entrar: la contraseña nunca viaja en claro.
+    assert conexion["pasos"][:3] == ["ehlo", "starttls", "ehlo"]
+    assert conexion["pasos"][3] == ("login", "victor@example.com", CONTRASENA)
+    (msg,) = smtp.enviados
+    assert (msg["Subject"], msg["To"], msg["From"]) == ("Stop perforado: KO", "victor@example.com",
+                                                        "victor@example.com")
+    assert "Tu regla dice vender." in _cuerpo(msg)
+
+
+def test_en_el_465_usa_ssl_y_el_remitente_opcional(smtp, monkeypatch):
+    monkeypatch.setattr(settings, "correo_smtp_puerto", "465")
+    monkeypatch.setattr(settings, "correo_de", "Vigilancia <avisos@example.com>")
+    assert correo.enviar("A", "B")["enviado"] is True
+    assert smtp.conexiones[0]["ssl"] is True and "starttls" not in smtp.conexiones[0]["pasos"]
+    assert smtp.enviados[0]["From"] == "Vigilancia <avisos@example.com>"
+
+
+def test_sin_starttls_no_manda_la_contrasena_en_claro(smtp):
+    smtp.sin_starttls = True
+    r = correo.enviar("A", "B")
+    assert r["enviado"] is False and "STARTTLS" in r["motivo"]
+    assert not any(isinstance(p, tuple) for p in smtp.conexiones[0]["pasos"])  # nunca hubo login
+
+
+@pytest.mark.parametrize("fallo, en, dice", [
+    (smtplib.SMTPAuthenticationError(535, f"5.7.8 bad credentials {CONTRASENA}".encode()), "login",
+     "contraseña de aplicación"),
+    (smtplib.SMTPException(f"el servidor repite lo que le diste: {CONTRASENA}"), "send", "SMTPException"),
+    (OSError(f"Network is unreachable ({CONTRASENA.replace(' ', '')})"), "login", "OSError"),
+    (TimeoutError("timed out"), "send", "no respondió"),
+])
+def test_un_fallo_no_lanza_y_no_dice_la_contrasena(smtp, fallo, en, dice):
+    smtp.fallo, smtp.fallo_en = fallo, en
+    r = correo.enviar("A", "B")
+    assert r["enviado"] is False and dice in r["motivo"]
+    assert CONTRASENA not in r["motivo"] and CONTRASENA.replace(" ", "") not in r["motivo"]
+
+
+def test_un_puerto_que_no_es_un_puerto_lo_dice_sin_tumbar_nada(smtp, monkeypatch):
+    monkeypatch.setattr(settings, "correo_smtp_puerto", "abc")
+    r = correo.enviar("A", "B")
+    assert r["enviado"] is False and r["motivo"].startswith("correo mal configurado: CORREO_SMTP_PUERTO")
+    assert smtp.conexiones == []
+
+
+def test_la_contrasena_no_sale_en_la_configuracion_ni_en_el_correo(smtp, monkeypatch):
+    monkeypatch.setattr(settings, "finnhub_api_key", "clave-finnhub-123")
+    assert CONTRASENA not in repr(settings) and CONTRASENA not in json.dumps(correo.configuracion())
+    # Un error de proveedor con su clave no viaja por correo, ni la contraseña.
+    correo.enviar(f"Asunto {CONTRASENA}", f"fallo: token=clave-finnhub-123 y {CONTRASENA}")
+    (msg,) = smtp.enviados
+    assert "clave-finnhub-123" not in _cuerpo(msg) and CONTRASENA not in _cuerpo(msg) + msg["Subject"]
+    assert correo.TACHADO in _cuerpo(msg)
+
+
+def test_avisar_usa_los_dos_canales_y_dice_cual_fallo(smtp, monkeypatch):
+    monkeypatch.setattr(notify, "notificar", lambda t, c: {"enviado": False, "via": None, "motivo": "sin escritorio"})
+    r = notify.avisar("Título", "corto", asunto="Asunto largo", texto="Texto largo")
+    assert r["enviado"] is True and r["correo"]["enviado"] is True
+    assert r["motivo"] == "escritorio: sin escritorio"
+    assert smtp.enviados[0]["Subject"] == "Asunto largo"
+
+
+# --- El horario, en ET ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("utc, en_sesion, resumen", [
+    # Viernes 30 oct 2026, todavía en horario de verano (EDT, UTC-4).
+    (datetime(2026, 10, 30, 13, 35, tzinfo=UTC), True, False),   # 9:35 ET
+    (datetime(2026, 10, 30, 20, 12, tzinfo=UTC), True, True),    # 16:12 ET
+    # Domingo 1 nov: cambia la hora. Ni sesión ni resumen, sin reventar en la hora repetida.
+    (datetime(2026, 11, 1, 5, 30, tzinfo=UTC), False, False),    # 1:30 EDT
+    (datetime(2026, 11, 1, 6, 30, tzinfo=UTC), False, False),    # 1:30 EST
+    # Lunes 2 nov, ya en invierno (EST, UTC-5): las mismas horas UTC son otra hora en Nueva York.
+    (datetime(2026, 11, 2, 13, 35, tzinfo=UTC), False, False),   # 8:35 ET: aún no abre
+    (datetime(2026, 11, 2, 14, 35, tzinfo=UTC), True, False),    # 9:35 ET
+    (datetime(2026, 11, 2, 20, 12, tzinfo=UTC), True, False),    # 15:12 ET: no es tras el cierre
+    (datetime(2026, 11, 2, 21, 12, tzinfo=UTC), True, True),     # 16:12 ET: el margen y el resumen
+    (datetime(2026, 11, 2, 21, 25, tzinfo=UTC), False, True),    # 16:25 ET
+    # Lunes 9 mar 2026, recién pasado a verano.
+    (datetime(2026, 3, 9, 13, 35, tzinfo=UTC), True, False),     # 9:35 EDT
+    (datetime(2026, 3, 6, 13, 35, tzinfo=UTC), False, False),    # viernes 8:35 EST
+    (SABADO, False, False),
+])
+def test_el_horario_va_en_et_a_prueba_de_cambio_de_hora(utc, en_sesion, resumen):
+    h = av.horario(utc)
+    assert (h["en_sesion"], h["resumen_toca"]) == (en_sesion, resumen)
+
+
+def test_la_proxima_apertura_salta_el_fin_de_semana():
+    assert av.proxima_apertura(SABADO) == datetime(2026, 12, 7, 9, 30, tzinfo=av.ET)
+    assert "lunes 7 dic 2026, 09:30" in av.frase_fuera_de_sesion(SABADO)
+
+
+# --- La pasada, con el guion de verdad ------------------------------------------------
+
+
+@pytest.fixture
+def pasada(session_factory, tmp_path, monkeypatch):
+    """Corre `revisar()` sobre una base en memoria, un ServicioFalso y un reloj fijo."""
+    modulo = _cargar()
+    servicio = ServicioFalso(EN_SESION)
+    escritorio: list[tuple[str, str]] = []
+    reloj = {"ahora": EN_SESION}
+    monkeypatch.setattr(modulo, "init_db", lambda: None)
+    monkeypatch.setattr(modulo, "SessionLocal", session_factory)
+    monkeypatch.setattr(modulo, "get_service", lambda: servicio)
+    monkeypatch.setattr(modulo, "_ahora", lambda: reloj["ahora"])
+    monkeypatch.setattr(modulo.settings, "database_path", str(tmp_path / "app.db"))
+    monkeypatch.setattr(notify, "notificar",
+                        lambda t, c: escritorio.append((t, c)) or {"enviado": True, "via": "x", "motivo": None})
+
+    def correr(cuando=None, **kw):
+        reloj["ahora"] = cuando or reloj["ahora"]
+        servicio.ahora = reloj["ahora"]
+        for q in servicio.quotes.values():
+            q["as_of"] = reloj["ahora"].isoformat()
+        servicio.llamadas.clear()
+        return modulo.revisar(**kw)
+
+    class P:
+        pass
+
+    p = P()
+    p.modulo, p.servicio, p.escritorio, p.correr, p.factory, p.dir = (
+        modulo, servicio, escritorio, correr, session_factory, tmp_path)
+    return p
+
+
+def _posicion(factory, symbol, coste, stop, cantidad=10.0):
+    with factory() as s:
+        inst = s.query(Instrument).filter_by(symbol=symbol).one_or_none() or ex._instrumento(s, symbol, "Tech")
+        ex._posicion(s, inst, cantidad, coste, stop)
+        s.commit()
+
+
+def _alerta(factory, symbol, op, umbral):
+    with factory() as s:
+        inst = s.query(Instrument).filter_by(symbol=symbol).one_or_none() or ex._instrumento(s, symbol, "Tech")
+        s.add(Alert(instrument_id=inst.id, kind="price", condition={"op": op, "price": umbral}, active=True))
+        s.commit()
+
+
+def _cotiza(servicio, symbol, precio):
+    servicio.empresa(symbol, precio=precio, score=None)
+
+
+def _estados(factory) -> dict[str, str | None]:
+    with factory() as s:
+        return {f.clave: f.estado for f in s.query(AvisoEnviado).filter_by(tipo="stop")}
+
+
+def _de_stops(escritorio):
+    return [t for t, _ in escritorio if "stop" in t.lower() or "Stop" in t]
+
+
+def test_un_stop_avisa_al_entrar_en_perforado_una_vez_y_se_rearma(pasada):
+    _posicion(pasada.factory, "KO", 130.0, 116.0)
+    _cotiza(pasada.servicio, "KO", 112.0)
+    pasada.correr()
+    assert pasada.escritorio == [("Stop perforado: KO", pasada.escritorio[0][1])]
+    assert "Tu regla dice vender." in pasada.escritorio[0][1]
+    # Sigue perforado: no se repite cada quince minutos.
+    for i in range(1, 4):
+        pasada.correr(EN_SESION + timedelta(minutes=15 * i))
+    assert len(pasada.escritorio) == 1
+    # Vuelve por encima: se rearma, y la siguiente perforación avisa otra vez.
+    pasada.servicio.quotes["KO"]["price"] = 120.0
+    pasada.correr(EN_SESION + timedelta(hours=1, minutes=15))
+    assert _estados(pasada.factory) == {"KO": "por_encima"} and len(pasada.escritorio) == 1
+    pasada.servicio.quotes["KO"]["price"] = 115.0
+    pasada.correr(EN_SESION + timedelta(hours=1, minutes=30))
+    assert [t for t, _ in pasada.escritorio] == ["Stop perforado: KO", "Stop perforado: KO"]
+
+
+def test_si_cambia_el_stop_el_aviso_se_rearma(pasada):
+    _posicion(pasada.factory, "KO", 130.0, 116.0)
+    _cotiza(pasada.servicio, "KO", 112.0)
+    pasada.correr()
+    with pasada.factory() as s:
+        s.query(Position).one().stop = 118.0  # subiste el stop: sigue perforado, pero es otro
+        s.commit()
+    pasada.correr(EN_SESION + timedelta(minutes=15))
+    assert len(_de_stops(pasada.escritorio)) == 2 and "118,00" in pasada.escritorio[1][1]
+
+
+def test_un_stop_sin_comprobar_avisa_tras_el_umbral_y_respeta_el_enfriamiento(pasada):
+    _posicion(pasada.factory, "ZZZ", 100.0, 90.0)  # sin cotización: sin comprobar
+    umbral = av.UMBRAL_SIN_COMPROBAR
+    for i in range(umbral - 1):
+        pasada.correr(EN_SESION + timedelta(minutes=15 * i))
+    assert pasada.escritorio == []
+    pasada.correr(EN_SESION + timedelta(minutes=15 * umbral))
+    (titulo, cuerpo), = pasada.escritorio
+    assert titulo == "Stop de ZZZ: no se puede comprobar" and f"{umbral} revisiones seguidas" in cuerpo
+    for i in range(1, 6):  # dentro del enfriamiento: silencio
+        pasada.correr(EN_SESION + timedelta(hours=1, minutes=15 * i))
+    assert len(pasada.escritorio) == 1
+    pasada.correr(EN_SESION + av.ENFRIAMIENTO_SIN_COMPROBAR + timedelta(minutes=15 * umbral + 5))
+    assert len(pasada.escritorio) == 2
+
+
+def test_al_recuperarse_el_atasco_se_rearma(pasada):
+    _posicion(pasada.factory, "ZZZ", 100.0, 90.0)
+    for i in range(av.UMBRAL_SIN_COMPROBAR):
+        pasada.correr(EN_SESION + timedelta(minutes=15 * i))
+    assert len(pasada.escritorio) == 1
+    _cotiza(pasada.servicio, "ZZZ", 95.0)
+    pasada.correr(EN_SESION + timedelta(hours=2))
+    del pasada.servicio.quotes["ZZZ"]
+    for i in range(av.UMBRAL_SIN_COMPROBAR):
+        pasada.correr(EN_SESION + timedelta(hours=3, minutes=15 * i))
+    assert len(pasada.escritorio) == 2  # sin esperar las 24 h: era otro atasco
+
+
+def test_un_repaso_que_revienta_no_es_un_por_encima(pasada, monkeypatch):
+    _posicion(pasada.factory, "KO", 130.0, 116.0)
+    monkeypatch.setattr(pasada.modulo, "repaso_con_la_lista_guardada",
+                        lambda s, sv: {"abiertas": None, "posiciones": [], "error": "No se pudo repasar el stop."})
+    for i in range(av.UMBRAL_SIN_COMPROBAR):
+        salida = pasada.correr(EN_SESION + timedelta(minutes=15 * i))
+    assert salida["stops"] == {"posiciones": 1, "perforadas": 0, "sin_comprobar": 1,
+                               "error": "No se pudo repasar el stop."}
+    assert pasada.escritorio[-1][0] == "Stop de KO: no se puede comprobar"
+
+
+def test_un_repaso_que_lanza_no_tumba_la_pasada_ni_se_calla(pasada, smtp, monkeypatch):
+    """Una excepción en el repaso: las alertas se revisan igual, la marca dice
+    que los stops no se repasaron y el resumen nombra la posición sin comprobar."""
+    _posicion(pasada.factory, "KO", 130.0, 116.0)
+    _alerta(pasada.factory, "MSFT", "lt", 500.0)
+    _cotiza(pasada.servicio, "MSFT", 400.0)
+
+    def revienta(session, service):
+        raise RuntimeError("la lista guardada está corrupta")
+
+    monkeypatch.setattr(pasada.modulo, "repaso_con_la_lista_guardada", revienta)
+    salida = pasada.correr(TRAS_EL_CIERRE)
+    assert [n["symbol"] for n in salida["nuevas"]] == ["MSFT"]
+    assert salida["stops"]["posiciones"] is None and "RuntimeError" in salida["stops"]["error"]
+    assert "RuntimeError" in al.ultima_pasada(pasada.dir, TRAS_EL_CIERRE)["stops"]["error"]
+    resumen = _resumenes(smtp)[0]
+    assert "stops sin repasar" in resumen["Subject"]
+    assert "- KO · SIN COMPROBAR." in _cuerpo(resumen)
+
+
+def test_el_aviso_y_la_pestana_dicen_lo_mismo_que_api_portfolio(session_factory, pasada):
+    """El mismo libro: KO perforado, AAPL por encima, ZZZ sin precio. La pasada
+    no tiene regla propia: el estado de cada uno es el del repaso de la API."""
+    import time_machine
+
+    for sym, coste, stop in (("KO", 130.0, 116.0), ("AAPL", 90.0, 100.0), ("ZZZ", 100.0, 50.0)):
+        _posicion(session_factory, sym, coste, stop)
+    _cotiza(pasada.servicio, "KO", 112.0)
+    _cotiza(pasada.servicio, "AAPL", 120.0)
+    with time_machine.travel(EN_SESION, tick=False):
+        c = _cliente(session_factory, pasada.servicio)
+        try:
+            api = c.get("/api/portfolio").json()["repaso"]
+            salida = pasada.correr()
+            pestana = c.get("/api/portfolio/alerts").json()["vigilancia"]
+        finally:
+            app.dependency_overrides.clear()
+    de_la_api = {p["symbol"]: p["estado"] for p in api["posiciones"]}
+    assert de_la_api == {"KO": "perforado", "AAPL": "por_encima", "ZZZ": "sin_comprobar"}
+    assert _estados(session_factory) == de_la_api
+    cuenta = {"posiciones": 3, "perforadas": 1, "sin_comprobar": 1, "error": None}
+    assert salida["stops"] == cuenta and pestana["stops"] == cuenta
+    (titulo, cuerpo), = pasada.escritorio
+    ko = next(p for p in api["posiciones"] if p["symbol"] == "KO")
+    assert titulo == "Stop perforado: KO" and "112,00" in cuerpo and "116,00" in cuerpo
+    assert (ko["precio"], ko["stop"]) == (112.0, 116.0)
+
+
+def test_fuera_de_sesion_no_se_descarga_nada(pasada):
+    _posicion(pasada.factory, "KO", 130.0, 116.0)
+    _cotiza(pasada.servicio, "KO", 112.0)
+    _alerta(pasada.factory, "MSFT", "lt", 500.0)
+    _cotiza(pasada.servicio, "MSFT", 400.0)
+    for cuando in (SABADO, datetime(2026, 12, 1, 13, 0, tzinfo=UTC), NOCHE):  # sábado, 8:00 ET, 19:00 ET
+        salida = pasada.correr(cuando)
+        assert pasada.servicio.llamadas == [], cuando
+        assert salida["completa"] is False and "Fuera de sesión" in salida["resumen"]
+    assert pasada.escritorio == []
+    with pasada.factory() as s:
+        assert s.query(Alert).one().last_evaluated_at is None
+    # La marca se deja igualmente, y la pestaña dice que fue fuera de sesión.
+    marca = al.ultima_pasada(pasada.dir, NOCHE + timedelta(minutes=5))
+    assert marca["activa"] is True and marca["completa"] is False
+    assert "fuera del horario de mercado" in marca["nota"] and "Aún no ha hecho ninguna revisión completa" in marca["nota"]
+
+
+def test_siempre_fuerza_la_revision_completa(pasada):
+    _alerta(pasada.factory, "MSFT", "lt", 500.0)
+    _cotiza(pasada.servicio, "MSFT", 400.0)
+    salida = pasada.correr(SABADO, siempre=True)
+    assert salida["completa"] is True and [t for t, _ in pasada.escritorio] == ["Alerta: MSFT"]
+
+
+# --- El resumen del día ---------------------------------------------------------------
+
+
+def _resumenes(smtp):
+    return [m for m in smtp.enviados if m["Subject"].startswith("Resumen del")]
+
+
+def test_el_resumen_sale_una_vez_al_dia_y_solo_tras_el_cierre(pasada, smtp):
+    _posicion(pasada.factory, "AAPL", 90.0, 100.0)
+    _cotiza(pasada.servicio, "AAPL", 120.0)
+    pasada.correr(EN_SESION)
+    pasada.correr(ANTES_DEL_RESUMEN)
+    assert _resumenes(smtp) == []
+    pasada.correr(TRAS_EL_CIERRE)
+    pasada.correr(TRAS_EL_CIERRE + timedelta(minutes=15))
+    pasada.correr(NOCHE)
+    (resumen,) = _resumenes(smtp)
+    assert resumen["Subject"] == "Resumen del 1 dic 2026: tu posición por encima de su stop"
+    texto = _cuerpo(resumen)
+    assert "AAPL · por encima del stop." in texto
+    assert "le falta caer un 16,7 % para tocar el stop" in texto and "valor 1.200,00 USD" in texto
+    assert "cotización de finnhub, 1 dic 2026, 16:12 ET" in texto
+    assert "- Nada: todo se pudo comprobar." in texto
+    # Y el día siguiente, el suyo.
+    pasada.correr(TRAS_EL_CIERRE + timedelta(days=1))
+    assert [m["Subject"][:23] for m in _resumenes(smtp)] == ["Resumen del 1 dic 2026:", "Resumen del 2 dic 2026:"]
+
+
+def test_el_resumen_sigue_la_hora_de_nueva_york_el_dia_que_cambia(pasada, smtp):
+    """A las 20:12 UTC son las 16:12 del viernes 30 oct (EDT) y las 15:12 del
+    lunes 2 nov (EST): el primero tiene resumen y el segundo todavía no."""
+    pasada.correr(datetime(2026, 10, 30, 20, 12, tzinfo=UTC))
+    assert len(_resumenes(smtp)) == 1
+    pasada.correr(datetime(2026, 11, 2, 20, 12, tzinfo=UTC))
+    assert len(_resumenes(smtp)) == 1
+    pasada.correr(datetime(2026, 11, 2, 21, 12, tzinfo=UTC))
+    assert [m["Subject"] for m in _resumenes(smtp)] == [
+        "Resumen del 30 oct 2026: sin posiciones ni alertas", "Resumen del 2 nov 2026: sin posiciones ni alertas"]
+
+
+def test_sin_posiciones_ni_alertas_el_resumen_es_corto_y_lo_dice(pasada, smtp):
+    pasada.correr(TRAS_EL_CIERRE)
+    texto = _cuerpo(_resumenes(smtp)[0])
+    assert "No tienes posiciones abiertas y hoy no ha saltado ninguna alerta de precio." in texto
+    assert "POSICIONES" not in texto
+
+
+def test_el_resumen_pendiente_fuera_de_sesion_solo_descarga_lo_suyo(pasada, smtp):
+    """El Mac despierta a las 19:00 ET: el resumen sale, con el stop repasado, y
+    la única descarga es la cotización de la posición (la alerta no se mira)."""
+    _posicion(pasada.factory, "KO", 130.0, 116.0)
+    _cotiza(pasada.servicio, "KO", 112.0)
+    _alerta(pasada.factory, "MSFT", "lt", 500.0)
+    _cotiza(pasada.servicio, "MSFT", 400.0)
+    salida = pasada.correr(NOCHE)
+    assert pasada.servicio.llamadas == [("quote", {"symbol": "KO"})]
+    assert salida["completa"] is False and salida["resumen_diario"]["enviado"] is True
+    texto = _cuerpo(_resumenes(smtp)[0])
+    assert "KO · STOP PERFORADO: cotiza a 112,00 USD, por debajo de tu límite de pérdida (stop) de " \
+           "116,00 USD. Tu regla dice vender." in texto
+    assert "un 3,4 % por debajo del stop" in texto
+    # No se miró ninguna alerta hoy: el resumen lo dice en vez de callarlo.
+    assert "Hoy no se ha hecho ninguna revisión completa en horario de mercado" in texto
+    # Ya enviado: la pasada siguiente no descarga nada.
+    pasada.correr(NOCHE + timedelta(minutes=15))
+    assert pasada.servicio.llamadas == [] and len(_resumenes(smtp)) == 1
+
+
+def test_el_resumen_dice_lo_que_fallo_y_lo_que_no_se_pudo_comprobar(pasada, smtp, monkeypatch):
+    _posicion(pasada.factory, "ZZZ", 100.0, 90.0)
+    _alerta(pasada.factory, "ROTA", "lt", 10.0)
+    pasada.correr(EN_SESION)
+    original = pasada.modulo.repaso_con_la_lista_guardada
+    monkeypatch.setattr(pasada.modulo, "repaso_con_la_lista_guardada",
+                        lambda s, sv: {"posiciones": [], "error": "No se pudo repasar el stop de tus posiciones."})
+    pasada.correr(EN_SESION + timedelta(minutes=15))
+    monkeypatch.setattr(pasada.modulo, "repaso_con_la_lista_guardada", original)
+    pasada.correr(TRAS_EL_CIERRE)
+    resumen = _resumenes(smtp)[0]
+    texto = _cuerpo(resumen)
+    assert "1 sin comprobar" in resumen["Subject"] and "1 fallo" in resumen["Subject"]
+    assert "- ZZZ (stop): sin precio (ninguna fuente dio su cotización)." in texto
+    assert "- ROTA (alerta): " in texto
+    assert "1 fallo en las pasadas de hoy. El último, martes 1 dic 2026, 10:15 ET: No se pudo repasar" in texto
+
+
+def test_un_resumen_que_no_sale_se_reintenta_con_tope(pasada, smtp):
+    smtp.fallo, smtp.fallo_en = OSError("Network is unreachable"), "login"
+    for i in range(5):
+        salida = pasada.correr(TRAS_EL_CIERRE + timedelta(minutes=15 * i))
+        if i < av.MAX_INTENTOS_RESUMEN:
+            assert salida["resumen_diario"]["enviado"] is False
+        else:
+            assert "resumen_diario" not in salida
+    assert len(smtp.conexiones) == av.MAX_INTENTOS_RESUMEN
+    smtp.fallo = None
+    pasada.correr(TRAS_EL_CIERRE + timedelta(days=1))
+    assert len(_resumenes(smtp)) == 1
+
+
+def test_sin_correo_no_hay_resumen_ni_descarga_fuera_de_sesion(pasada):
+    _posicion(pasada.factory, "KO", 130.0, 116.0)
+    _cotiza(pasada.servicio, "KO", 112.0)
+    salida = pasada.correr(NOCHE)
+    assert pasada.servicio.llamadas == [] and "resumen_diario" not in salida
+
+
+# --- Por correo, y sin la contraseña en ningún sitio --------------------------------------
+
+
+def test_los_avisos_salen_por_correo_y_la_contrasena_no_sale_en_ningun_sitio(pasada, smtp, monkeypatch, capsys):
+    _posicion(pasada.factory, "KO", 130.0, 116.0)
+    _cotiza(pasada.servicio, "KO", 112.0)
+    _alerta(pasada.factory, "MSFT", "lt", 500.0)
+    _cotiza(pasada.servicio, "MSFT", 400.0)
+    smtp.fallo, smtp.fallo_en = smtplib.SMTPException(f"550 rechazado; me diste {CONTRASENA}"), "send"
+    registros = io.StringIO()
+    manejador = logging.StreamHandler(registros)
+    logging.getLogger("app").addHandler(manejador)
+    monkeypatch.setattr(sys, "argv", ["revisar_alertas.py", "--json"])
+    try:
+        assert pasada.modulo.main() == 0  # el reloj y los dobles, los del fixture
+    finally:
+        logging.getLogger("app").removeHandler(manejador)
+    salida = capsys.readouterr().out
+    marca = al.ruta_de_estado(pasada.dir).read_text(encoding="utf-8")
+    for donde in (salida, marca, registros.getvalue()):
+        assert CONTRASENA not in donde and CONTRASENA.replace(" ", "") not in donde
+    # Se intentaron los dos correos (alerta y stop), y la marca dice que no salieron.
+    assert len(smtp.conexiones) == 2
+    estado = al.ultima_pasada(pasada.dir, EN_SESION)["correo"]
+    assert estado["configurado"] is True and estado["ok"] is False
+    assert estado["nota"].startswith("El último correo, un aviso de stop, NO se pudo enviar (1 dic 2026, 10:00 ET)")
+
+
+def test_los_correos_de_alerta_y_de_stop_llevan_fuente_y_hora_en_et(pasada, smtp):
+    _posicion(pasada.factory, "KO", 130.0, 116.0)
+    _cotiza(pasada.servicio, "KO", 112.0)
+    _alerta(pasada.factory, "MSFT", "lt", 500.0)
+    _cotiza(pasada.servicio, "MSFT", 400.0)
+    pasada.correr()
+    alerta, stop = smtp.enviados
+    assert alerta["Subject"] == "Alerta de precio: MSFT"
+    assert "MSFT a 400,00, por debajo de 500,00." in _cuerpo(alerta)
+    assert "Cotización de finnhub, 1 dic 2026, 10:00 ET." in _cuerpo(alerta)
+    assert stop["Subject"] == "Stop perforado: KO — tu regla dice vender"
+    assert "Precio: 112,00 USD (cotización de finnhub, 1 dic 2026, 10:00 ET)." in _cuerpo(stop)
+    assert "Stop: 116,00 USD, fijado al abrir." in _cuerpo(stop)
+    estado = al.ultima_pasada(pasada.dir, EN_SESION)["correo"]
+    assert estado["ok"] is True and estado["nota"] == (
+        "Correo configurado. El último, un aviso de stop, salió el 1 dic 2026, 10:00 ET.")
+
+
+def test_la_pestana_dice_si_el_correo_esta_configurado(pasada):
+    pasada.correr()
+    estado = al.ultima_pasada(pasada.dir, EN_SESION)["correo"]
+    assert estado["configurado"] is False and estado["ok"] is False
+    assert estado["falta"] == ["CORREO_PARA", "CORREO_SMTP_SERVIDOR", "CORREO_SMTP_USUARIO", "CORREO_SMTP_CONTRASENA"]
+    assert "solo llegan al escritorio" in estado["nota"]
+
+
+def test_probar_manda_los_dos_y_dice_si_salieron(pasada, smtp, monkeypatch, capsys):
+    pasada.correr()
+    monkeypatch.setattr(sys, "argv", ["revisar_alertas.py", "--probar"])
+    assert pasada.modulo.main() == 0
+    out = capsys.readouterr().out
+    assert "Escritorio: notificación enviada." in out and "Correo: enviado a victor@example.com" in out
+    assert smtp.enviados[0]["Subject"] == "Prueba de la vigilancia de Análisis Bursátil"
+    assert al.ultima_pasada(pasada.dir, EN_SESION)["correo"]["nota"].startswith(
+        "Correo configurado. El último, el de prueba, salió")
+    smtp.fallo = OSError("sin red")
+    assert pasada.modulo.main() == 1
+    assert "Correo: NO enviado: OSError: sin red." in capsys.readouterr().out

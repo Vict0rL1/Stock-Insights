@@ -48,7 +48,12 @@ contaba lotes como posiciones y repetía el aviso de cada uno. Ahora:
 - `GET /api/portfolio` sirve **`repaso`**: `stops_de_la_cartera` con la lista
   guardada del mercado de Inicio (`DEFAULT_MARKET`), la misma que Explorar enseña al
   abrir (`vencida=aceptar`: la vigente o, caducada, la última de la semana), sin
-  calcular nada. Trae lo mismo que `cartera` en `/api/signals/today` (`abiertas`,
+  calcular nada (`contexto_cartera.repaso_con_la_lista_guardada`; vivía en el router
+  de la cartera y se movió al dominio sin cambiar nada para que la vigilancia con la
+  app cerrada, `scripts/revisar_alertas.py`, avise de los stops con este mismo repaso:
+  un stop perforado avisa por correo al entrar en `perforado`, y `sin_comprobar` tras
+  tres revisiones seguidas, con enfriamiento de 24 h; README, «Alertas que avisan con
+  la app cerrada»). Trae lo mismo que `cartera` en `/api/signals/today` (`abiertas`,
   `en_lista`, `posiciones` o `error`), más `senales` —las filas de esa lista de lo
   que sigue abierto, con su decisión— y `lista` (`mercado`, `as_of`, `estado`,
   `antiguedad_segundos`; `null` si no había ninguna guardada: solo la cotización, y

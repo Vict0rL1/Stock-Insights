@@ -717,3 +717,43 @@ class CashBalance(Base):
     as_of: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     registrado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     nota: Mapped[str | None] = mapped_column(Text)
+
+
+# ---------------------------------------------------------------------------
+# Avisos de la vigilancia con la app cerrada (migración 0010)
+# ---------------------------------------------------------------------------
+
+
+class AvisoEnviado(Base):
+    """Lo que la vigilancia ya avisó, para no repetirlo y saber cuándo rearmarlo.
+
+    El comando corre cada quince minutos en un proceso nuevo: lo que no se guarde
+    aquí se olvida entre pasadas, y un stop perforado avisaría cada quince minutos
+    hasta que silenciaras el correo — la única forma segura de no enterarse del
+    siguiente. Una fila por cosa vigilada (`tipo`, `clave`):
+
+    - `stop`, el símbolo: el estado del último repaso, el stop con que se avisó
+      «perforado» (`stop`; vacío = armado), las revisiones seguidas `sin_comprobar`
+      (`seguidas`) y cuándo se avisó del atasco (`atasco_avisado_en`).
+    - `resumen`, el día en ET («2026-11-30»): cuándo se intentó (`avisado_en`), los
+      intentos y el resultado en `detalle`.
+    - `dia`, el día en ET: las pasadas de ese día, las que fallaron y los avisos que
+      no se pudieron enviar (`detalle`), para que el resumen lo diga.
+
+    No es un registro inmutable como las instantáneas: es estado de trabajo, y se
+    actualiza en su sitio.
+    """
+
+    __tablename__ = "avisos_enviados"
+    __table_args__ = (UniqueConstraint("tipo", "clave", name="uq_aviso_tipo_clave"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tipo: Mapped[str] = mapped_column(String(16))
+    clave: Mapped[str] = mapped_column(String(32))
+    estado: Mapped[str | None] = mapped_column(String(24))
+    stop: Mapped[float | None] = mapped_column(Float)
+    avisado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    seguidas: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    atasco_avisado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    detalle: Mapped[dict | None] = mapped_column(JSON)
+    actualizado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

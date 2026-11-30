@@ -38,6 +38,10 @@ MESES = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", 
 # Una hora de mercado lleva la zona de su bolsa (§1.7): «16:00 ET» no es lo mismo
 # que las 16:00 de quien lo lee.
 ETIQUETAS_ZONA = {"America/New_York": "ET", "America/Toronto": "ET", "UTC": "UTC"}
+# La zona en que se fecha un dato de mercado, gemela de `ZONA_MERCADO` en
+# `formato.ts`. Vivía en `llm/pregunta_llm.py`, y la vigilancia la necesita para
+# su horario y sus correos: una sola, aquí, junto a quien la escribe.
+ZONA_MERCADO = "America/New_York"
 
 
 def _cifra(valor) -> float | None:
