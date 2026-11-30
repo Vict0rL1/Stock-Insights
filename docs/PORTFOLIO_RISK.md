@@ -13,6 +13,9 @@ Pesos y series en dólares, una sola vez, con las reglas de la cartera:
   ponderado y el stop más protector de los fijados; en vivo, con varios lotes y
   alguno sin stop guardado, el más protector de todos, con el recalculado desde el
   coste de ese lote, como el repaso: revisión 15, costuras H1);
+- el stop guardado de cada lote se lee con UNA función, `decision.stop_guardado`,
+  en el Portafolio, el repaso, el motor, el riesgo y «Fijar stop» (ver «El stop
+  guardado, como se lee» abajo);
 - sin precio → sin peso, fuera y nombrada (no vale cero); en vivo nunca se
   rellena con el último cierre de la caché, igual que en `/api/portfolio`;
 - sin moneda o sin tipo de cambio → fuera y nombrada (no se supone dólar);
@@ -80,30 +83,31 @@ Desde la revisión 13 el repaso mira lo mismo que el Portafolio, cosa que antes 
 era cierta:
 
 - el stop es el de cada lote (`portfolio.stop_del_lote`, extraído de
-  `get_portfolio`: el fijado al abrir o, sin él, el recalculado desde el coste de
-  ESE lote, marcado `stop_por_clase` si es el punto medio de su clase); el símbolo
-  está perforado si lo está cualquiera de sus lotes, y se sirve el stop más alto
-  con `lotes`, `lotes_recalculados`, `lotes_por_clase` y `lotes_sin_stop`. Con el
+  `get_portfolio`: el fijado al abrir o, sin él o si es provisional, el recalculado
+  desde el coste de ESE lote, marcado `stop_por_clase` si es el punto medio de su
+  clase y `stop_provisional` si el lote se abrió sin histórico); el símbolo está
+  perforado si lo está cualquiera de sus lotes, y se sirve el stop más alto con
+  `lotes`, `lotes_recalculados`, `lotes_por_clase`, `lotes_provisionales` y
+  `lotes_sin_stop`. Con el
   stop agregado (`agregar_lotes`, el del motor), un lote sin stop y coste 130
   perforado a 104 en el Portafolio salía «por encima» con el 70 del otro (desde la
   revisión 15 el motor también lo cuenta, ver abajo);
 - el precio es la cotización (`_cotizacion`, 60 s) de todas, con el último cierre
   de la lista como reserva: perforado si lo perfora cualquiera de los precios que
-  haya; `por_encima` solo con un precio válido y todos los lotes con stop; un
+  haya; `por_encima` solo con una cotización válida y todos los lotes con stop; un
   precio viejo por encima del stop es `sin_comprobar` y su motivo dice la
-  antigüedad. Cada fila sirve `precio_fuente` (`cotizacion` o
+  antigüedad (y, desde el 30 nov, el último cierre de la lista sin ninguna
+  cotización también, ver abajo). Cada fila sirve `precio_fuente` (`cotizacion` o
   `cierre_de_la_lista`), `precio_proveedor`, `precio_fecha` y todos los `precios`
   mirados;
 - con las fuentes caídas, la cotización fallida se recuerda un minuto en
   `MarketDataService` (`cache.RECORDAR_FALLO`): la primera petición paga los
   reintentos (≈9 llamadas y 9 s de espera por posición) y las demás de ese minuto,
   ninguno;
-- la lista cacheada guarda con qué cartera se calculó (`huella_cartera`,
-  `contexto_cartera.huella_de_cartera`; solo en la caché, la respuesta no la
-  lleva) y Hoy sirve `lista_desfasada`
-  (`cambios_de_cartera`: abiertas, cerradas y cambiadas desde entonces, y si
-  cambió el efectivo; `null` si es la misma; `error` si no se pudo comparar). La
-  caché de 6 h no cambia (M3).
+- la lista cacheada guardaba con qué cartera se calculó (`huella_cartera`) y Hoy
+  servía `lista_desfasada` con lo que había cambiado desde entonces. Desde el 30
+  nov (M3) lo que depende de la cartera se recalcula al servirla y los dos se
+  retiraron (ver «M3» abajo).
 
 **Revisión 15: una regla para el símbolo y para cada lote, y nada que la regla no
 haya mirado.** El estado sale de `contexto_cartera.estado_del_stop`, la misma
@@ -114,8 +118,14 @@ de `/api/portfolio`:
   último cierre de la lista (de hace horas, `valido` con el reloj de la lista) daba
   «por encima» con la cotización rescatada de hace 20 min, e Inicio decía «Nada
   urgente» con la fila del mismo lote «sin comprobar» (cartera H1). Perforar sí
-  puede. **Sin ninguna cotización**, el cierre de la lista sigue dando `por_encima`
-  (revisión 13; cambiarlo a «solo perfora» está pendiente de Victor);
+  puede. **Sin ninguna cotización**, el cierre de la lista daba `por_encima`
+  (revisión 13); desde el 30 nov (decisión de Victor) es `sin_comprobar` con el
+  motivo «solo el último cierre de la lista, 117,00 USD el 27 nov 2026: sin
+  cotización de ahora» (el cierre, en la moneda de la posición, y su fecha en ET;
+  «sin fecha» si no la trae). Sigue pudiendo perforar. Inicio, la línea y la fila de
+  Mi cartera, la ficha, Explorar y los correos de la vigilancia lo dicen igual,
+  porque todos leen `estado_del_stop` (`tests/test_decisiones_30_nov.py`, un test
+  por camino); la fila de Mi cartera escribe además ese cierre y su antigüedad;
 - un precio fechado **antes de abrir el lote** no dice nada de su stop
   (`precios_del_lote`, con `punto_en_el_tiempo.descargado_a_tiempo`: la cotización
   de la caché pedida un momento antes de anotar la compra cuenta; sin fecha, también,
@@ -158,6 +168,67 @@ de `/api/portfolio`:
   guardada), la ficha no escribe «ni ha llegado a tu stop»;
 - en Inicio, la tarjeta de idea lee el repaso de `/api/portfolio` cuando ha llegado,
   el mismo que «Tu cartera» (costuras H3).
+
+**El stop guardado, como se lee (decisiones de Victor del 30 nov).** Una sola
+función, `decision.stop_guardado(stop, coste, clase, provisional)`, para el
+Portafolio (`portfolio.stop_del_lote`), el repaso, el motor
+(`contexto_cartera.agregar_lotes` / `posiciones_para_decidir`), el riesgo
+(`contexto_cartera.construir`) y «Fijar stop»:
+
+- **En la rejilla de precios, hacia arriba** (`decision.stop_en_rejilla`, la misma
+  regla con que se guarda un stop tecleado al abrir): el lado que protege, el que
+  hace saltar antes el stop. Los lotes abiertos entre el 30 sep y el 20 oct
+  guardaron el stop con `round(…, 4)` (92,3456): la fila decía «por encima» a 92,35
+  y el repaso escribía 92,34. Ahora se compara y se escribe 92,35, y a 92,35 está
+  perforado. Un stop bajo el coste que al subirlo llegaría al coste se queda como
+  está (como al abrir). Sin migración: lo guardado no se reescribe.
+- **Provisional**: un lote abierto sin histórico con que medir la volatilidad
+  recibía el punto medio de su clase y quedaba congelado como «fijado al abrir»;
+  con el histórico ya no se podía bajar al medido (revisión 9). Ahora ese stop no
+  se fija: se lee como el de un lote sin stop guardado (`stop: None`), se
+  recalcula desde su coste con la regla de siempre (sin histórico, otra vez el
+  punto medio; con él, el medido) y se marca `stop_provisional`. «Fijar stop» lo
+  deja fijar en cualquier valor —también por debajo, en el medido— y entonces ya
+  es un stop fijado. El motor lo dice en su traza (la regla `stop_perforado` se
+  escribe «…el stop provisional de la posición…», con `datos.provisional`) y en sus
+  razones; `levels.stop_provisional` en la decisión; la fila, el repaso, la
+  creación (`stop_provisional` en la respuesta de `POST /api/portfolio/positions`)
+  y los correos también.
+- **Cómo se distingue**: columna nueva `positions.stop_provisional` (migración
+  0011, aditiva: ninguna fila se toca). Los lotes nuevos la llevan (True el
+  provisional; False medido, tecleado o fijado con «Fijar stop»). Los guardados
+  antes (NULL) se deducen del valor: es provisional si es exactamente el punto
+  medio de su clase desde su coste, con la rejilla o con `round(…, 4)`. La
+  deducción sola no basta a partir de ahora, por eso la columna: un stop medido o
+  fijado a mano que caiga justo en el punto medio (16,5 % en acciones, la
+  distancia de una acción de volatilidad media) se leería como provisional. Para
+  los ya guardados el riesgo es ese mismo, acotado: un stop medido al abrir justo
+  en el 16,5 % pasa a provisional y se recalcula (se ve: la fila lo marca y ofrece
+  «Fijar stop»).
+
+**M3: lo que depende de la cartera, con la de ahora (decisión de Victor, 30 nov).**
+La lista del día se cachea 6 h —puntuar el universo es lo caro— y se calculaba con
+la cartera y el efectivo de entonces; Hoy decía qué había cambiado
+(`lista_desfasada`) y remitía a «Actualizar». Ahora, al servirla —vigente, recién
+calculada o la caducada de `vencida=aceptar`—, `signals.con_la_cartera_de_ahora`
+recalcula:
+
+- la decisión de cada posición que tienes ahora o que la lista daba por tuya
+  (`decisiones_con_la_cartera_de_ahora`: `_decision_segura`, la de `_today`, con el
+  precio y la puntuación de la señal; el calendario de resultados solo si alguna
+  dejó de ser tuya);
+- la lista corta y su tamaño (`_lista_corta_dimensionada`) con tus posiciones y tu
+  efectivo de ahora: una idea comprada después deja de serlo, una posición cerrada
+  vuelve a la lista, y el efectivo anotado mueve el tamaño en la misma visita.
+
+Coste: una lectura de la cartera y del efectivo, una decisión por posición y el
+tamaño de la lista corta; nada del universo se vuelve a puntuar ni a descargar. Lo
+congelado no cambia: las instantáneas del día se toman al calcular la lista
+(`_today`). El repaso de `/api/portfolio` (`repaso.senales`: Inicio, Mi cartera, la
+ficha, la vigilancia) y «Pregúntale a la IA» leen las mismas decisiones
+recalculadas. `lista_desfasada`, `huella_cartera`, `huella_de_cartera` y
+`cambios_de_cartera` se retiraron (contrato: la respuesta de `/api/signals/today`
+ya no trae `lista_desfasada`; el frontend dejó de pintar su aviso).
 
 ## Contribución al riesgo: `portfolio_risk.contribucion_al_riesgo`
 

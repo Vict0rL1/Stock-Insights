@@ -234,6 +234,12 @@ class Position(Base):
     # el stop del día de compra seguía «por encima del stop». NULL = posición
     # anterior a este cambio, cuyo stop se recalcula y se avisa de ello.
     stop: Mapped[float | None] = mapped_column(Float)
+    # Desde la migración 0011 (decisión de Victor, 30 nov): True si `stop` es el
+    # punto medio de su clase porque al abrir no había histórico con que medirlo.
+    # Ese stop es provisional, no fijado: se recalcula desde el coste con la regla
+    # de siempre (`decision.stop_guardado`). False: fijado (medido, tecleado o con
+    # «Fijar stop»). NULL: guardado antes de la columna; se deduce del valor.
+    stop_provisional: Mapped[bool | None] = mapped_column(Boolean)
 
 
 class Alert(Base):

@@ -341,23 +341,28 @@ describe('Mi cartera dice de cada posición lo mismo que Explorar (revisión 14)
 })
 
 describe('la línea y la fila, del mismo cálculo; la regla, solo de lo que ha mirado (revisión 15)', () => {
-  it('sin cotización, el cierre de la lista prueba «por encima»: la fila lo dice, con su precio y su fecha (cartera H1)', async () => {
-    // Lo que sirve el backend (`test_estado_por_simbolo.py`): la fila decía «sin
-    // comprobar» (sin precio propio) bajo «ninguna necesita atención».
+  it('sin cotización, el cierre de la lista no prueba «por encima»: la línea y la fila dicen «sin comprobar» con ese cierre (30 nov)', async () => {
+    // Lo que sirve el backend (`test_estado_por_simbolo.py`, `test_decisiones_30_nov.py`):
+    // hasta el 30 nov, la fila decía «por encima con el último cierre de la lista»
+    // y la línea «ninguna necesita atención». Victor decidió que sin ninguna
+    // cotización ese cierre no prueba nada: «sin comprobar», citándolo.
     const hace10h = new Date(Date.now() - 10 * 3600_000).toISOString()
     const cierre = { precio: 58, fuente: 'cierre_de_la_lista', estado: 'valido', proveedor: 'yfinance', fecha: hace10h }
+    const motivo = 'solo el último cierre de la lista, 58,00 USD el 29 nov 2026: sin cotización de ahora'
     servir(rutasBase((c) => {
       Object.assign(c.positions[0], { price: null, precio_estado: 'desconocido', stop: 50, stop_perforado: null,
-        stop_estado: 'por_encima', stop_motivo: null, stop_precio: cierre })
+        stop_estado: 'sin_comprobar', stop_motivo: motivo, stop_precio: cierre })
       c.repaso = repasoDe([posicionDelRepaso({ symbol: 'KO', en_lista: true, precio: 58, precio_fuente: 'cierre_de_la_lista',
-        precio_fecha: hace10h, precios: [cierre as never] })],
+        precio_fecha: hace10h, precios: [cierre as never], estado: 'sin_comprobar', motivo })],
       { senales: [senalDePosicion('KO', { action: 'mantener', label: 'Mantener' }, 58)] })
     }))
     pintar()
-    expect(await screen.findByText('1 posición abierta · ninguna necesita atención')).toBeInTheDocument()
+    expect(await screen.findByText('1 posición abierta · 1 necesita atención')).toBeInTheDocument()
+    expect(resumen().parentElement!.textContent).toContain(`El límite de pérdida (stop) no se ha podido comprobar: ${motivo}`)
     const fila = screen.getAllByRole('row').find((r) => r.querySelector('a')?.textContent?.includes('KO'))!
-    expect(texto(fila)).toContain('50,00por encima con el último cierre de la lista: 58,00 · hace 10 h')
-    expect(texto(fila)).not.toContain('sin comprobar')
+    expect(texto(fila)).toContain('sin cotización; último cierre de la lista: 58,00 · hace 10 h')
+    expect(texto(fila)).toContain('sin comprobar')
+    expect(texto(fila)).not.toContain('por encima')
   })
 
   it('con la lista caducada, «ninguna necesita atención» dice de cuándo es la regla (costuras H2)', async () => {

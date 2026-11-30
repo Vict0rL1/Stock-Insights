@@ -236,10 +236,12 @@ def test_una_lista_caducada_va_con_su_antiguedad_y_su_cierre_no_da_un_stop_por_b
     _posicion(session_factory, "KO", stop=90.0)
     c = _cliente(session_factory, service, llm)
 
-    # Vigente: el último cierre de la lista vale como precio (como en Inicio).
+    # Vigente: sin cotización, el último cierre de la lista no da el stop por
+    # bueno (decisión de Victor, 30 nov): sin comprobar, citando ese cierre.
     reloj[0] = calculada + timedelta(minutes=1)
     r = c.post("/api/ia/preguntar", json={"pregunta": "¿Cómo va lo mío?"})
-    assert "por encima del stop: precio 100,00\u00a0USD" in llm.llamadas[-1][1]
+    assert "por encima del stop: precio" not in llm.llamadas[-1][1]
+    assert "stop sin comprobar (solo el último cierre de la lista, 100,00\u00a0USD el " in llm.llamadas[-1][1]
 
     # Nueve horas después la lista ha caducado (6 h): se sirve la copia, vieja.
     reloj[0] = AHORA
@@ -250,7 +252,25 @@ def test_una_lista_caducada_va_con_su_antiguedad_y_su_cierre_no_da_un_stop_por_b
     prompt = llm.llamadas[-1][1]
     assert "AVISO: dato VIEJO" in prompt and "(hace 9 h)" in prompt
     assert "por encima del stop: precio" not in prompt
-    assert "stop sin comprobar (solo hay un precio viejo" in prompt
+    assert "stop sin comprobar (solo el último cierre de la lista" in prompt
+    assert service.router.llamadas == []
+
+
+def test_la_lista_va_con_las_decisiones_de_tu_cartera_de_ahora(session_factory):
+    """Como Hoy (decisión de Victor del 30 nov, M3): la lista guardada se puntuó
+    sin KO y la compraste después. La IA recibía a KO como idea de compra y sin
+    la regla de su posición; ahora, con la decisión recalculada con tu cartera, y
+    sin descargar nada."""
+    reloj = [AHORA]
+    service, llm = _servicio_real(session_factory, reloj), LLMFalso()
+    service.cache.set("daily_picks", parametros_lista_diaria("us_sp500"),
+                      _lista(AHORA - timedelta(minutes=5), [_senal("KO", 0.8, 100.0)]))
+    _posicion(session_factory, "KO", stop=90.0)
+    r = _cliente(session_factory, service, llm).post("/api/ia/preguntar", json={"pregunta": "¿Cómo va lo mío?"})
+    assert r.status_code == 200, r.text
+    prompt = llm.llamadas[-1][1]
+    assert "la regla de la lista dice: Mantener" in prompt
+    assert "Ideas de compra de la lista corta, de más a menos convicción:\n- Ninguna" in prompt
     assert service.router.llamadas == []
 
 

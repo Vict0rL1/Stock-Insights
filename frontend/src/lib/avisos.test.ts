@@ -440,6 +440,31 @@ describe('sin comprobar: lo que no se pudo mirar no está en orden', () => {
   })
 })
 
+describe('decisiones del 30 nov: el stop sin cotización y el provisional', () => {
+  it('sin cotización, lo que sirve el backend («sin comprobar», citando el cierre) no es «Mantener»', () => {
+    const motivo = 'solo el último cierre de la lista, 117,00 USD el 27 nov 2026: sin cotización de ahora'
+    const p = posicion({ precio: 117, precio_fuente: 'cierre_de_la_lista', estado: 'sin_comprobar', motivo })
+    const a = avisoDe({ stop: p, decision: decision({ action: 'mantener', owned: true, levels: NIVELES }) })
+    expect(a.tipo).toBe('sin_comprobar')
+    expect(a.frase).toBe(`El límite de pérdida (stop) no se ha podido comprobar: ${motivo}.`)
+  })
+
+  it('un stop provisional se dice: el punto medio de su clase mientras no hay histórico, y no fijado después', () => {
+    const porClase = posicion({ stop_fijado_al_abrir: false, stop_por_clase: true, stop_provisional: true })
+    expect(avisoDe({ stop: porClase }).pasos).toContain(
+      'Ese stop es provisional: el punto medio de su clase, porque no hay histórico con que medirlo; se recalcula cuando lo haya.',
+    )
+    const medido = posicion({ stop_fijado_al_abrir: false, stop_por_clase: false, stop_provisional: true })
+    expect(avisoDe({ stop: medido }).pasos).toContain(
+      'Ese stop era provisional (al abrirla no había histórico): se recalcula desde el coste y no está fijado; puedes fijarlo en Mi cartera.',
+    )
+    const lotes = posicion({ lotes: 3, lotes_recalculados: 2, lotes_por_clase: 1, lotes_provisionales: 1 })
+    expect(avisoDe({ stop: lotes }).pasos).toContain(
+      '2 de sus lotes no tienen stop fijado: el suyo se recalcula desde su coste (1 con el punto medio de su clase; 1 provisional, abierto sin histórico).',
+    )
+  })
+})
+
 describe('mantener y reducir', () => {
   const CAMBIARIA_MANTENER: AlternativaDecision[] = [
     { hacia: 'vender', requiere: 'alguna', condiciones: [] },

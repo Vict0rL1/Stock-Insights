@@ -325,6 +325,12 @@ def _descripcion_del_stop(f: dict) -> str:
         return "sin stop"
     if f.get("stop_fijado_al_abrir"):
         que = "fijado al abrir"
+    elif f.get("stop_provisional") and f.get("stop_por_clase"):
+        # Decisión de Victor (30 nov): ya no se congela, se recalcula con el histórico.
+        que = ("provisional: el punto medio de su clase, porque no hay histórico con que medirlo; "
+               "se recalcula cuando lo haya")
+    elif f.get("stop_provisional"):
+        que = "recalculado desde el coste (era provisional: al abrirla no había histórico)"
     elif f.get("stop_por_clase"):
         que = "recalculado desde el coste con el punto medio de su clase (no había histórico)"
     else:

@@ -134,7 +134,7 @@ vez que arranca, y el backend la hace también antes de aplicar cualquier migrac
 (venga de `start.sh`, de un script o de un `alembic upgrade` a mano). Si la copia falla, no
 se migra. Para copiar a mano: `cd backend && .venv/bin/python -m app.db.copia`.
 
-Las migraciones son 0001–0010 y ninguna borra datos. Si encuentra posiciones imposibles (cantidad ≤ 0 o
+Las migraciones son 0001–0011 y ninguna borra datos. Si encuentra posiciones imposibles (cantidad ≤ 0 o
 coste negativo) se niega a seguir y dice cuáles: corrígelas y vuelve a
 arrancar. Para mirar o mover versiones a mano: `cd backend && alembic current`.
 
@@ -503,16 +503,18 @@ pide primero **la lista guardada**, que no calcula nada:
 | Petición | Respuesta |
 |---|---|
 | `GET /api/signals/today?market=…&vencida=aceptar` con lista vigente | La de siempre (`cached: true`, sin `estado`). |
-| Ídem, con la lista caducada pero de la última semana (el margen de rescate de la caché) | Esa copia, al momento, con `estado: "viejo"`, `antiguedad_segundos` (null si no se sabe) y su `fetched_at`. **No recalcula ni congela instantáneas**: una lista servida es la decisión de cuando se calculó, que ya se congeló entonces. Una copia con la forma de otra versión no se sirve. |
+| Ídem, con la lista caducada pero de la última semana (el margen de rescate de la caché) | Esa copia, al momento, con `estado: "viejo"`, `antiguedad_segundos` (null si no se sabe) y su `fetched_at`. **No vuelve a puntuar ni congela instantáneas**: una lista servida es la decisión de cuando se calculó, que ya se congeló entonces. Lo que depende de tu cartera sí se recalcula (abajo). Una copia con la forma de otra versión no se sirve. |
 | Ídem, sin ninguna | `404` con el motivo en `detail` («No hay ninguna lista de … guardada, ni vigente ni de la última semana…»). |
 | `vencida` con otro valor, o junto a `refresh=true` | `422`: una pide lo guardado al momento y la otra recalcular. |
 
-En los tres casos de `200` el repaso de stops (`cartera`) y `lista_desfasada` se
-calculan en esa petición, como siempre: la lista puede ser de hace 9 h, el repaso
-de tus stops es de ahora. Con la copia caducada, el último cierre de cada señal
-entra en el repaso como precio **viejo** (`contexto_cartera.senales_para_el_stop`):
-sin cotización, un cierre de hace días por encima del stop daba «por encima»;
-ahora da `sin_comprobar` (revisión 14).
+En los tres casos de `200` el repaso de stops (`cartera`) y lo que depende de tu
+cartera (las decisiones sobre tus posiciones y la lista corta con su tamaño,
+`signals.con_la_cartera_de_ahora`) se calculan en esa petición: la lista puede ser
+de hace 9 h, lo que depende de tu cartera es de ahora (decisión de Victor del 30
+nov, M3). Con la copia caducada, el último cierre de cada señal entra en el repaso
+como precio **viejo** (`contexto_cartera.senales_para_el_stop`): sin cotización, un
+cierre de hace días por encima del stop daba «por encima»; ahora da `sin_comprobar`
+(revisión 14), como cualquier cierre de la lista sin cotización (30 nov).
 
 Con la copia caducada a la vista («Lista de hace 9 h; actualizando…»), la pantalla
 pide la normal detrás y la sustituye al llegar. Sin ninguna (primera vez, o más de
@@ -663,7 +665,14 @@ bajo este precio, tomar beneficios en este otro, revisar si pierde la media).
 precio de hoy.** El stop es un % bajo tu precio de compra —el que fijaste al
 entrar, no uno recalculado cada día— y el objetivo se ancla igual; lo que se
 muestra en pantalla es la distancia que queda **desde el precio actual**, que
-puede ser positiva si el stop ya está perforado. No hay zona de compra ni peso
+puede ser positiva si el stop ya está perforado. Dos matices (decisiones de Victor
+del 30 nov): si al abrirla no había histórico con que medir la volatilidad, su
+stop es el punto medio de su clase y es **provisional** —no se fija, se recalcula
+desde tu coste con el histórico cuando lo haya, y la pantalla, la traza del motor
+y los correos lo dicen (`stop_provisional`)—; y un stop guardado con más decimales
+de los que admite la rejilla de precios (los lotes abiertos entre el 30 sep y el
+20 oct) se lee en la rejilla hacia arriba, el lado que hace saltar antes el stop,
+al compararlo y en pantalla (`decision.stop_guardado`), sin reescribir lo guardado. No hay zona de compra ni peso
 sugerido: no se propone entrar en algo que ya tienes, y menos si la acción es
 vender.
 
@@ -686,26 +695,33 @@ El repaso mira lo mismo que el Portafolio (revisión 13):
   de la lista, ese cierre (de hasta 12 h: 6 de la descarga y 6 de la lista): KO a
   112 con el stop en 116 salía «por encima» en Hoy y perforada en el Portafolio.
   Fail-safe: perforada si la perfora cualquiera de los precios que haya;
-  `por_encima` solo con un precio válido; un precio viejo por encima del stop es
-  `sin_comprobar`, con su antigüedad. Cada fila dice de dónde y de cuándo es su
+  `por_encima` solo con una cotización válida; un precio viejo por encima del
+  stop es `sin_comprobar`, con su antigüedad, y sin ninguna cotización el último
+  cierre de la lista también: «solo el último cierre de la lista, X el D: sin
+  cotización de ahora» (decisión de Victor, 30 nov). Cada fila dice de dónde y de cuándo es su
   precio (`precio_fuente`, `precio_proveedor`, `precio_fecha`; todos los mirados
   en `precios`).
 - **Stop:** el de CADA lote, con la misma función que el Portafolio
-  (`portfolio.stop_del_lote`: el fijado al abrir o, sin él, el recalculado desde
-  el coste de ese lote). Un símbolo está perforado si lo está cualquiera de sus
-  lotes; se sirve el stop más alto y cuántos lotes lo recalculan (`lotes`,
-  `lotes_recalculados`, `lotes_por_clase`, `lotes_sin_stop`).
+  (`portfolio.stop_del_lote`: el fijado al abrir, leído en la rejilla, o, sin él
+  o si es provisional, el recalculado desde el coste de ese lote). Un símbolo está
+  perforado si lo está cualquiera de sus lotes; se sirve el stop más alto y cuántos
+  lotes lo recalculan (`lotes`, `lotes_recalculados`, `lotes_por_clase`,
+  `lotes_provisionales`, `lotes_sin_stop`; `stop_provisional` del servido).
 - **Coste:** una cotización por posición y petición, de la caché; con las
   fuentes caídas, el fallo se recuerda un minuto (ver «TTL por tipo de dato»).
-- **Lista desfasada:** la lista sigue cacheada 6 h con la cartera de cuando se
-  puntuó (decisión abierta, M3), pero guarda con qué cartera (`huella_cartera`:
-  posiciones abiertas y efectivo anotado; solo en la caché, no en la respuesta) y
-  Hoy sirve `lista_desfasada` con qué
-  cambió desde entonces (`abiertas`, `cerradas`, `cambiadas`, `efectivo`; o
-  `error` si no se pudo comparar; `null` si es la misma). La pantalla lo avisa y
-  remite a «Actualizar»; «Mi cartera» se construye con el repaso: las filas de
-  la lista, solo de lo abierto ahora; lo abierto después de puntuar, aparte y con
-  su stop.
+- **Con tu cartera de ahora (M3, decisión de Victor del 30 nov):** la lista sigue
+  cacheada 6 h —la puntuación del universo es lo caro—, pero al servirla (vigente,
+  recién calculada o la caducada de `vencida=aceptar`) se recalcula lo que depende
+  de tu cartera: la decisión de cada posición que tienes ahora o que la lista daba
+  por tuya (`signals.decisiones_con_la_cartera_de_ahora`, con el precio y la
+  puntuación de la lista) y la lista corta con su tamaño, con tus posiciones y tu
+  efectivo de ahora. Una lectura de la cartera y del efectivo, una decisión por
+  posición; nada del universo. Las instantáneas siguen siendo las de cuando se
+  calculó. Hasta entonces la lista guardaba su huella (`huella_cartera`) y Hoy
+  servía `lista_desfasada` con lo que había cambiado, remitiendo a «Actualizar»:
+  ya no hace falta y se retiró (una lista guardada antes con la huella no la
+  sirve). El repaso de `/api/portfolio` (Inicio, Mi cartera, la ficha) y
+  «Pregúntale a la IA» leen las mismas decisiones recalculadas.
 - **Las tres pantallas, una fuente (revisión 14):** `GET /api/portfolio` sirve el
   mismo repaso (`repaso`, con la lista guardada de Inicio y las `senales` de lo
   abierto) y cada fila mira su stop con esos precios (`stop_perforado`,
@@ -714,9 +730,10 @@ El repaso mira lo mismo que el Portafolio (revisión 13):
   `docs/PORTFOLIO_RISK.md`.
 - **Una regla para el símbolo y para el lote (revisión 15):**
   `contexto_cartera.estado_del_stop` decide el repaso de cada símbolo y la fila de
-  cada lote (`stop_estado`, `stop_motivo`, `stop_precio`). Con una cotización,
-  aunque sea vieja, el último cierre de la lista no da «por encima» (sí perfora); sin
-  ninguna cotización sigue dándolo (revisión 13, pendiente de Victor). Un precio de
+  cada lote (`stop_estado`, `stop_motivo`, `stop_precio`). El último cierre de la
+  lista nunca da «por encima» (sí perfora): con una cotización, aunque sea vieja,
+  decide ella; sin ninguna, `sin_comprobar` citando ese cierre y su fecha (decisión
+  de Victor del 30 nov; hasta entonces lo daba, revisión 13). Un precio de
   antes de abrir el lote no cuenta para su stop. Las posiciones del mercado que una
   lista parcial aún no ha puntuado van `pendiente`, y `repaso.lista` dice si es
   `completa`. Inicio y Mi cartera solo afirman «la regla no manda vender ni reducir»
@@ -2509,7 +2526,9 @@ Lo que cambia para quien usa la app:
   copia marcada como vieja, con su antigüedad.
 - **Los límites de riesgo dicen si se aplicaron.** Si no se pudo medir la
   correlación, la pantalla lo dice en rojo en vez de enseñar «sin clusters».
-- **El stop se fija al comprar** y ya no se recalcula.
+- **El stop se fija al comprar** y ya no se recalcula. (Salvo el provisional de
+  una compra sin histórico con que medirlo, que se recalcula cuando lo hay:
+  decisión de Victor del 30 nov.)
 - **Cada decisión del motor se congela** con todo lo que vio, y no se puede
   modificar: es lo que permite medir el sistema fuera del backtest.
 - **El holdout está bloqueado de verdad**: fijo, y no se mira desde la interfaz.

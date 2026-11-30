@@ -380,10 +380,15 @@ export interface PortfolioPosition {
   sin_convertir?: string
   /** Stop en la moneda del instrumento. */
   stop?: number | null
-  /** true = fijado al abrir; false = recalculado (posición anterior al RC1). */
+  /** true = fijado al abrir; false = recalculado (posición anterior al RC1, o
+   *  de stop provisional). */
   stop_fijado_al_abrir?: boolean
   /** Recalculado sin histórico: el punto medio de su clase, no un stop medido. */
   stop_por_clase?: boolean
+  /** Abierta sin histórico con que medir su volatilidad: su stop (el punto medio
+   *  de su clase) es provisional, no fijado, y se recalcula cuando hay histórico
+   *  (decisión del 30 nov). Ausente en una respuesta anterior. */
+  stop_provisional?: boolean
   /** Con la regla del motor (precio en o por debajo del stop). null = sin
    *  precio o sin stop: no se sabe. */
   stop_perforado?: boolean | null
@@ -741,6 +746,8 @@ export interface DecisionLevels {
   /** Sobre una posición: si el stop es el fijado al abrirla (true) o uno
    *  recalculado con la volatilidad de hoy (false, posiciones antiguas). */
   stop_fijado_al_abrir?: boolean
+  /** Sobre una posición: su stop es provisional (abierta sin histórico); solo si lo es. */
+  stop_provisional?: boolean
 }
 
 /** Qué hacer, a qué precio y con qué salida. Reglas mecánicas, no opinión. */
@@ -944,11 +951,6 @@ export interface TodayResponse {
    *  mercado. Se repasa en cada petición, fuera de la caché de la lista. Sin
    *  él (respuesta antigua) no se sabe y no se dice «nada urgente». */
   cartera?: StopsDeCartera
-  /** La lista se cachea 6 h con la cartera de cuando se puntuó; el repaso es de
-   *  ahora. null = calculada con la cartera de ahora; si no, qué cambió desde
-   *  entonces (o `error` si no se pudo comparar). Ausente en una respuesta
-   *  antigua. */
-  lista_desfasada?: ListaDesfasada | null
   /** Solo en la copia caducada que se sirve al momento (`vencida=aceptar`):
    *  `viejo`. La lista es de cuando se calculó; el repaso (`cartera`), de ahora. */
   estado?: 'viejo'
@@ -968,20 +970,6 @@ export interface InstantaneasDeLista {
   error: string | null
   /** Por qué no se congeló (lista parcial: pendientes o fallidas); null si se congeló. */
   sin_congelar: string | null
-}
-
-/** Qué cambió en la cartera desde que se calculó la lista (`contexto_cartera.cambios_de_cartera`). */
-export interface ListaDesfasada {
-  /** Abiertas después de calcularla: su decisión no es de posición. */
-  abiertas: string[]
-  /** Cerradas después: su decisión de posición ya no vale. */
-  cerradas: string[]
-  /** Con otra cantidad, coste medio, stop o número de lotes. */
-  cambiadas: string[]
-  /** El efectivo anotado cambió: el tamaño de las ideas es de antes. */
-  efectivo: boolean
-  /** No se pudo comparar: no se sabe si es la misma cartera. */
-  error?: string
 }
 
 /** Repaso del stop de la cartera (`contexto_cartera.stops_de_la_cartera`). */
@@ -1026,11 +1014,16 @@ export interface StopDePosicion {
   stop: number | null
   stop_fijado_al_abrir: boolean
   stop_por_clase: boolean
+  /** El del lote que se sirve es provisional: abierto sin histórico, no fijado
+   *  (decisión del 30 nov). Ausente en una respuesta anterior. */
+  stop_provisional?: boolean
   lotes?: number
   /** Lotes sin stop guardado: el suyo se recalcula desde su coste. */
   lotes_recalculados?: number
   /** De esos, los que sin histórico usan el punto medio de su clase. */
   lotes_por_clase?: number
+  /** De esos, los abiertos sin histórico: su stop era provisional. */
+  lotes_provisionales?: number
   /** Lotes sin stop ni coste con que calcularlo. */
   lotes_sin_stop?: number
   /** Fail-safe: perforado si lo perfora cualquiera de los precios; por encima

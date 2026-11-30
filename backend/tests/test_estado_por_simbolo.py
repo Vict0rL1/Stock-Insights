@@ -36,9 +36,9 @@ def _lista(senales: list[dict]) -> dict:
             "complete": True, "huella_cartera": None, "as_of": iso_utc(), "market": "us_sp500"}
 
 
-def _senal(symbol: str, cierre: float, decision: dict) -> dict:
+def _senal(symbol: str, cierre: float, decision: dict, score: float | None = None) -> dict:
     return {"symbol": symbol, "price": {"last": cierre, "estado": "valido", "source": "yfinance", "as_of": iso_utc()},
-            "decision": decision}
+            "decision": decision, **({"score": score} if score is not None else {})}
 
 
 def _pedir(session_factory, service, *urls):
@@ -77,7 +77,9 @@ def test_mi_cartera_lee_el_mismo_repaso_que_explorar_y_la_fila_de_ko_esta_perfor
 def test_las_decisiones_de_la_lista_viajan_solo_para_lo_que_sigue_abierto(session_factory):
     """Una venta por puntuación (stop intacto) es «Vender» en Explorar: Mi cartera
     e Inicio necesitan la fila de la lista para decir lo mismo. Las de empresas
-    que no tienes no viajan."""
+    que no tienes no viajan. La decisión se recalcula con la posición de ahora y
+    la puntuación de la lista (M3, decisión de Victor del 30 nov): la de KO sale
+    de su −0,6."""
     vender = {"action": "vender", "owned": True,
               "reglas": [{"id": "puntuacion_desfavorable", "resultado": "cumple", "efecto": "vender",
                           "papel": "decide", "datos": {"valor": -0.6, "umbral": -0.35}}]}
@@ -86,7 +88,7 @@ def test_las_decisiones_de_la_lista_viajan_solo_para_lo_que_sigue_abierto(sessio
         s.commit()
     service = Servicio(CacheStore(session_factory))
     service.cache.set("daily_picks", parametros_lista_diaria("us_sp500"), _lista([
-        _senal("KO", 120.0, vender), _senal("PEP", 150.0, {"action": "comprar", "owned": False})]))
+        _senal("KO", 120.0, vender, score=-0.6), _senal("PEP", 150.0, {"action": "comprar", "owned": False})]))
     (cartera,) = _pedir(session_factory, service, "/api/portfolio")
 
     repaso = cartera["repaso"]
@@ -228,10 +230,11 @@ def test_con_la_cotizacion_vieja_el_cierre_de_la_lista_no_da_por_encima(session_
 
 
 def test_sin_cotizacion_la_fila_dice_lo_mismo_que_el_repaso(session_factory):
-    """Sin ninguna cotización, el cierre de la lista sigue dando «por encima»
-    (revisión 13, pendiente de Victor). La fila decía «sin comprobar» (sin precio
-    propio) bajo una línea con «ninguna necesita atención»: ahora lee el mismo
-    estado, con el precio que lo prueba (revisión 15, cartera H1)."""
+    """Sin ninguna cotización, el cierre de la lista daba «por encima» (revisión
+    13). Victor decidió el 30 nov que sea «sin comprobar», citando ese cierre y su
+    fecha. La fila decía «sin comprobar» (sin precio propio) bajo una línea con
+    «ninguna necesita atención»: lee el mismo estado y el mismo motivo, con el
+    cierre que lo decide (revisión 15, cartera H1)."""
     with session_factory() as s:
         ex._posicion(s, ex._instrumento(s, "KO", "Consumer Staples"), 10, 100.0, 110.0)
         s.commit()
@@ -239,9 +242,12 @@ def test_sin_cotizacion_la_fila_dice_lo_mismo_que_el_repaso(session_factory):
                       {"action": "mantener", "owned": True})
     cartera = _cartera_con_lista(session_factory, SinCotizacion, lista)
     pos, fila = cartera["repaso"]["posiciones"][0], cartera["positions"][0]
-    assert pos["estado"] == "por_encima"
-    assert (fila["price"], fila["stop_estado"]) == (None, "por_encima")
+    motivo = "solo el último cierre de la lista, 115,00\u00a0USD el 24 nov 2026: sin cotización de ahora"
+    assert (pos["estado"], pos["motivo"]) == ("sin_comprobar", motivo)
+    assert (fila["price"], fila["stop_estado"], fila["stop_motivo"]) == (None, "sin_comprobar", motivo)
     assert (fila["stop_precio"]["fuente"], fila["stop_precio"]["precio"]) == ("cierre_de_la_lista", 115.0)
+    # Perforar sí puede: no se sabe, que no es «intacto».
+    assert fila["stop_perforado"] is None
 
 
 class Cotiza131(Servicio):

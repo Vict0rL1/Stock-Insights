@@ -95,10 +95,6 @@ _PAYLOAD_KEYS = frozenset(
         "scored",
         "requested",
         "complete",
-        # Con qué cartera se calculó: sin ella no se puede decir si la lista
-        # cacheada está desfasada (revisión 13), así que lo guardado antes se
-        # recalcula una vez.
-        "huella_cartera",
     }
 )
 
@@ -1151,8 +1147,8 @@ def today(
         None,
         description=(
             "«aceptar»: si no hay lista vigente, sirve al momento la última guardada aunque "
-            "haya caducado (`estado: viejo` y su `antiguedad_segundos`), sin recalcular ni "
-            "congelar instantáneas; 404 si no hay ninguna"
+            "haya caducado (`estado: viejo` y su `antiguedad_segundos`), sin volver a puntuar ni "
+            "congelar instantáneas (lo que depende de tu cartera sí se recalcula); 404 si no hay ninguna"
         ),
     ),
     service: MarketDataService = Depends(get_service),
@@ -1179,6 +1175,9 @@ def today(
             if vencida is not None
             else _today(market, refresh, budget, service, session)
         )
+        # Lo que depende de tu cartera, con la de ahora: también en la lista
+        # cacheada y en la caducada (decisión de Victor, 30 nov: M3).
+        payload = con_la_cartera_de_ahora(payload, session, service)
     except HTTPException:
         raise  # 404/502 ya llevan su explicación
     except Exception as exc:  # noqa: BLE001 — se reporta, no se traga
@@ -1195,11 +1194,10 @@ def today(
     # cada petición, también el de las que no están en este mercado, y también
     # cuando se sirve la copia caducada (`vencida`): la lista es de entonces, el
     # repaso es de ahora.
-    # La huella se queda en la caché, no en la respuesta: la pantalla lee lo que
-    # cambió (`lista_desfasada`), no las cantidades y costes de cuando se puntuó.
+    # Una lista guardada antes del 30 nov lleva la huella de la cartera con que
+    # se calculó (`huella_cartera`, del viejo `lista_desfasada`): ya no se sirve.
     # Una copia, no un `pop`: con una caché que guarda la referencia, quitarla
-    # aquí dejaba la lista guardada sin huella y la siguiente petición la
-    # recalculaba entera.
+    # aquí cambiaría la lista guardada.
     # Con la copia caducada, el cierre de cada señal viaja VIEJO
     # (`senales_para_el_stop`): decía «valido», el de cuando se calculó, y con
     # yfinance caído un cierre de hace 6 días por encima del stop daba «por
@@ -1212,7 +1210,6 @@ def today(
     respuesta["cartera"] = _repaso_de_stops(
         session, service, senales_para_el_stop(payload, payload.get("estado")), pendientes_de_la_lista(payload)
     )
-    respuesta["lista_desfasada"] = _lista_desfasada(session, payload.get("huella_cartera"))
     return respuesta
 
 
@@ -1251,7 +1248,8 @@ def _lista_guardada(market: str, service: MarketDataService) -> dict:
     No congela instantáneas ni toca la caché: una lista servida es la decisión de
     cuando se calculó, que ya se congeló entonces, y congelarla ahora la fecharía
     como de hoy (igual que una servida vigente). Una copia con la forma de otra
-    versión no se sirve: la normal la recalcula.
+    versión no se sirve: la normal la recalcula. Lo que depende de tu cartera lo
+    recalcula quien la sirve (`con_la_cartera_de_ahora`, M3).
     """
     datos_mercado = _mercado(market)
     cache_params = parametros_lista_diaria(market)
@@ -1274,26 +1272,69 @@ def _lista_guardada(market: str, service: MarketDataService) -> dict:
     return {**copia, "estado": Estado.VIEJO.value, "antiguedad_segundos": copia.get("antiguedad_segundos")}
 
 
-def _lista_desfasada(session: Session, antes: dict | None) -> dict | None:
-    """Si la lista se calculó con otra cartera, qué cambió desde entonces.
+def decisiones_con_la_cartera_de_ahora(
+    senales: list[dict], posiciones: dict[str, dict], session: Session, service: MarketDataService,
+    clase: str = "accion",
+) -> list[dict]:
+    """Las señales de una lista guardada, con la decisión de cada posición
+    recalculada con tu cartera de ahora: las que tienes ahora y las que la
+    lista daba por tuyas. Las demás, tal cual.
 
-    La lista se cachea 6 h con la cartera de cuando se puntuó (decisión abierta,
-    M3: aquí no se recalcula), y el repaso de stops es de ahora. Sin decirlo, una
-    posición abierta después no salía en «Mi cartera» ni en «Fuera de la lista»,
-    la pantalla afirmaba «Ninguna de tus posiciones está en EE. UU. — S&P 500» y
-    la nota del tamaño, «no tienes posiciones abiertas», junto a un repaso con
-    dos (revisión 13). None si es la misma; si no se puede comparar, se dice: no
-    saberlo no es «la misma»."""
-    from app.contexto_cartera import cambios_de_cartera, huella_de_cartera
+    La decisión sobre una posición depende de ella (su coste y su stop: el
+    fijado, el provisional o el recalculado) y la lista se cachea 6 h: una
+    posición abierta después salía con la decisión de compra, una cerrada seguía
+    diciendo «Vender» y un stop subido después no contaba (revisión 13, M3).
+    `_decision_segura` es la misma función pura de `_today`, con el precio y la
+    puntuación que ya están en la señal: nada se descarga ni se vuelve a puntuar
+    (decisión de Victor, 30 nov). El calendario de resultados (cacheado 12 h)
+    solo se pide si alguna dejó de ser tuya: lo usa la decisión de compra.
 
-    try:
-        if antes is not None:
-            return cambios_de_cartera(antes, huella_de_cartera(session))
-    except Exception:  # noqa: BLE001 — la lista sigue y lo dice
-        log("riesgo").exception("Hoy: no se pudo comparar la cartera de la lista con la de ahora")
-    return {"abiertas": [], "cerradas": [], "cambiadas": [], "efectivo": False,
-            "error": "No se pudo comprobar si esta lista se calculó con tu cartera de ahora "
-                     "(el motivo está en el log del backend)."}
+    Diccionarios nuevos: la lista guardada no se toca."""
+    tocadas = {s.get("symbol") for s in senales
+               if s.get("symbol") in posiciones or (s.get("decision") or {}).get("owned")}
+    if not tocadas:
+        return list(senales)
+    reglas = _stored_rule_backtest(session, clase=clase)
+    resultados = _proximos_resultados(service) if tocadas - set(posiciones) else {}
+    return [
+        {**s, "decision": _decision_segura(s, posiciones.get(s["symbol"]), reglas, clase=clase,
+                                           resultados_en=resultados.get(s["symbol"]))}
+        if s.get("symbol") in tocadas else s
+        for s in senales
+    ]
+
+
+def con_la_cartera_de_ahora(payload: dict, session: Session, service: MarketDataService) -> dict:
+    """La lista del día con lo que depende de tu cartera recalculado al servirla.
+
+    La lista se cachea 6 h con la cartera y el efectivo de cuando se puntuó, y
+    Hoy decía qué había cambiado desde entonces (`lista_desfasada`, revisión 13)
+    remitiendo a «Actualizar», que vuelve a puntuar el universo. Victor decidió
+    el 30 nov (M3) que lo que depende de la cartera se recalcule en cada visita:
+    las decisiones sobre tus posiciones (`decisiones_con_la_cartera_de_ahora`) y
+    la lista corta con su tamaño (`_lista_corta_dimensionada`, con tus posiciones
+    y tu efectivo de ahora), también en la lista vigente servida de la caché y en
+    la caducada (`vencida=aceptar`). La puntuación, los precios y las demás
+    decisiones siguen en caché. Coste: una lectura de la cartera, una del
+    efectivo, una decisión por posición y el tamaño de la lista corta; nada del
+    universo.
+
+    Lo congelado no cambia: las instantáneas del día se toman al calcular la
+    lista (`_today`), con la cartera de entonces, y una lista servida no congela.
+    El repaso del stop (`cartera`) ya era de cada petición."""
+    from app.contexto_cartera import posiciones_para_decidir
+
+    posiciones = posiciones_para_decidir(session, service=service)
+    efectivo = _efectivo_para_hoy(session, service)
+    senales = decisiones_con_la_cartera_de_ahora(
+        payload.get("signals") or [], posiciones, session, service, payload.get("asset_class", "accion"))
+    return {
+        **payload,
+        "signals": senales,
+        "shortlist": _lista_corta_dimensionada(
+            senales, posiciones, efectivo["usd"], efectivo.get("detalle"), efectivo_motivo=efectivo.get("motivo"),
+        ),
+    }
 
 
 def _repaso_de_stops(
@@ -1351,16 +1392,11 @@ def _today(
     # más protector de sus lotes: el fijado al abrir o, en un lote sin stop
     # guardado junto a otros, el recalculado desde su coste, el mismo que mira el
     # repaso (revisión 15, costuras H1).
-    from app.contexto_cartera import huella_de_cartera, posiciones_para_decidir
+    # Esto es lo que se congela; al servirla, `today()` lo recalcula con la
+    # cartera de ese momento (`con_la_cartera_de_ahora`, M3).
+    from app.contexto_cartera import posiciones_para_decidir
 
     posiciones = posiciones_para_decidir(session, service=service)
-    # Con qué cartera se calcula: viaja en la caché y `today()` la compara con
-    # la de ahora (`_lista_desfasada`). Como el efectivo, no puede costar la lista.
-    try:
-        huella = huella_de_cartera(session)
-    except Exception:  # noqa: BLE001 — sin huella, Hoy dice que no puede comparar
-        log("riesgo").exception("Hoy: no se pudo tomar la huella de la cartera")
-        huella = None
     # El efectivo anotado (migración 0008) entra en los pesos de lo que ya
     # tienes, igual que en el coste de oportunidad (M3).
     efectivo = _efectivo_para_hoy(session, service)
@@ -1495,7 +1531,6 @@ def _today(
         "calibrated": calibrated,
         "momentum_source": momentum_source,
         "data_meta": universes_meta(),
-        "huella_cartera": huella,
         "note": (
             f"Puntuadas {len(ranked)} empresas de {requested} en "
             f"{sum(1 for s in sectors_meta if s['usable'])} sectores. Cada empresa "

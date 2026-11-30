@@ -67,10 +67,11 @@ const filaDe = (symbol: string) =>
 // ---------------------------------------------------------------------------
 
 /** HSY es la idea nº 1 de la lista guardada; la compraste DESPUÉS de calcularla:
- *  el repaso (de ahora) la trae abierta y el backend marca la lista desfasada. */
+ *  el repaso (de ahora) la trae abierta y la decisión de la lista no es de
+ *  posición. El backend ya la recalcula al servirla (M3, 30 nov); la pantalla
+ *  sigue sin decir «Comprar» si le llega así. */
 const compradaDespues = (hoy: Hoy) => {
   hoy.cartera = { abiertas: 1, en_lista: 1, posiciones: [posicion({ symbol: 'HSY' })] }
-  hoy.lista_desfasada = { abiertas: ['HSY'], cerradas: [], cambiadas: [], efectivo: false }
 }
 
 describe('H1: una idea que ya tienes no dice «Comprar» en su tarjeta', () => {
@@ -108,7 +109,6 @@ describe('H1: una idea que ya tienes no dice «Comprar» en su tarjeta', () => {
       ebay = posicion({ symbol: 'EBAY', precio: 40, stop: 45, estado: 'perforado' })
       hoy.signals = [...hoy.signals, ...hoy.shortlist.evitar.filter((s) => !hoy.signals.some((x) => x.symbol === s.symbol))]
       hoy.cartera = { abiertas: 1, en_lista: 1, posiciones: [ebay] }
-      hoy.lista_desfasada = { abiertas: ['EBAY'], cerradas: [], cambiadas: [], efectivo: false }
     })
     const panel = (await screen.findByRole('heading', { name: 'Lo que NO comprar ahora' }, { timeout: 3000 })).closest('details')!
     const enPanel = [...panel.querySelectorAll('li')].find((li) => li.textContent?.includes('EBAY'))!.querySelector('[data-aviso]')!

@@ -328,24 +328,39 @@ export function avisoDeLaFila(
 /** Qué stop es el que se enseña cuando no es el fijado al abrir de un solo lote:
  *  el más alto de varios lotes, recalculado desde el coste o el punto medio de
  *  su clase. Hoy enseñaba el más alto de los FIJADOS y callaba el lote sin stop
- *  que el Portafolio daba por perforado (revisión 13). */
+ *  que el Portafolio daba por perforado (revisión 13).
+ *
+ *  El de un lote abierto sin histórico es PROVISIONAL (`stop_provisional`): el
+ *  punto medio de su clase ya no queda fijado, se recalcula cuando hay histórico
+ *  (decisión del 30 nov), y se dice. */
 export function notasDelStop(p: StopDePosicion): string[] {
   const lotes = p.lotes ?? 1
   const recalculados = p.lotes_recalculados ?? 0
   const porClase = p.lotes_por_clase ?? 0
+  const provisionales = p.lotes_provisionales ?? 0
   const notas: string[] = []
   if (p.stop === null) return notas
-  const deQue = p.stop_por_clase
-    ? 'es el punto medio de su clase, no uno medido'
-    : !p.stop_fijado_al_abrir
-      ? 'no se fijó al abrir: se recalcula desde el coste, como en Mi cartera'
-      : null
+  const deQue =
+    p.stop_provisional && p.stop_por_clase
+      ? 'es provisional: el punto medio de su clase, porque no hay histórico con que medirlo; se recalcula cuando lo haya'
+      : p.stop_provisional
+        ? 'era provisional (al abrirla no había histórico): se recalcula desde el coste y no está fijado; puedes fijarlo en Mi cartera'
+        : p.stop_por_clase
+          ? 'es el punto medio de su clase, no uno medido'
+          : !p.stop_fijado_al_abrir
+            ? 'no se fijó al abrir: se recalcula desde el coste, como en Mi cartera'
+            : null
   if (lotes > 1) {
     notas.push(`Es el más alto de los de sus ${lotes} lotes${deQue ? `, y ${deQue}` : ''}.`)
     if (recalculados > 0 && p.stop_fijado_al_abrir) {
+      const de = [
+        porClase > 0 && `${porClase} con el punto medio de su clase`,
+        provisionales > 0 &&
+          `${provisionales} ${plural(provisionales, 'provisional, abierto sin histórico', 'provisionales, abiertos sin histórico')}`,
+      ].filter(Boolean)
       notas.push(
         `${recalculados} de sus lotes no ${plural(recalculados, 'tiene', 'tienen')} stop fijado: el suyo se recalcula desde su coste${
-          porClase > 0 ? ` (${porClase} con el punto medio de su clase)` : ''
+          de.length > 0 ? ` (${de.join('; ')})` : ''
         }.`,
       )
     }

@@ -415,18 +415,19 @@ describe('lo que Inicio afirma, solo si lo ha mirado', () => {
     expect(await within(ideas()).findByText(/De momento ninguna entre las 240 de 502 empresas analizadas/, {}, { timeout: 3000 })).toBeInTheDocument()
   })
 
-  it('una idea que compraste después de calcular la lista no dice «Comprar», y se dice que la lista es de otra cartera', async () => {
+  it('una idea que compraste después de calcular la lista no dice «Comprar»', async () => {
+    // El backend ya recalcula su decisión con la cartera de ahora (M3, 30 nov) y
+    // no avisa de una lista «con otra cartera»; si aun así llega sin recalcular,
+    // la tarjeta no dice «Comprar».
     servir({}, { conLista: true, cambiarHoy: (hoy) => {
       hoy.cartera = { abiertas: 1, en_lista: 1, posiciones: [posicionDelRepaso({ symbol: 'HSY', en_lista: true, precio: 144, stop: 125 })] }
-      hoy.lista_desfasada = { abiertas: ['HSY'], cerradas: [], cambiadas: [], efectivo: false }
     } })
     pintar()
     const ideas = screen.getByRole('region', { name: 'Ideas para invertir hoy' })
     const hsy = (await within(ideas).findByText('Hershey Company (The)', {}, { timeout: 3000 })).closest('li')!
     // Decía «COMPRAR · Compra entre 141,12 y 146,88 … Tamaño sugerido: 7,8 % de tu cartera».
     expect(hsy.querySelector('[data-aviso]')!.getAttribute('data-aviso')).not.toBe('comprar')
-    expect(ideas.textContent).toContain('con otra cartera. Después abriste HSY')
-    expect(ideas.textContent).toContain('Explorar la recalcula con «Actualizar».')
+    expect(ideas.textContent).not.toContain('con otra cartera')
   })
 })
 

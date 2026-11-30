@@ -234,7 +234,8 @@ con un test por punto que falla sin el arreglo:
 puntuó. Invalidar la caché al anotar efectivo dejaba la ficha sin puntuación (la toma de esa lista) y
 recalcular el tamaño al servirla contradice lo congelado. ¿Recalcular y congelar de nuevo al servir,
 o basta con «Actualizar»? (Revisión 13: sin tocar la caché, la lista guarda con qué cartera se calculó
-y Hoy dice qué cambió desde entonces, `lista_desfasada`, y remite a «Actualizar».)
+y Hoy dice qué cambió desde entonces, `lista_desfasada`, y remite a «Actualizar».) **Decidido el 30
+nov** (punto 8 de «Sesión de decisiones»): se recalcula al servir; hecho, y `lista_desfasada` retirada.
 
 **Revisión independiente del 2.1** (`d05312c`, 3 bloques revisados y cada hallazgo verificado por
 otro agente; 16 confirmados o matizados). Arreglados en `c9eea22` y `d238798`:
@@ -1059,7 +1060,10 @@ pequeños; un cambio de golden aprobado aquí se regenera en su PR con este vist
 
 **Reglas (cambian lo que la app dice):**
 1. Stop sin ninguna cotización: «sin comprobar», citando el último cierre de la lista (deja de valer
-   la regla de la revisión 13 y su `tests/test_today.py:724`).
+   la regla de la revisión 13 y su `tests/test_today.py:724`). — **Hecho**: `estado_del_stop` solo da
+   `por_encima` con una cotización; sin ninguna, «solo el último cierre de la lista, X el D: sin
+   cotización de ahora» (sigue perforando). Un test por camino (Inicio y Mi cartera, la fila, la ficha,
+   Explorar, los correos) en `tests/test_decisiones_30_nov.py`; la fila de Mi cartera escribe el cierre.
 2. Varios lotes con alguno sin stop guardado: se mantiene el stop recalculado en el agregado.
 3. Tesis sin titulares en 14 días: el punto de noticias queda «sin comprobar» (golden `tesis` y
    `analisis`).
@@ -1068,8 +1072,14 @@ pequeños; un cambio de golden aprobado aquí se regenera en su PR con este vist
 5. Tesis invalidada: la posición pasa a «Revisar» (el motor de reglas no cambia).
 6. «Objetivo» fuera de la pantalla de Explorar (el motor lo conserva para el backtest).
 7. Stop por clase de una posición sin histórico: provisional, recalculado cuando haya histórico.
+   — **Hecho**: `decision.stop_guardado` lo lee como no fijado (se recalcula con `stop_del_lote`) y
+   `stop_provisional` lo marca en la fila, el repaso, la traza del motor, la creación y los correos;
+   «Fijar stop» lo deja fijar por debajo. Migración 0011 (aditiva, `positions.stop_provisional`) para
+   los nuevos; los ya guardados se deducen del valor (el punto medio exacto desde su coste).
 8. M3: lo que depende de la cartera (tamaño y stops) se recalcula en cada visita; la puntuación
-   sigue en caché.
+   sigue en caché. — **Hecho**: `signals.con_la_cartera_de_ahora` al servir la lista (también la
+   caducada): decisiones de las posiciones y lista corta con su tamaño; el repaso de `/api/portfolio`
+   y la IA leen las mismas decisiones. `lista_desfasada` y la huella, retiradas (contrato y frontend).
 9. M16: Altman Z no se aplica a financieras; el ROIC con impuesto supuesto lleva su aviso en todas
    partes.
 10. Backtests guardados con la regla o la volatilidad viejas: invalidados («sin calibrar») hasta
@@ -1082,6 +1092,8 @@ pequeños; un cambio de golden aprobado aquí se regenera en su PR con este vist
 14. Umbral de la banda de tendencia sin ruido de coma flotante; aprobado que los ETF usen la banda
     del motor.
 15. Stops guardados fuera de la rejilla (30 sep–20 oct): leídos en la rejilla, del lado que protege.
+    — **Hecho**: `decision.stop_en_rejilla` (hacia arriba; la misma regla del stop tecleado al abrir)
+    en la comparación, en pantalla y en «Fijar stop», sin migración que reescriba datos.
 16. Correlación con 0 parejas: «no aplica» (golden `sizing`).
 17. Recortes del tamaño estructurados y la banda en `thresholds` (golden `sizing` y `hoy`).
 18. Moneda en los valores de partida del DCF (golden `dcf_ficha`).

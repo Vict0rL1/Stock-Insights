@@ -4,7 +4,9 @@ La revisión encontró, y reprodujo, que el repaso de la duodécima miraba otra
 cosa que el Portafolio: el último cierre de la lista en vez de la cotización,
 un precio viejo como si fuera bueno, el stop agregado de los lotes en vez del
 de cada uno, y una lista cacheada con otra cartera sin decirlo. Un test por
-cada defecto; todos fallan sin el arreglo.
+cada defecto; todos fallan sin el arreglo. (La lista cacheada con otra cartera
+ya no se avisa: se recalcula con la de ahora al servirla, decisión de Victor del
+30 nov, M3; sus tests están en `test_decisiones_30_nov.py`.)
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.cache.cache import CacheStore, MarketDataService
 from app.contexto_cartera import stops_de_la_cartera
-from app.db.models import CashBalance, Instrument, Position
+from app.db.models import Instrument, Position
 from app.main import app
 from app.providers.base import ProviderError, iso_utc
 from app.providers.router import DataRouter, RateLimiter
@@ -180,40 +182,6 @@ def test_con_las_fuentes_caidas_el_fallo_de_la_cotizacion_se_recuerda_un_minuto(
     repasar()
     nuevas = llamadas[27:]
     assert nuevas and set(nuevas) == {"SHOP.TO", "VOD.L"}
-
-
-def test_la_lista_cacheada_con_otra_cartera_lo_dice(client, session_factory):
-    """La lista se cachea 6 h con la cartera de cuando se puntuó (M3, sin
-    cambiar) y el repaso es de ahora: una posición abierta después no salía en
-    «Mi cartera» ni en «Fuera de la lista», y la nota del tamaño decía «no tienes
-    posiciones abiertas» junto a un repaso que sí las tenía. Ahora la lista
-    guarda su huella y Hoy dice qué cambió desde entonces."""
-    c, _ = client
-    assert _completar(c)["lista_desfasada"] is None
-    with session_factory() as s:
-        ex._posicion(s, ex._instrumento(s, "KO", "Consumer Staples"), 300, 58.0, 50.0)
-        s.commit()
-    data = c.get(HOY).json()
-    assert data["cached"] is True and _fila(data, "KO")["en_lista"] is True
-    assert data["lista_desfasada"] == {"abiertas": ["KO"], "cerradas": [], "cambiadas": [], "efectivo": False}
-    # La huella (cantidades y costes de cuando se puntuó) se queda en la caché:
-    # la pantalla lee lo que cambió, y servirla solo engordaba la respuesta.
-    assert "huella_cartera" not in data
-    # Recalculada, ya es la de ahora.
-    assert c.get(HOY + "&refresh=true").json()["lista_desfasada"] is None
-
-    with session_factory() as s:
-        lote = s.query(Position).one()
-        lote.stop = 55.0
-        s.add(CashBalance(moneda="USD", importe=1000.0, as_of=datetime.now(timezone.utc) - timedelta(minutes=1),
-                          registrado_en=datetime.now(timezone.utc) - timedelta(minutes=1)))
-        s.commit()
-    cambios = c.get(HOY).json()["lista_desfasada"]
-    assert (cambios["cambiadas"], cambios["efectivo"]) == (["KO"], True)
-    with session_factory() as s:
-        s.query(Position).one().closed_at = datetime.now(timezone.utc)
-        s.commit()
-    assert c.get(HOY).json()["lista_desfasada"]["cerradas"] == ["KO"]
 
 
 def test_con_la_lista_parcial_una_posicion_aun_sin_puntuar_no_es_de_fuera(client, session_factory):
