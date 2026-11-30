@@ -1052,6 +1052,50 @@ con una pasada completa sobre una base temporal. Sin probar aquí: un envío rea
 un Mac. Falta: festivos de EE. UU. (un festivo se revisa como un día normal) y el resumen de un día en
 que el Mac durmió toda la tarde (se pierde).
 
+### Sesión de decisiones (30 nov): todo lo recomendado, y fusionar
+
+Victor: «sí a todo, y fusiona». Se fusiona la rama tal cual y cada decisión se aplica después, en PRs
+pequeños; un cambio de golden aprobado aquí se regenera en su PR con este visto bueno.
+
+**Reglas (cambian lo que la app dice):**
+1. Stop sin ninguna cotización: «sin comprobar», citando el último cierre de la lista (deja de valer
+   la regla de la revisión 13 y su `tests/test_today.py:724`).
+2. Varios lotes con alguno sin stop guardado: se mantiene el stop recalculado en el agregado.
+3. Tesis sin titulares en 14 días: el punto de noticias queda «sin comprobar» (golden `tesis` y
+   `analisis`).
+4. Postura del informe a fondo: con comprobaciones clave sin dato no puede ser «constructiva»; el DCF
+   no entra; sí lee el último trimestre.
+5. Tesis invalidada: la posición pasa a «Revisar» (el motor de reglas no cambia).
+6. «Objetivo» fuera de la pantalla de Explorar (el motor lo conserva para el backtest).
+7. Stop por clase de una posición sin histórico: provisional, recalculado cuando haya histórico.
+8. M3: lo que depende de la cartera (tamaño y stops) se recalcula en cada visita; la puntuación
+   sigue en caché.
+9. M16: Altman Z no se aplica a financieras; el ROIC con impuesto supuesto lleva su aviso en todas
+   partes.
+10. Backtests guardados con la regla o la volatilidad viejas: invalidados («sin calibrar») hasta
+    volver a ejecutarlos; el backtest puntúa por sector, como la lista del día (M10).
+
+**Correcciones técnicas:**
+11. Tipo de cambio y noticias con el momento del análisis, no la hora real.
+12. Una banda de tipo de cambio por divisa (inversión cerca de la paridad).
+13. Servir con el redondeo del formateador (golden `decide` y `hoy`).
+14. Umbral de la banda de tendencia sin ruido de coma flotante; aprobado que los ETF usen la banda
+    del motor.
+15. Stops guardados fuera de la rejilla (30 sep–20 oct): leídos en la rejilla, del lado que protege.
+16. Correlación con 0 parejas: «no aplica» (golden `sizing`).
+17. Recortes del tamaño estructurados y la banda en `thresholds` (golden `sizing` y `hoy`).
+18. Moneda en los valores de partida del DCF (golden `dcf_ficha`).
+19. Puntos viejos de tesis en «veces»: aprobados los topes de `TOPE_LEGADO` (10, 10, 30), confirmar
+    la unidad sin borrar el punto y un caso en el golden.
+20. Aprobada la migración 0009; nuevas, aditivas: `registrado_en` en los lotes y el rastro de los
+    puntos de tesis borrados.
+21. Sectores en español.
+
+**Tareas de Victor:** 22, `./start.sh validar` con claves (de ahí sale M11: las canadienses que EDGAR
+no lea dirán «sin datos comparables»); 23, volver a ejecutar el backtest tras el 10; 24, activar los
+avisos por correo (`.env` y `./start.sh vigilancia instalar`, `probar`). Sin regla de permisos para
+las etiquetas de git: las crea Victor en GitHub.
+
 ## Informe del repaso de seguridad (0.9)
 
 | Punto | Estado | Detalle |
@@ -1078,22 +1122,5 @@ rediseño, 48 de 48; el H1 del DCF, con visto bueno de Victor porque cambió el 
 decimoquinta, 25 de 25). Fase 3 hecha con el rediseño de la navegación del 24 nov. Lo siguiente es 2.2
 (`AvisoAgrupado`). El entorno de Python de desarrollo está en `backend/.venv` (Python 3.11).
 
-Pendiente de Victor: `./start.sh validar` con claves (y `--grabar`); la hora real en el tipo de
-cambio (`fx.tipo_desde_observaciones` mide la frescura con `date.today()`); las bandas de FX cerca
-de la paridad; M10, M11 y M16; una regla de permisos para crear y empujar las etiquetas; el caso
-del golden de tesis para un punto viejo en «veces»; servir con el redondeo del formateador (cambia
-`decide` y `hoy` del golden); la caché de 6 h de Hoy (M3); la columna `registrado_en` de los lotes
-de posición y el rastro de los puntos de tesis borrados (los dos piden migración); y aprobar la
-migración 0009, que vacía la moneda «GBP» aprendida (se vuelve a aprender sola). De la cuarta
-revisión: los topes de `TOPE_LEGADO` (10, 10 y 30) y una forma de confirmar la unidad de un punto
-viejo sin borrarlo (un PATCH que conserve `created_at`; hoy rehacerlo lo saca de las
-reconstrucciones anteriores); volver a ejecutar el backtest de reglas, porque los guardados sin
-`banda_tendencia_pct` entraron con «precio > media» y siguen dando «calibrada» (¿invalidarlos, como
-los anteriores al RC1?); y, si se quiere la cifra de la banda en el estado vacío de Hoy, servirla
-en `thresholds` (cambia el golden de `hoy`). De la quinta: los ETF ahora con la banda del motor (antes «precio > media»);
-y los umbrales de la banda sin ruido de coma flotante (un cierre justo en la media + 2 % compra). De
-la séptima: los stops guardados fuera de la rejilla. De la octava: el control de correlación con
-0 parejas posibles sigue `aplicado: false` en `sizing` (cambiarlo cambia el golden de `sizing`), y
-los backtests de reglas guardados se midieron además con la volatilidad vieja. De la novena: el
-stop por clase congelado al abrir una posición sin histórico (guardar su origen o no congelarlo). De la
-decimoquinta: el «por encima» con solo el cierre de la lista y el stop recalculado en el agregado de lotes.
+Decidido por Victor el 30 nov (ver «Sesión de decisiones»): aplicar los puntos 1–21 en PRs pequeños
+tras fusionar esta rama; quedan de Victor los 22–24.
