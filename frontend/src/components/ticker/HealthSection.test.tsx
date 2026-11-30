@@ -162,3 +162,26 @@ describe('salud y riesgo de la ficha', () => {
     expect(container.textContent).not.toMatch(/parcial/)
   })
 })
+
+
+describe('el Altman Z de una financiera (M16; decisión de Victor, 30 nov)', () => {
+  it('dice «no aplica» con su motivo, no un guion de dato que falta ni una zona', async () => {
+    servir({
+      '/api/stocks/ACME/health': {
+        status: 200,
+        json: {
+          ...SALUD,
+          altman_z: {
+            score: null, zone: null, aplica: false, components: {}, note: 'Z de Altman para manufactureras.',
+            motivo: 'no aplica a financieras (bancos, aseguradoras, gestoras…)',
+          },
+        },
+      },
+      '/api/stocks/ACME/risk': { status: 200, json: RIESGO_SIN_DATOS },
+    })
+    render(<HealthSection symbol="ACME" />)
+    expect(await screen.findByText('no aplica')).toBeInTheDocument()
+    expect(screen.getByText('Altman Z: no aplica a financieras (bancos, aseguradoras, gestoras…).')).toBeInTheDocument()
+    expect(screen.queryByText(/^zona /)).toBeNull()
+  })
+})

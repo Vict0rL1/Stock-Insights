@@ -15,6 +15,8 @@ import {
   contextoDeLaFila,
   resumenDelRecorte,
   tamanoDeLaLista,
+  tesisDelAnalisis,
+  tesisInvalidadas,
   type Aviso,
   type DatosDelAviso,
   type TipoAviso,
@@ -595,9 +597,13 @@ describe('el contexto de una fila de la lista', () => {
 
   it('su stop, solo con un repaso que se pudo hacer', () => {
     const p = posicion({ symbol: 'KO' })
-    expect(contextoDeLaFila('KO', { cartera: { abiertas: 1, en_lista: 1, posiciones: [p] }, shortlist })).toEqual({ stop: p, tamano: undefined })
+    expect(contextoDeLaFila('KO', { cartera: { abiertas: 1, en_lista: 1, posiciones: [p] }, shortlist })).toEqual({
+      stop: p,
+      tamano: undefined,
+      tesis: null,
+    })
     expect(contextoDeLaFila('KO', { cartera: { abiertas: null, en_lista: null, posiciones: [p], error: 'x' }, shortlist }).stop).toBeNull()
-    expect(contextoDeLaFila('KO', null)).toEqual({ stop: null, tamano: undefined })
+    expect(contextoDeLaFila('KO', null)).toEqual({ stop: null, tamano: undefined, tesis: null })
   })
 })
 
@@ -646,5 +652,96 @@ describe('todos los tipos', () => {
       const frases = [a.frase, ...a.pasos].join(' ')
       if (/\bstop\b/.test(frases)) expect(frases).toContain('límite de pérdida (stop)')
     }
+  })
+})
+
+
+// --- Tesis invalidada: la posición pasa a «Revisar» (decisión de Victor, 30 nov) ---
+
+describe('una posición con su tesis invalidada', () => {
+  const TESIS = { thesisId: 3, titulo: 'El margen aguanta', puntos: ['margen operativo < 18 %'] }
+  const vigilancia = (tesis: Record<string, unknown>[]) =>
+    ({ tesis, total_saltan: 0, sin_disparadores: [], nota: '', aviso_sin_disparadores: null }) as never
+  const tesisDe = (symbol: string, extra: Record<string, unknown>) => ({
+    thesis_id: 3, symbol, title: 'El margen aguanta', invalidation_criteria: null,
+    vigilancia: {
+      disparadores: [
+        { id: 1, thesis_id: 3, kind: 'metrica', descripcion: 'margen operativo < 18 %.', config: {}, activo: true,
+          created_at: '2026-09-01T00:00:00Z', last_fired_at: null, salta: true, medible: true },
+        { id: 2, thesis_id: 3, kind: 'noticia', descripcion: 'recall', config: {}, activo: true,
+          created_at: '2026-09-01T00:00:00Z', last_fired_at: null, salta: false, medible: false },
+      ],
+      saltan: 1, sin_medir: 1, total: 2, nota: '',
+    },
+    ...extra,
+  })
+
+  it('lo que sería «Mantener» pasa a «Revisar» con el motivo de la tesis; el motor no cambia', () => {
+    const p = posicion({ symbol: 'KO' })
+    const sin = avisoDe({ stop: p })
+    expect(sin.tipo).toBe('mantener')
+    const con = avisoDe({ stop: p, tesis: TESIS })
+    expect(con.tipo).toBe('revisar_tesis')
+    expect(con.verbo).toBe('Revisar')
+    expect(con.tono).toBe('ambar')
+    expect(con.frase).toBe(
+      'Tu tesis «El margen aguanta» tiene un punto de invalidación cruzado: margen operativo < 18 %. ' +
+        'Reléela antes de decidir: no es una orden de venta.',
+    )
+    // Lo que diría sin la tesis sigue a la vista, como un paso.
+    expect(con.pasos[0]).toBe(sin.frase)
+    // Sin repaso del stop, con la decisión de la lista sobre la posición, igual.
+    const lista = avisoDe({ decision: decision({ action: 'mantener', owned: true, levels: { ...NIVELES, stop: 50 } }), precio: 60, tesis: TESIS })
+    expect(lista.tipo).toBe('revisar_tesis')
+  })
+
+  it('«Vender», «Reducir» y un stop sin comprobar conservan su verbo, con la tesis como un paso más', () => {
+    const perforada = avisoDe({ stop: posicion({ symbol: 'KO', precio: 100, stop: 110, estado: 'perforado' }), tesis: TESIS })
+    expect(perforada.tipo).toBe('vender')
+    expect(perforada.pasos.at(-1)).toBe('Tu tesis «El margen aguanta» tiene un punto de invalidación cruzado: margen operativo < 18 %.')
+    const sinPrecio = avisoDe({ stop: posicion({ symbol: 'KO', precio: null, estado: 'sin_comprobar' }), tesis: TESIS })
+    expect(sinPrecio.tipo).toBe('sin_comprobar')
+    expect(sinPrecio.pasos.at(-1)).toMatch(/^Tu tesis «El margen aguanta»/)
+  })
+
+  it('una idea que no tienes no se toca: la tesis es de la posición', () => {
+    expect(avisoDe({ decision: comprar(), tamano: { pesoFinalPct: 4, recortes: [] }, tesis: TESIS }).tipo).toBe('comprar')
+  })
+
+  it('sale de la vigilancia: la vigente con `puntos_cruzados`, una por símbolo', () => {
+    const m = tesisInvalidadas(
+      vigilancia([
+        tesisDe('KO', { estado: 'puntos_cruzados', vigente: true }),
+        // Una vieja de MSFT con un punto cruzado, pero la vigente está intacta: no.
+        tesisDe('MSFT', { thesis_id: 4, estado: 'puntos_cruzados', vigente: false }),
+        tesisDe('MSFT', { thesis_id: 5, estado: 'intacta', vigente: true }),
+        // Sin comprobar no es invalidada.
+        tesisDe('PEP', { thesis_id: 6, estado: 'sin_comprobar', vigente: true }),
+      ]),
+    )
+    expect([...m.keys()]).toEqual(['KO'])
+    // Sin su punto final: va dentro de una frase.
+    expect(m.get('KO')).toEqual({ thesisId: 3, titulo: 'El margen aguanta', puntos: ['margen operativo < 18 %'] })
+    // Una respuesta de antes, sin `estado` ni `vigente`: ante la duda, avisar.
+    expect([...tesisInvalidadas(vigilancia([tesisDe('KO', {})])).keys()]).toEqual(['KO'])
+    expect(tesisInvalidadas(null).size).toBe(0)
+  })
+
+  it('en la ficha, de su propio análisis (la misma tesis vigente y la misma regla)', () => {
+    const t = tesisDelAnalisis({
+      estado: 'puntos_cruzados', id: 3, titulo: 'El margen aguanta',
+      disparadores: [{ id: 1, descripcion: 'margen operativo < 18 %', salta: true, medible: true, detalle: null }],
+    })
+    expect(t).toEqual(TESIS)
+    expect(tesisDelAnalisis({ estado: 'intacta', id: 3 })).toBeNull()
+    expect(tesisDelAnalisis({ estado: 'sin_comprobar', id: 3 })).toBeNull()
+  })
+
+  it('avisosDeCartera la lleva por posición', () => {
+    const repaso = { abiertas: 1, en_lista: 1, posiciones: [posicion({ symbol: 'KO' })] }
+    const [ko] = avisosDeCartera([], repaso, new Map([['KO', TESIS]]))
+    expect(ko.aviso.tipo).toBe('revisar_tesis')
+    expect(ko.tesis).toEqual(TESIS)
+    expect(avisosDeCartera([], repaso)[0].aviso.tipo).toBe('mantener')
   })
 })

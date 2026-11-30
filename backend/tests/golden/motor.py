@@ -440,6 +440,21 @@ def golden_tesis() -> list[dict]:
             for op, u in (("lt", 0.22), ("gt", 0.26))]
     casos.append(_caso("ratios_calculados_roic", tw.vigilar(roic, {
         "ratios": derive_ratio_series(_periodos_valoracion()), "crecimiento": {}, "noticias": []})))
+    # Puntos viejos en «veces» (sin `unidad` guardada): el formulario viejo dividía
+    # los ratios entre 100 y se leen tal cual y ×100 si esa lectura cabe en
+    # `TOPE_LEGADO` (10, 10 y 30, aprobados por Victor el 30 nov, decisión 19).
+    # Tres cuyas lecturas discrepan (sin comprobar, con las dos cifras para
+    # confirmarlas), uno en que coinciden (con su aviso) y uno ya confirmado.
+    viejos = [
+        {"kind": "metrica", "config": {"metrica": "debt_to_equity", "op": "gt", "umbral": 0.05}},
+        {"kind": "metrica", "config": {"metrica": "current_ratio", "op": "lt", "umbral": 0.02}},
+        {"kind": "metrica", "config": {"metrica": "interest_coverage", "op": "lt", "umbral": 0.2}},
+        {"kind": "metrica", "config": {"metrica": "interest_coverage", "op": "lt", "umbral": 0.001}},
+        {"kind": "metrica", "config": {"metrica": "debt_to_equity", "op": "gt", "umbral": 0.05, "unidad": "veces"}},
+    ]
+    casos.append(_caso("puntos_viejos_en_veces", tw.vigilar(viejos, {
+        "ratios": [{"fiscal_year": "2025", "debt_to_equity": 2.5, "current_ratio": 1.5, "interest_coverage": 12.0}],
+        "crecimiento": {}, "noticias": []})))
     return casos
 
 

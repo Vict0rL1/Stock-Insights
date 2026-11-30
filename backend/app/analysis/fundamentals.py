@@ -8,9 +8,25 @@ del ROIC) viajan en el resultado para que la UI los muestre.
 
 from __future__ import annotations
 
+from datetime import date
+
 from app.etiquetas import etiqueta
+from app.formato import fmt_cifras, fmt_pct
 
 ROIC_TAX_RATE = 0.21  # supuesto visible: NOPAT = EBIT × (1 − 21 %)
+
+
+def aviso_roic() -> str:
+    """El aviso que acompaña al ROIC allí donde entra: Multifactor, los puntos de
+    tesis y el informe de la ficha (decisión de Victor, 30 nov; M16). El tipo es
+    un supuesto, no el efectivo de cada empresa, y antes solo lo decía el rótulo
+    de Estados financieros: en Multifactor puntuaba y en un punto de tesis
+    saltaba sin que nada lo dijera. Sale de la constante, para que el texto no
+    pueda quedarse con otro tipo."""
+    return (
+        f"ROIC calculado con un impuesto supuesto del {fmt_pct(ROIC_TAX_RATE, 0)} (resultado operativo × "
+        f"{fmt_cifras(1 - ROIC_TAX_RATE)}), no con el tipo efectivo de la empresa: con otro tipo, el ROIC sería otro."
+    )
 
 
 def _div(a: float | None, b: float | None) -> float | None:
@@ -138,6 +154,27 @@ def cagr(first: float | None, last: float | None, years: int) -> float | None:
     if first <= 0 or last <= 0:
         return None
     return (last / first) ** (1 / years) - 1
+
+
+def mismo_trimestre_un_ano_antes(trimestres: list[dict]) -> dict | None:
+    """El trimestre de hace un año del último de `trimestres` (cierre entre 350 y
+    380 días antes), o None. Lo comparten el análisis de la ficha y el informe a
+    fondo, que antes solo lo hacía el primero (decisión de Victor, 30 nov: el
+    informe lee el último trimestre)."""
+    if not trimestres:
+        return None
+    try:
+        fin = date.fromisoformat(trimestres[-1]["end_date"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    for t in reversed(trimestres[:-1]):
+        try:
+            dias = (fin - date.fromisoformat(t["end_date"])).days
+        except (KeyError, TypeError, ValueError):
+            continue
+        if 350 <= dias <= 380:
+            return t
+    return None
 
 
 def growth_summary(periods: list[dict]) -> dict:

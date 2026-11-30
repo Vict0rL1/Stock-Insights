@@ -6,6 +6,8 @@ el desglose invita a confiar a ciegas, que es justo lo que esta app evita.
 
 from __future__ import annotations
 
+import unicodedata
+
 from app.analysis.fundamentals import _div, deuda_total, free_cash_flow
 
 
@@ -15,14 +17,45 @@ from app.analysis.fundamentals import _div, deuda_total, free_cash_flow
 ALTMAN_SEGURA = 2.99
 ALTMAN_RIESGO = 1.81
 
+# Por qué la Z no se aplica a una financiera. Es «no aplica», no «sin dato»: el
+# dato puede estar y la fórmula seguir sin servir (M16; decisión de Victor, 30 nov).
+NO_APLICA_FINANCIERAS = (
+    "no aplica a financieras (bancos, aseguradoras, gestoras…): la fórmula es para industriales, y en un "
+    "balance financiero el capital circulante y la rotación de activos no miden lo mismo"
+)
 
-def altman_z(period: dict, market_cap: float | None) -> dict:
+# Cómo nombran el sector o la industria de una financiera las fuentes del perfil
+# (Finnhub: «Banking», «Insurance», «Financial Services»; yfinance: «Financial
+# Services», «Banks - Regional», «Insurance - Life», «Capital Markets»…) y, en
+# español, los sectores de la app. Sin tildes y en minúsculas.
+_FINANCIERA = ("financ", "bank", "banco", "banca", "insurance", "asegurador", "seguros",
+               "capital markets", "credit services", "asset management")
+
+
+def es_financiera(sector: str | None, industria: str | None = None) -> bool | None:
+    """Si la empresa es una financiera según su sector o su industria; None si no
+    se sabe (ninguno de los dos llegó). Sin saberlo, la Z se calcula como siempre:
+    no se puede afirmar que no aplique."""
+    textos = [t for t in (sector, industria) if isinstance(t, str) and t.strip()]
+    if not textos:
+        return None
+    plano = " ".join(
+        "".join(c for c in unicodedata.normalize("NFD", t.lower()) if unicodedata.category(c) != "Mn")
+        for t in textos
+    )
+    return any(clave in plano for clave in _FINANCIERA)
+
+
+def altman_z(period: dict, market_cap: float | None, financiera: bool | None = None) -> dict:
     """Altman Z-score (fórmula original de 1968, para empresas industriales
     cotizadas). Zonas: > 2.99 segura, 1.81–2.99 gris, < 1.81 riesgo.
 
     Devuelve los cinco componentes; si falta algún insumo, el score es None y
-    el desglose muestra cuál faltó. Para financieras/bancos el Z-score no es
-    aplicable y la UI debe decirlo.
+    el desglose muestra cuál faltó. En una financiera (`financiera=True`) no se
+    aplica: sin puntuación ni zona, con `aplica: False` y su motivo, para que la
+    lectura conjunta del informe no la cuente ni como riesgo ni como «sin
+    comprobar» (antes un banco salía «Altman Z en zona de riesgo»; M16, decisión
+    de Victor, 30 nov).
     """
     ta = period.get("total_assets")
     tl = period.get("total_liabilities")
@@ -43,15 +76,27 @@ def altman_z(period: dict, market_cap: float | None) -> dict:
     if all(v is not None for v in values):
         score = sum(w * v for w, v in zip(weights, values))
 
+    nota = "Fórmula original (1968) para industriales cotizadas; no aplicable a bancos/financieras."
+    if financiera:
+        return {
+            "score": None,
+            "zone": None,
+            "aplica": False,
+            "motivo": NO_APLICA_FINANCIERAS,
+            "umbrales": [ALTMAN_RIESGO, ALTMAN_SEGURA],
+            "components": components,
+            "note": nota,
+        }
     zone = None
     if score is not None:
         zone = "segura" if score > ALTMAN_SEGURA else "gris" if score >= ALTMAN_RIESGO else "riesgo"
     return {
         "score": score,
         "zone": zone,
+        "aplica": True,
         "umbrales": [ALTMAN_RIESGO, ALTMAN_SEGURA],
         "components": components,
-        "note": "Fórmula original (1968) para industriales cotizadas; no aplicable a bancos/financieras.",
+        "note": nota,
     }
 
 
@@ -117,11 +162,11 @@ def piotroski_f(periods: list[dict]) -> dict:
     }
 
 
-def health_snapshot(periods: list[dict], market_cap: float | None) -> dict:
+def health_snapshot(periods: list[dict], market_cap: float | None, financiera: bool | None = None) -> dict:
     latest = periods[-1] if periods else {}
     deuda = deuda_total(latest)
     return {
-        "altman_z": altman_z(latest, market_cap),
+        "altman_z": altman_z(latest, market_cap, financiera),
         "piotroski_f": piotroski_f(periods),
         "interest_coverage": _div(latest.get("operating_income"), latest.get("interest_expense")),
         "net_debt": (

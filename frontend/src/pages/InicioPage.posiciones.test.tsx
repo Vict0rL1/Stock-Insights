@@ -201,9 +201,29 @@ describe('«Nada urgente» solo con todo mirado', () => {
           config: {}, activo: true, created_at: '2026-09-01T00:00:00Z', last_fired_at: null, salta: true, medible: true }], saltan: 1, sin_medir: 0, total: 1, nota: '' } }] } },
     })
     pintar()
-    expect(await screen.findByText(/Tu tesis de KO: saltó un punto de vigilancia/)).toBeInTheDocument()
+    // KO es una posición: su tesis invalidada la pone en «Revisar» con el motivo
+    // (decisión de Victor, 30 nov), y la tarjeta de la tesis no se repite.
+    expect(await screen.findByText(/Tu tesis de KO está invalidada/)).toBeInTheDocument()
+    expect(screen.getByText(/tiene un punto de invalidación cruzado: Margen operativo por debajo del 10 %/)).toBeInTheDocument()
+    expect(screen.queryByText(/Tu tesis de KO: saltó un punto de vigilancia/)).toBeNull()
+    expect(within(tuCartera()).getByText('Revisar')).toBeInTheDocument()
+    expect(within(tuCartera()).queryByText('Mantener')).toBeNull()
     expect(fetchMock.mock.calls.some((c) => String(c[0]).startsWith('/api/theses/vigilancia'))).toBe(true)
     expect(screen.queryByText(/Nada urgente/)).toBeNull()
+  })
+
+  it('la tesis de algo que no tienes sigue saliendo como tesis, no como posición', async () => {
+    servir({
+      '/api/portfolio': enOrden(),
+      '/api/portfolio/alerts': { status: 200, json: { alerts: [], vigilancia: null } },
+      '/api/theses/vigilancia': { status: 200, json: { ...VIGILANCIA_VACIA, total_saltan: 1, tesis: [{ thesis_id: 4, symbol: 'MSFT', title: 't',
+        invalidation_criteria: null, estado: 'puntos_cruzados', vigente: true, vigilancia: { disparadores: [{ id: 1, kind: 'metrica',
+          descripcion: 'Margen operativo por debajo del 10 %', config: {}, activo: true, created_at: '2026-09-01T00:00:00Z',
+          last_fired_at: null, salta: true, medible: true }], saltan: 1, sin_medir: 0, total: 1, nota: '' } }] } },
+    })
+    pintar()
+    expect(await screen.findByText(/Tu tesis de MSFT: saltó un punto de vigilancia/)).toBeInTheDocument()
+    await within(tuCartera()).findByText('Mantener')
   })
 
   it('si las tesis no cargan, lo dice y no afirma «Nada urgente»', async () => {

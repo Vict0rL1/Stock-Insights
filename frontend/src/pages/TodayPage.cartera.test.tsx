@@ -359,3 +359,48 @@ describe('cuántas ideas de compra caben hoy', () => {
     expect(n).toBeGreaterThan(0)
   })
 })
+
+
+describe('una posición con su tesis invalidada (decisión de Victor, 30 nov)', () => {
+  const VIGILANCIA = {
+  tesis: [
+    {
+      thesis_id: 3, symbol: 'KO', title: 'Marca y dividendo', invalidation_criteria: null,
+      estado: 'puntos_cruzados', vigente: true,
+      vigilancia: {
+        disparadores: [{ id: 1, thesis_id: 3, kind: 'metrica', descripcion: 'Margen operativo por debajo del 18 %', config: {},
+          activo: true, created_at: '2026-09-01T00:00:00Z', last_fired_at: null, salta: true, medible: true }],
+        saltan: 1, sin_medir: 0, total: 1, nota: '',
+      },
+    },
+  ],
+  total_saltan: 1, sin_disparadores: [], nota: '', aviso_sin_disparadores: null,
+}
+
+  it('pasa a «Revisar» con el motivo de la tesis, en su panel y en su fila; el recuento lo dice', async () => {
+    const rutas: Rutas = structuredClone((hoyCompleto as unknown as { rutas: Rutas }).rutas)
+    for (const [url, r] of Object.entries(rutas)) {
+      if (!url.startsWith('/api/signals/today')) continue
+      const hoy = r.json as Hoy
+      hoy.cartera = { abiertas: 1, en_lista: 0, posiciones: [posicion({ symbol: 'KO', precio: 60, stop: 50 })] }
+    }
+    rutas['/api/theses/vigilancia'] = { status: 200, json: VIGILANCIA }
+    vi.stubGlobal('fetch', vi.fn(async (e: RequestInfo | URL) => {
+      const url = typeof e === 'string' ? e : e instanceof URL ? e.pathname + e.search : e.url
+      const r = rutas[url]
+      return new Response(JSON.stringify(r ? r.json : {}), { status: r ? r.status : 404 })
+    }))
+    render(<MemoryRouter><TodayPage /></MemoryRouter>)
+    const panel = (await screen.findByRole('heading', { name: 'Revisa tu tesis: 1 posición' })).parentElement!
+    expect(avisoDe('KO', panel).textContent).toContain(
+      'Tu tesis «Marca y dividendo» tiene un punto de invalidación cruzado: Margen operativo por debajo del 18 %. Reléela antes de decidir: no es una orden de venta.',
+    )
+    // No es una venta: «Para vender» sigue en cero.
+    expect(tarjeta('Para vender').textContent).toBe('Para vender0nada urgente')
+    expect(screen.getByText(/1 con la tesis invalidada/)).toBeInTheDocument()
+    // Y en «Mi cartera», la suya (fuera de la lista: solo su stop) dice lo mismo.
+    fireEvent.click(screen.getByRole('button', { name: /^Mi cartera/ }))
+    const fuera = screen.getByRole('heading', { name: /^Fuera de/ }).parentElement!
+    expect(within(avisoDe('KO', fuera)).getByText('Revisar')).toBeInTheDocument()
+  })
+})

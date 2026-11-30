@@ -165,6 +165,7 @@
     },
     "debt": {
      "altman_z": {
+      "aplica": true,
       "components": {
        "x1_working_capital_over_assets": null,
        "x2_retained_earnings_over_assets": null,
@@ -380,9 +381,10 @@
      "years_covered": 10
     },
     "verdict": {
-     "alcance": "Lectura del ejercicio anual 2025 y de la valoración frente a su propia historia. No entran los trimestres publicados después ni el DCF precargado de más abajo.",
+     "alcance": "Lectura del ejercicio anual 2025 y de la valoración frente a su propia historia; no hay ningún trimestre publicado después de ese ejercicio. El DCF precargado de más abajo no entra en ella: es un rango con supuestos, no un dato.",
      "disclaimer": "Lectura conjunta de los datos, no una recomendación de compra o venta. Qué hacer depende de tu cartera, horizonte y tolerancia al riesgo, que el modelo no conoce. Un informe favorable sobre una empresa excelente sigue pudiendo ser una mala compra al precio equivocado.",
      "negatives": [],
+     "no_aplica": [],
      "positives": [
       "ingresos creciendo al 10,0 % anual",
       "margen operativo anual del 21,0 % (ejercicio 2025)"
@@ -395,8 +397,13 @@
       "cobertura de intereses",
       "Altman Z"
      ],
-     "stance": "constructiva",
-     "summary": "Los datos apuntan en dirección favorable. A favor: ingresos creciendo al 10,0 % anual; margen operativo anual del 21,0 % (ejercicio 2025). En contra: nada entre lo que se pudo comprobar. Sin comprobar por falta de datos: valoración frente a su historia, tendencia del margen operativo, cobertura de intereses y Altman Z.",
+     "stance": "mixta",
+     "stance_motivo": "Lo comprobado apunta en dirección favorable, pero no se pudo comprobar valoración frente a su historia, tendencia del margen operativo, cobertura de intereses y Altman Z: con una comprobación clave sin dato, la lectura no es constructiva.",
+     "stance_por_recuento": "constructiva",
+     "summary": "Lectura mixta: lo comprobado apunta en dirección favorable, pero faltan comprobaciones clave. A favor: ingresos creciendo al 10,0 % anual; margen operativo anual del 21,0 % (ejercicio 2025). En contra: nada entre lo que se pudo comprobar. Sin comprobar por falta de datos: valoración frente a su historia, tendencia del margen operativo, cobertura de intereses y Altman Z.",
+     "trimestre": {
+      "estado": "ninguno_posterior"
+     },
      "what_would_change_it": [
       "Dos trimestres seguidos de caída del margen operativo.",
       "Que el crecimiento de ingresos se vuelva negativo de forma sostenida.",
@@ -1233,8 +1240,7 @@
       ],
       "triggers": [
        "Comprar entre 101,92 y 106,08",
-       "Salir si cierra en o por debajo de 95,68 (-8,0 %)",
-       "Tomar beneficios en 120,64 (+16,0 %)"
+       "Salir si cierra en o por debajo de 95,68 (-8,0 %)"
       ]
      },
      "esquema": 2,
@@ -2704,8 +2710,7 @@
       ],
       "triggers": [
        "Comprar entre 101,92 y 106,08",
-       "Salir si cierra en o por debajo de 95,68 (-8,0 %)",
-       "Tomar beneficios en 120,64 (+16,0 %)"
+       "Salir si cierra en o por debajo de 95,68 (-8,0 %)"
       ]
      },
      "esquema": 2,
@@ -6650,8 +6655,7 @@
       ],
       "triggers": [
        "Comprar entre 101,92 y 106,08",
-       "Salir si cierra en o por debajo de 95,68 (-8,0 %)",
-       "Tomar beneficios en 120,64 (+16,0 %)"
+       "Salir si cierra en o por debajo de 95,68 (-8,0 %)"
       ]
      },
      "expectativas": {
@@ -11921,6 +11925,16 @@
     "price": 104.0,
     "source": "finnhub",
     "symbol": "PARC"
+   },
+   "status": 200
+  },
+  "/api/theses/vigilancia": {
+   "json": {
+    "aviso_sin_disparadores": null,
+    "nota": "Ningún punto de invalidación cruzado en las tesis vigiladas.",
+    "sin_disparadores": [],
+    "tesis": [],
+    "total_saltan": 0
    },
    "status": 200
   },

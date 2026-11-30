@@ -366,3 +366,10 @@ def test_la_nota_declara_que_los_pesos_de_partida_no_son_un_resultado_medido():
     r = rankear(universo(8))
     assert "no un resultado medido aquí" in r["nota"]
     assert "DENTRO de su sector" in r["nota"]
+
+
+def test_el_roic_lleva_su_impuesto_supuesto_dicho():
+    """M16 (decisión de Victor, 30 nov): el ROIC entra en calidad calculado con un
+    impuesto supuesto, y la pantalla no lo decía."""
+    r = rankear(universo(8))
+    assert r["aviso_roic"].startswith("ROIC calculado con un impuesto supuesto del 21\u00a0%")

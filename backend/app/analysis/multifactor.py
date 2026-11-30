@@ -43,6 +43,7 @@ from __future__ import annotations
 import math
 
 from app.analysis.factors import zscores
+from app.analysis.fundamentals import aviso_roic
 from app.analysis.valuation_history import percentile_rank
 from app.formato import fmt_num
 
@@ -606,6 +607,9 @@ def rankear(
             "Los pesos son tuyos y los de partida son un prior sobre la evidencia "
             "publicada, no un resultado medido aquí."
         ),
+        # El ROIC entra en la familia calidad con un impuesto supuesto: puntuaba
+        # sin que la pantalla lo dijera (M16; decisión de Victor, 30 nov).
+        "aviso_roic": aviso_roic(),
         "advertencia": (
             "Este screener NO está validado contra histórico. El backtest de "
             "reglas de la app valida el compuesto de cuatro familias de la lista "

@@ -316,9 +316,9 @@ endpoint HTTP → MarketDataService → CacheStore (SQLite, TTL por tipo de dato
 
 | Vista | Qué hace |
 |---|---|
-| **Hoy** | Pantalla de entrada. S&P 500, NASDAQ y grandes canadienses puntuadas, cruzadas con tu cartera y resueltas en una acción concreta —comprar, vigilar, mantener, reducir, vender— con precio de entrada, stop, objetivo y tamaño. Ver abajo. |
+| **Hoy** | Pantalla de entrada. S&P 500, NASDAQ y grandes canadienses puntuadas, cruzadas con tu cartera y resueltas en una acción concreta —comprar, vigilar, mantener, reducir, vender— con precio de entrada, stop y tamaño (el objetivo lo calcula el motor para el backtest, no se enseña). Ver abajo. |
 | **Mercado** | Índices vía ETFs proxy, sectores SPDR, curva de rendimientos y spread 10A-2A, macro FRED, próximos resultados. |
-| **Acciones** | Gráfico de velas con SMA/RSI/MACD, fundamentales, estados financieros de EDGAR, resumen del DCF del módulo Valoración (un rango por escenario y el enlace al análisis completo), Altman Z / Piotroski F, riesgo (beta, volatilidad, drawdown), filings e insiders. |
+| **Acciones** | Gráfico de velas con SMA/RSI/MACD, fundamentales, estados financieros de EDGAR, resumen del DCF del módulo Valoración (un rango por escenario y el enlace al análisis completo), Altman Z (no aplica a financieras) / Piotroski F, riesgo (beta, volatilidad, drawdown), filings e insiders. |
 | **Noticias** | Feed por ticker o general, con interpretación de IA bajo demanda claramente etiquetada. |
 | **ETFs** | Composición, expense ratio, AUM, desglose sectorial, comparador y **solapamiento entre ETFs**. |
 | **Screener** | Filtros combinables con presets que documentan su lógica de inversión. |
@@ -352,9 +352,32 @@ siempre — **qué observaciones futuras romperían esa lectura**. Lo que mira y
 pudo comprobar por falta del dato (la valoración frente a su historia, la
 cobertura de intereses, el Altman Z…) se nombra aparte (`sin_comprobar`): con
 algo sin comprobar, «en contra» dice «nada entre lo que se pudo comprobar», no
-«sin señales de alarma». Y dice su alcance (`alcance`): lee el último ejercicio
-anual y la valoración frente a su historia; los trimestres publicados después y
-el DCF precargado no entran en ella. Los riesgos hacen lo mismo con sus umbrales
+«sin señales de alarma».
+
+Reglas de la postura (decididas por Victor el 30 nov; `deep_dive.build_verdict`):
+
+- Sale del recuento de lo comprobado: «constructiva» con dos o más a favor que en
+  contra; «cautelosa», al revés; si no, «mixta» (`stance_por_recuento`).
+- **Con alguna comprobación sin dato no puede ser «constructiva»**: queda en «mixta»
+  y lo dice (`stance_motivo`, y el resumen empieza por «Lectura mixta: lo comprobado
+  apunta en dirección favorable, pero faltan comprobaciones clave»). «Cautelosa» no se
+  suaviza por lo que falta.
+- **Lee el último trimestre publicado si cierra después del último ejercicio**
+  (`trimestre`, de `trimestre_posterior`: `posterior`, `ninguno_posterior` o
+  `sin_trimestres`), y solo para restar: unos ingresos por debajo del mismo
+  trimestre del año anterior van en contra (salvo que los anuales ya estén en
+  contracción: no se cuenta dos veces), y si la lectura anual cuenta el margen
+  operativo a favor (por encima del 15 %) y el del trimestre ya no lo supera,
+  también. Un trimestre bueno no suma (puede ser estacional); uno malo sí avisa. Sin
+  el mismo trimestre de hace un año, sus ingresos quedan sin comprobar.
+- **El DCF precargado no entra**: es un rango con supuestos, no un dato. Lo dice el
+  alcance (`alcance`), que también dice qué ejercicio y qué trimestre se leen.
+- **El Altman Z de una financiera no se aplica** (M16): con el sector o la industria
+  del perfil de banco, aseguradora o gestora (`health.es_financiera`), la Z sale
+  `aplica: false` con su `motivo`, sin puntuación ni zona, y la lectura la pone en
+  `no_aplica`: ni en contra, ni sin comprobar. La sección de deuda dice «El Altman Z no
+  aplica a financieras» en vez de «falta Altman Z», y lo mismo la pestaña Salud
+  (`GET /api/stocks/{symbol}/health`). Sin sector conocido se calcula como siempre. Los riesgos hacen lo mismo con sus umbrales
 sin dato (`riesgos_sin_comprobar`), y los catalizadores dicen qué son
 (`catalysts_note`: resultados previstos a 120 días y los últimos documentos
 presentados), sin prometer un plazo. Si el calendario o la lista de documentos no
@@ -649,7 +672,11 @@ Toda propuesta de compra viene con su salida ya definida. Se calculan así:
   para una biotech no protege de nada: en una es imposible de tocar y en la
   otra salta con el ruido de un martes cualquiera.
 - **Objetivo:** el doble del stop (ratio 1:2). Con esa relación no hace falta
-  acertar más de la mitad de las veces para no perder dinero.
+  acertar más de la mitad de las veces para no perder dinero. **No se enseña en
+  pantalla** (decisión de Victor, 30 nov): el motor lo calcula (`levels.objetivo`)
+  y el backtest de reglas sale por él, pero junto al precio se leía como un precio
+  objetivo, que la app no da. Por lo mismo, «Cuándo actuar» ya no dice «Tomar
+  beneficios en…».
 - **Peso sugerido:** el que hace que **saltar el stop cueste el 1 % de la
   cartera**. Stop lejano → posición pequeña. Así una idea equivocada cuesta lo
   mismo que cualquier otra, y el tamaño lo fija el riesgo en vez de la
@@ -659,7 +686,7 @@ Toda propuesta de compra viene con su salida ya definida. Se calculan así:
 
 Cada fila desplegada muestra además **cuándo actuar**: la lista de
 disparadores que ejecutan o cancelan la idea (comprar en este rango, salir
-bajo este precio, tomar beneficios en este otro, revisar si pierde la media).
+bajo este precio, revisar si pierde la media).
 
 **Sobre una posición que ya tienes, los niveles cuelgan de tu coste, no del
 precio de hoy.** El stop es un % bajo tu precio de compra —el que fijaste al
@@ -728,6 +755,18 @@ El repaso mira lo mismo que el Portafolio (revisión 13):
   `stop_perforado_por`). La línea de Mi cartera e Inicio lo leen con
   `avisosDeCartera`, por símbolo, como «Para vender» en Explorar. Detalle en
   `docs/PORTFOLIO_RISK.md`.
+- **La tesis invalidada pone la posición en «Revisar» (decisión de Victor, 30 nov):**
+  si la tesis vigente de una posición tiene un punto de invalidación cruzado
+  (`puntos_cruzados`), su aviso pasa de «Mantener» a «Revisar» con el motivo de la
+  tesis («Tu tesis «X» tiene un punto de invalidación cruzado: …. Reléela antes de
+  decidir: no es una orden de venta.»); «Vender», «Reducir» y un stop sin comprobar
+  conservan su verbo y llevan la tesis como un paso más. El motor no cambia. Inicio,
+  Mi cartera y Explorar lo leen de una sola fuente, `GET /api/theses/vigilancia`, que
+  sirve el `estado` de cada tesis con la regla de la ficha
+  (`thesis_watch.estado_de_la_tesis`) y cuál es la `vigente` de su símbolo
+  (`analisis_empresa.tesis_vigente`, la que lee la ficha); la ficha la lee de su
+  propio análisis (la misma tesis y la misma regla). Inicio no repite la tarjeta de
+  la tesis de una posición que ya sale en «Revisar».
 - **Una regla para el símbolo y para el lote (revisión 15):**
   `contexto_cartera.estado_del_stop` decide el repaso de cada símbolo y la fila de
   cada lote (`stop_estado`, `stop_motivo`, `stop_precio`). El último cierre de la
@@ -1077,8 +1116,21 @@ en `veces` sin `unidad` guardada se lee de las dos formas, tal cual y ×100, sol
 lectura ×100 cabe en la métrica (`TOPE_LEGADO`: hasta 10 veces en deuda/capital y ratio
 corriente, hasta 30 en cobertura; un «D/E > 0,5» no puede ser 50 veces y se lee tal cual): si
 coinciden, ese es el resultado, con un aviso de la duda; si no, queda **sin comprobar** y dice
-qué daría cada una, hasta que lo quites y lo crees de nuevo. La nota de la tesis solo dice «no
-se ha cruzado» de los puntos que sí se comprobaron.
+qué daría cada una, hasta que confirmes cuál escribiste. Los topes los aprobó Victor el 30 nov.
+El resultado de un punto con esa duda trae sus dos lecturas (`lecturas: {guardado, escrito}`),
+y Tesis y vigilancia pregunta «¿Qué umbral escribiste?» con un botón por lectura:
+`PATCH /api/theses/triggers/{id}/unidad` (`{"lectura": "guardado" | "escrito"}`) corrige EL
+MISMO punto —mismo id, mismo `created_at` y la tesis sin tocar—, guarda `unidad`, el umbral
+confirmado, el que había (`umbral_sin_unidad`) y cuándo (`unidad_confirmada_en`). Antes la
+salida era quitarlo y crearlo de nuevo, y el nuevo nacía hoy: las reconstrucciones del pasado,
+que solo cuentan los puntos que ya existían, dejaban de verlo. A un punto sin esa duda responde
+409. La nota de la tesis solo dice «no se ha cruzado» de los puntos que sí se comprobaron.
+
+**El ROIC lleva su impuesto supuesto dicho** (M16): se calcula con un 21 % fijo
+(`fundamentals.ROIC_TAX_RATE`), no con el tipo efectivo de la empresa, y un punto de ROIC
+lo dice en su `aviso` (que copian la ficha, «Qué cambió» y lo congelado), y también el
+catálogo al elegirlo (`metricas[].aviso` en `GET /api/theses/vigilancia/metricas`), el
+Multifactor (`aviso_roic`) y el rótulo de Estados financieros.
 
 ### Que un punto salte NO es una señal de venta
 
@@ -1092,6 +1144,12 @@ separados: confundirlos convertiría un fallo de datos en tranquilidad, justo
 cuando falta información. Eso incluye las noticias: si no se pudieron descargar,
 el punto de noticias queda sin comprobar (no «ninguno de los 0 titulares…»), y la
 instantánea de una decisión guarda también qué puntos no se pudieron comprobar.
+Desde el 30 nov (decisión de Victor), **tampoco cuenta como comprobada una fuente
+que respondió sin ningún titular en los 14 días**: no se ha leído nada en que buscar
+las palabras, y una fuente que cubre mal la empresa devuelve la lista vacía igual que
+una semana tranquila. Queda sin comprobar con su motivo propio («La fuente de noticias
+respondió, pero sin ningún titular de los últimos 14 días…»), distinto del de la
+descarga fallida.
 
 ### El registro de decisiones: lo que sabías, no lo que recuerdas
 
@@ -1970,7 +2028,7 @@ tiene seis y sirve para explorar.
 | Familia | Se construye con | Evidencia |
 |---|---|---|
 | **value** | E/P, B/P, FCF yield | Sólida y muy replicada. Se paga con rachas malas largas |
-| **quality** | ROE, ROIC, margen operativo, cobertura de intereses, apalancamiento invertido | Sólida, la más estable |
+| **quality** | ROE, ROIC (con un impuesto supuesto del 21 %: `aviso_roic`, en pantalla), margen operativo, cobertura de intereses, apalancamiento invertido | Sólida, la más estable |
 | **momentum** | 12-1 (saltándose el último mes) | Sólida. Se desploma en los giros de mercado |
 | **growth** | CAGR de ingresos, EPS y FCF | **Débil como factor de retorno.** Pagar por crecimiento pasado tiende a restar; lo que funciona en la literatura es rentabilidad + inversión, no ventas pasadas |
 | **low volatility** | Volatilidad anualizada, invertida | Real pero discutida: buena parte se explica por calidad, y aquí se solapa con el dimensionador |

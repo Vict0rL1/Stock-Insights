@@ -129,8 +129,7 @@
    ],
    "triggers": [
     "Comprar entre 101,92 y 106,08",
-    "Salir si cierra en o por debajo de 88,71 (-14,7 %)",
-    "Tomar beneficios en 134,58 (+29,4 %)"
+    "Salir si cierra en o por debajo de 88,71 (-14,7 %)"
    ]
   },
   "evitar": {
@@ -1613,8 +1612,7 @@
    ],
    "triggers": [
     "Reevaluar cuando vuelva a haber precio actual",
-    "Salir si cierra en o por debajo de 88,71 (-14,7 %)",
-    "Tomar beneficios en 134,58 (+29,4 %)"
+    "Salir si cierra en o por debajo de 88,71 (-14,7 %)"
    ]
   },
   "vigilar_por_resultados": {
@@ -1739,8 +1737,7 @@
    ],
    "triggers": [
     "Comprar cuando hayan publicado (15 sept 2026) y la puntuación aguante",
-    "Salir si cierra en o por debajo de 88,71 (-14,7 %)",
-    "Tomar beneficios en 134,58 (+29,4 %)"
+    "Salir si cierra en o por debajo de 88,71 (-14,7 %)"
    ]
   },
   "vigilar_sin_media": {
@@ -1998,8 +1995,7 @@
    ],
    "triggers": [
     "Comprar entre 102,90 y 107,10",
-    "Salir si cierra en o por debajo de 90,61 (-13,7 %)",
-    "Tomar beneficios en 133,77 (+27,4 %)"
+    "Salir si cierra en o por debajo de 90,61 (-13,7 %)"
    ]
   },
   "evitar|sin_posicion|puntuacion_desfavorable:cumple:decide": {
@@ -3350,8 +3346,7 @@
    ],
    "triggers": [
     "Reevaluar cuando vuelva a haber precio actual",
-    "Salir si cierra en o por debajo de 90,61 (-13,7 %)",
-    "Tomar beneficios en 133,77 (+27,4 %)"
+    "Salir si cierra en o por debajo de 90,61 (-13,7 %)"
    ]
   },
   "vigilar|sin_posicion|puntuacion_favorable:cumple:a_favor|resultados_proximos:cumple:informa|tendencia_a_favor:desconocido:bloquea": {
@@ -3988,8 +3983,7 @@
    ],
    "triggers": [
     "Comprar cuando hayan publicado (16 sept 2026) y la puntuación aguante",
-    "Salir si cierra en o por debajo de 90,61 (-13,7 %)",
-    "Tomar beneficios en 133,77 (+27,4 %)"
+    "Salir si cierra en o por debajo de 90,61 (-13,7 %)"
    ]
   }
  }

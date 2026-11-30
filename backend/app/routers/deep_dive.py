@@ -404,6 +404,24 @@ def _narrative_prompt(symbol: str, report: dict) -> str:
             f"- No se pudo consultar (no se sabe qué traen): {'; '.join(catalizadores_sin)}"
         )
 
+    # El Altman Z de una financiera no aplica: la IA recibía «zona riesgo» de un
+    # banco y lo contaba (M16; decisión de Victor, 30 nov).
+    altman = debt.get('altman_z') or {}
+    if altman.get('aplica') is False:
+        linea_altman = f"Altman Z: {altman.get('motivo') or 'no aplica'}"
+    else:
+        linea_altman = (
+            f"Altman Z: {fmt_frente(altman.get('score'), altman.get('umbrales') or [ALTMAN_RIESGO, ALTMAN_SEGURA])} "
+            f"(zona {altman.get('zone') or 'sin determinar'})"
+        )
+    # Por qué la postura no es la del recuento, y lo que no aplica: sin esto la IA
+    # recibía «mixta» sin saber que la rebajaba lo que falta (decisión de Victor, 30 nov).
+    por_que_postura = (
+        f"\nPor qué no es constructiva: {verdict['stance_motivo']}" if verdict.get('stance_motivo') else ""
+    )
+    no_aplica = "; ".join(f"{x.get('comprobacion')} ({x.get('motivo')})" for x in verdict.get('no_aplica') or [])
+    linea_no_aplica = f"\nNo aplica (ni a favor ni en contra ni sin comprobar): {no_aplica}" if no_aplica else ""
+
     return f"""EMPRESA: {symbol} — {business.get('name') or 'sin nombre'}
 Sector: {business.get('sector') or 'desconocido'}
 Ingresos último ejercicio ({business.get('latest_fiscal_year')}): {fmt_compacto(business.get('latest_revenue'))}
@@ -422,7 +440,7 @@ Tendencia del margen operativo: {margins.get('trends', {}).get('operating_margin
 DEUDA
 Deuda neta: {fmt_compacto(debt.get('net_debt'))} | Deuda/capital: {frente('debt_to_equity', debt.get('debt_to_equity'))}
 Cobertura de intereses: {frente('interest_coverage', debt.get('interest_coverage'))}
-Altman Z: {fmt_frente((debt.get('altman_z') or {}).get('score'), (debt.get('altman_z') or {}).get('umbrales') or [ALTMAN_RIESGO, ALTMAN_SEGURA])} (zona {(debt.get('altman_z') or {}).get('zone') or 'sin determinar'})
+{linea_altman}
 Piotroski F: {_piotroski(debt.get('piotroski_f'))}
 
 CAJA
@@ -444,10 +462,10 @@ RIESGOS DETECTADOS EN LOS DATOS
 CATALIZADORES ({report.get('catalysts_note') or 'fechas sacadas de los datos'})
 {catalysts or '- Ninguno identificado'}
 
-VEREDICTO CALCULADO: postura {verdict.get('stance')}
+VEREDICTO CALCULADO: postura {verdict.get('stance')}{por_que_postura}
 A favor: {'; '.join(verdict.get('positives', [])) or 'ninguno'}
 En contra: {'; '.join(verdict.get('negatives', [])) or 'ninguno'}
-Sin comprobar por falta de datos (no cuentan ni a favor ni en contra): {'; '.join(verdict.get('sin_comprobar') or []) or 'nada'}
+Sin comprobar por falta de datos (no cuentan ni a favor ni en contra): {'; '.join(verdict.get('sin_comprobar') or []) or 'nada'}{linea_no_aplica}
 Alcance: {verdict.get('alcance') or 'sin indicar'}
 
 Escribe el informe."""

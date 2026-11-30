@@ -84,8 +84,9 @@ function Salud({ health, riesgo }: { health: Health; riesgo: CargaConReintento<R
           <div className="flex items-baseline gap-3">
             <span className="text-3xl font-semibold tabular-nums text-slate-900">
               {/* De su lado de las fronteras: 2,9904 y 2,9896 salían «2,99», uno
-                  «zona segura» y el otro «zona gris» (revisión 10). */}
-              {z.score !== null ? fmtFrente(z.score, z.umbrales ?? []) : '—'}
+                  «zona segura» y el otro «zona gris» (revisión 10). En una
+                  financiera, «no aplica», no un guion de dato que falta (M16). */}
+              {z.aplica === false ? 'no aplica' : z.score !== null ? fmtFrente(z.score, z.umbrales ?? []) : '—'}
             </span>
             {z.zone && (
               <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${ZONE_STYLES[z.zone]}`}>
@@ -101,6 +102,7 @@ function Salud({ health, riesgo }: { health: Health; riesgo: CargaConReintento<R
               </div>
             ))}
           </dl>
+          {z.aplica === false && z.motivo && <p className="mt-2 text-xs text-amber-800">Altman Z: {z.motivo}.</p>}
           <p className="mt-2 text-xs text-slate-400">{z.note}</p>
         </section>
 

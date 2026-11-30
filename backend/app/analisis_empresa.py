@@ -43,6 +43,7 @@ from app.analysis.fundamentals import (
     derive_ratio_series,
     free_cash_flow,
     growth_summary,
+    mismo_trimestre_un_ano_antes,
     nota_deuda_parcial,
     partida,
 )
@@ -293,16 +294,12 @@ def _ultimo_trimestre(trimestres: list[dict], obtenido: str | None) -> dict | No
     if not trimestres:
         return None
     q = trimestres[-1]
-    # El mismo trimestre del año anterior: cierre entre 350 y 380 días antes.
     try:
-        fin = date.fromisoformat(q["end_date"])
+        date.fromisoformat(q["end_date"])
     except (KeyError, ValueError):
         return None
-    hace_un_ano = next(
-        (t for t in reversed(trimestres[:-1])
-         if 350 <= (fin - date.fromisoformat(t["end_date"])).days <= 380),
-        None,
-    )
+    # El mismo trimestre del año anterior (el informe a fondo usa el mismo).
+    hace_un_ano = mismo_trimestre_un_ano_antes(trimestres)
     rev = _partida(q, "revenue", obtenido)
     oi = _partida(q, "operating_income", obtenido)
     rev_prev = _partida(hace_un_ano, "revenue", obtenido) if hace_un_ano else {}
@@ -384,6 +381,18 @@ def seccion_valoracion(fund: dict, precio: float | None) -> dict:
     return seccion
 
 
+def tesis_vigente(session: Session, instrument_id: int, ahora: datetime) -> Thesis | None:
+    """La tesis vigente de un instrumento en `ahora`: la última actualizada de las
+    que ya existían. La misma para la ficha y para Vigilancia, que marca con ella
+    cuál cuenta para el aviso de la posición (decisión de Victor, 30 nov)."""
+    candidatas = session.execute(
+        select(Thesis).where(Thesis.instrument_id == instrument_id)
+        .order_by(Thesis.updated_at.desc(), Thesis.id.desc())
+    ).scalars().all()
+    candidatas = [t for t in candidatas if pit.disponible_en(t.created_at, ahora) is not False]
+    return candidatas[0] if candidatas else None
+
+
 def seccion_tesis(
     session: Session, instrument: Instrument | None, fund: dict, noticias: list[dict] | None,
     ahora: datetime, noticias_incompletas: str | None = None,
@@ -396,12 +405,7 @@ def seccion_tesis(
     """
     if instrument is None:
         return {"estado": "sin_tesis"}
-    candidatas = session.execute(
-        select(Thesis).where(Thesis.instrument_id == instrument.id)
-        .order_by(Thesis.updated_at.desc(), Thesis.id.desc())
-    ).scalars().all()
-    candidatas = [t for t in candidatas if pit.disponible_en(t.created_at, ahora) is not False]
-    tesis = candidatas[0] if candidatas else None
+    tesis = tesis_vigente(session, instrument.id, ahora)
     if tesis is None:
         return {"estado": "sin_tesis"}
     if pit.disponible_en(tesis.updated_at, ahora) is False:
@@ -431,14 +435,7 @@ def seccion_tesis(
             "ahora": ahora,
         },
     )
-    if not vigilancia["total"]:
-        estado = "sin_puntos"
-    elif vigilancia["saltan"]:
-        estado = "puntos_cruzados"
-    elif vigilancia["sin_medir"]:
-        estado = "sin_comprobar"
-    else:
-        estado = "intacta"
+    estado = thesis_watch.estado_de_la_tesis(vigilancia)
     cuerpo = tesis.body_md or ""
     return {
         "estado": estado,

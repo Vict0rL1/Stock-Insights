@@ -1,5 +1,6 @@
 import { api } from '../../api/client'
-import { useDato } from '../../lib/useDato'
+import type { VigilanciaResponse } from '../../api/types'
+import { useDato, type CargaConReintento } from '../../lib/useDato'
 import { ListaDeSeguimiento } from './ListaDeSeguimiento'
 import { MisTesis } from './Tesis'
 import { AvisosDeTesis, DiarioDeDecisiones, PuntosDeVigilancia } from './Vigilancia'
@@ -15,9 +16,13 @@ import { AvisosDeTesis, DiarioDeDecisiones, PuntosDeVigilancia } from './Vigilan
  *  salir de la pestaña. Tras cualquier acción se refresca todo sin vaciarlo:
  *  con una clave por versión, «Decisiones pasadas» y el aviso pasaban por
  *  «Cargando» y el selector de tesis se quedaba sin opciones (revisión del 2.1). */
-export function TesisYVigilancia() {
+export function TesisYVigilancia({ vigilancia: deLaPagina }: { vigilancia?: CargaConReintento<VigilanciaResponse> } = {}) {
   const tesis = useDato(() => api.theses().then((d) => d.theses), 'tesis')
-  const vigilancia = useDato(() => api.vigilancia(), 'vigilancia')
+  // Mi cartera la pide una vez para toda la página: la línea de arriba pone en
+  // «Revisar» la posición con su tesis invalidada (decisión de Victor, 30 nov).
+  // Sola (sin página), la pide ella.
+  const propia = useDato(() => api.vigilancia(), deLaPagina ? null : 'vigilancia')
+  const vigilancia = deLaPagina ?? propia
   const sin = useDato(() => api.sinTesis(), 'sin-tesis')
   const dec = useDato(() => api.decisiones(), 'decisiones')
   const refrescar = () => {

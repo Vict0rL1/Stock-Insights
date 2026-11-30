@@ -245,6 +245,10 @@ UMBRALES: dict[str, list[tuple[object, str]]] = {
     "app.analysis.rule_backtest.HORQUILLA_PCT": [(0.06, "analisis")],
     "app.analysis.rule_backtest.DESLIZAMIENTO_PCT": [(0.04, "analisis")],
     "app.analysis.fundamentals.ROIC_TAX_RATE": [(0.42, "tesis")],
+    # El caso `puntos_viejos_en_veces` (decisión 19 de Victor, 30 nov): con topes de
+    # 1, 1 y 3, ninguna de sus lecturas ×100 cabría y se leerían tal cual.
+    "app.analysis.thesis_watch.TOPE_LEGADO": [
+        ({"debt_to_equity": 1.0, "current_ratio": 1.0, "interest_coverage": 3.0}, "tesis")],
     "app.analisis_empresa.ESQUEMA": [(4, "analisis")],
     "app.analisis_empresa.DESCUENTO_BASE": [(0.18, "analisis")],
     "app.analisis_empresa.TERMINAL_BASE": [(0.05, "analisis")],
@@ -274,11 +278,6 @@ EXENTOS: dict[str, str] = {
     "app.analysis.reverse_dcf.ITERACIONES": "precisión de la bisección: con 30 o 120 el resultado a 6 decimales no cambia",
     "app.analysis.signal.MIN_OBSERVATIONS": "fiabilidad de la calibración del historial de puntuaciones, no una decisión",
     "app.analysis.fx.DIAS_FRESCO": "solo decide un aviso de texto y una comprobación de coherencia, ninguna cifra",
-    "app.analysis.thesis_watch.TOPE_LEGADO": (
-        "solo decide si un punto de invalidación sin `unidad` guardada se lee también ×100; lo cubre "
-        "test_thesis_watch, no el golden (su único punto en «veces» es D/E > 2,0, que no entra en la doble "
-        "lectura). El caso del golden para un punto viejo en «veces» espera el visto bueno de Victor"
-    ),
     "app.analysis.risk_budget.HEAT_MAXIMO_PCT": "presupuesto de riesgo de la página de cartera: avisa, no recorta",
     "app.analysis.risk_budget.HEAT_GRUPO_MAXIMO_PCT": "presupuesto de riesgo de la página de cartera: avisa, no recorta",
     "app.analysis.rule_backtest.DIVISA_PCT": (

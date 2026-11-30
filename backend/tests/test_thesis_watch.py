@@ -174,10 +174,27 @@ def test_sin_noticias_por_un_fallo_el_disparador_queda_sin_comprobar():
     assert "no se pudieron descargar" in r["motivo"]
 
 
-def test_una_descarga_buena_sin_titulares_si_es_una_comprobacion():
-    """Una lista vacía que llegó bien es un dato: no hubo titulares en la ventana."""
+def test_una_descarga_buena_sin_titulares_queda_sin_comprobar_con_su_motivo():
+    """Decisión de Victor (30 nov), observación alta 050 de la revisión 12: una
+    lista vacía que llegó bien NO es una comprobación. Antes este test decía lo
+    contrario («una descarga buena sin titulares sí es una comprobación») y la
+    tesis salía «intacta» sin haber leído un solo titular. El motivo es propio:
+    la fuente respondió, no es la descarga fallida."""
     r = evaluar_noticia({"palabras": ["recall"]}, [])
-    assert r["medible"] is True and r["salta"] is False
+    assert r["medible"] is False and r["salta"] is False
+    assert r["titulares_revisados"] == 0
+    assert "respondió, pero sin ningún titular de los últimos 14 días" in r["motivo"]
+    assert "no se pudieron descargar" not in r["motivo"]
+    # Solo titulares fuera de la ventana: tampoco se leyó nada de los 14 días.
+    viejas = evaluar_noticia({"palabras": ["recall"]}, [_noticia("Big recall announced", dias=60)])
+    assert viejas["medible"] is False and viejas["motivo"] == r["motivo"]
+    # Y en la tesis entera, cuenta como no comprobado, no como «no cruzado».
+    v = vigilar([disp("noticia", {"palabras": ["recall"]})], {"ratios": RATIOS, "noticias": []})
+    assert v["sin_medir"] == 1 and v["saltan"] == 0
+    assert "no se ha cruzado" not in v["nota"]
+    # Con un titular en la ventana que no casa, sí es una comprobación.
+    uno = evaluar_noticia({"palabras": ["recall"]}, [_noticia("Resultados del trimestre")])
+    assert uno["medible"] is True and uno["salta"] is False
 
 
 def test_sin_la_clave_de_noticias_la_vigilancia_no_las_da_por_buenas():
@@ -328,6 +345,42 @@ def test_un_punto_viejo_cuyas_dos_lecturas_discrepan_queda_sin_comprobar():
     assert _ratio("debt_to_equity", "gt", 0.02, 0.5)["medible"] is False
     # Revisión 3: uno viejo de 0,15 («< 15») con cobertura 8 salía «no cruzado».
     assert _ratio("interest_coverage", "lt", 0.15, 8.0)["medible"] is False
+
+
+def test_un_punto_viejo_sirve_sus_dos_lecturas_para_confirmarlas():
+    """Decisión de Victor (30 nov): la duda se quita confirmando la unidad, sin
+    borrar el punto. La pantalla necesita las dos cifras como dato, no solo en
+    la frase; también sin el dato del ejercicio, y nunca en un punto sin duda."""
+    from app.analysis.thesis_watch import lecturas_de_unidad
+
+    r = _ratio("current_ratio", "lt", 0.01, 0.8)
+    assert r["lecturas"] == {"guardado": 0.01, "escrito": 1.0}
+    assert "hasta que confirmes cuál escribiste" in r["motivo"] and "quites" not in r["motivo"]
+    iguales = _ratio("debt_to_equity", "gt", 0.0025, 0.6)
+    assert iguales["lecturas"] == {"guardado": 0.0025, "escrito": 0.25}
+    assert "confirma cuál escribiste" in iguales["aviso"]
+    assert _ratio("current_ratio", "lt", 0.01, None)["lecturas"] == {"guardado": 0.01, "escrito": 1.0}
+    # Sin duda: con unidad, en %, fuera del tope (`TOPE_LEGADO`: 10, 10 y 30) o en cero.
+    assert "lecturas" not in _ratio("current_ratio", "lt", 0.01, 0.8, "veces")
+    assert "lecturas" not in _ratio("operating_margin", "lt", 0.05, 0.21)
+    assert lecturas_de_unidad({"metrica": "debt_to_equity", "umbral": 0.11}) is None
+    assert lecturas_de_unidad({"metrica": "interest_coverage", "umbral": 0.3}) == {"guardado": 0.3, "escrito": 30.0}
+    assert lecturas_de_unidad({"metrica": "interest_coverage", "umbral": 0.31}) is None
+    assert lecturas_de_unidad({"metrica": "interest_coverage", "umbral": 0}) is None
+
+
+def test_un_punto_de_roic_avisa_de_su_impuesto_supuesto():
+    """M16 (decisión de Victor, 30 nov): el ROIC sale con un impuesto supuesto, no
+    con el de la empresa, y un punto de tesis saltaba sin decirlo. El aviso viaja
+    en `aviso`, que la ficha, «Qué cambió» y lo congelado ya copian."""
+    r = _ratio("roic", "lt", 0.10, 0.08)
+    assert r["salta"] is True
+    assert r["aviso"].startswith("ROIC calculado con un impuesto supuesto del 21\u00a0%")
+    congelado = instantanea(10.0, {"disparadores": [{"descripcion": "ROIC", **r}], "total": 1}, None)
+    assert "impuesto supuesto" in congelado["disparadores_saltando"][0]["aviso"]
+    # Sin dato, también: el aviso es del método, no del resultado.
+    assert "impuesto supuesto" in _ratio("roic", "lt", 0.10, None)["aviso"]
+    assert "aviso" not in _ratio("roe", "lt", 0.10, 0.08)
 
 
 def test_un_punto_viejo_cruzado_con_las_dos_lecturas_esta_cruzado():

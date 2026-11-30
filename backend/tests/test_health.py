@@ -47,6 +47,22 @@ def test_altman_z_zona_de_riesgo():
     assert result["zone"] == "riesgo"
 
 
+def test_altman_z_no_se_aplica_a_una_financiera():
+    """M16 (decisión de Victor, 30 nov): en un banco, «no aplica», no «sin dato» ni
+    una zona. Con el sector sin saber (None), se calcula como siempre."""
+    period = _period(
+        total_assets=1000.0, total_liabilities=900.0, current_assets=100.0, current_liabilities=400.0,
+        retained_earnings=-200.0, operating_income=10.0, revenue=500.0,
+    )
+    banco = altman_z(period, market_cap=100.0, financiera=True)
+    assert banco["aplica"] is False and banco["score"] is None and banco["zone"] is None
+    assert banco["motivo"].startswith("no aplica a financieras")
+    assert banco["components"]["x1_working_capital_over_assets"] == pytest.approx(-0.3)
+    sin_saber = altman_z(period, market_cap=100.0, financiera=None)
+    assert sin_saber["aplica"] is True and sin_saber["zone"] == "riesgo"
+    assert health_snapshot([period], 100.0, True)["altman_z"]["aplica"] is False
+
+
 def test_altman_z_sin_datos_no_inventa():
     result = altman_z(_period(total_assets=1000.0), market_cap=None)
     assert result["score"] is None

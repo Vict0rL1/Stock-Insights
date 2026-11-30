@@ -28,6 +28,11 @@
  *   ahora y manda sobre la decisión de la lista, que puede ser de hace 6 h.
  * - `precio` y `moneda`: el precio de hoy de la lista y la moneda de los
  *   niveles, si se saben (la del repaso manda en los del stop).
+ * - `tesis`: la tesis vigente de la posición, si tiene puntos de invalidación
+ *   cruzados (`tesisInvalidadas`, de `/api/theses/vigilancia`, o
+ *   `tesisDelAnalisis` en la ficha; las dos con la regla del backend,
+ *   `thesis_watch.estado_de_la_tesis`). Pone la posición en «Revisar» con su
+ *   motivo; el motor no cambia (decisión de Victor, 30 nov).
  *
  * Lo que devuelve (`Aviso`): `tipo`, `verbo` (lo que se lee en grande), `frase`,
  * `pasos` (frases cortas que la completan), `tono` (el color, que nunca va solo:
@@ -36,6 +41,7 @@
  */
 import type {
   AlternativaDecision,
+  AnalisisEmpresa,
   CondicionDecision,
   CosteOportunidad,
   DailySignal,
@@ -45,6 +51,7 @@ import type {
   StopDePosicion,
   StopsDeCartera,
   TodayResponse,
+  VigilanciaResponse,
 } from '../api/types'
 import { ESPACIO_DURO, decimalesFrente, fmtFecha, fmtFrente, fmtNum, fmtPct, fmtPrecio, plural } from './formato'
 
@@ -64,6 +71,9 @@ export type TipoAviso =
   | 'mantener'
   /** Una posición cuyo stop no se pudo comprobar (sin precio, sin stop, precio viejo): nunca «en orden». */
   | 'sin_comprobar'
+  /** Una posición cuya tesis vigente tiene puntos de invalidación cruzados y que,
+   *  si no, sería «Mantener» (decisión de Victor, 30 nov). No es una venta. */
+  | 'revisar_tesis'
   | 'sin_datos'
   /** «Sin acción» del motor: ni destaca ni preocupa. */
   | 'sin_accion'
@@ -102,12 +112,26 @@ export interface TamanoDeLaIdea {
   supuesto?: string
 }
 
+/** La tesis vigente de una posición con puntos de invalidación cruzados. */
+export interface TesisInvalidada {
+  thesisId: number
+  titulo: string | null
+  /** Lo que escribiste en cada punto cruzado («margen operativo < 18 %»). */
+  puntos: string[]
+}
+
+/** Las tesis invalidadas de tus posiciones, por símbolo. */
+export type TesisDeCartera = ReadonlyMap<string, TesisInvalidada>
+
+export const SIN_TESIS: TesisDeCartera = new Map()
+
 export interface DatosDelAviso {
   decision?: Decision | null
   tamano?: TamanoDeLaIdea
   stop?: StopDePosicion | null
   precio?: number | null
   moneda?: string | null
+  tesis?: TesisInvalidada | null
 }
 
 const VERBO: Record<TipoAviso, string> = {
@@ -121,6 +145,7 @@ const VERBO: Record<TipoAviso, string> = {
   mantener: 'Mantener',
   // Un verbo, como los demás: lo que toca es ir a mirarlo.
   sin_comprobar: 'Revisar',
+  revisar_tesis: 'Revisar',
   sin_datos: 'Sin datos',
   sin_accion: 'Sin acción',
 }
@@ -137,6 +162,7 @@ const TONO: Record<TipoAviso, TonoAviso> = {
   reducir: 'naranja',
   mantener: 'gris',
   sin_comprobar: 'ambar',
+  revisar_tesis: 'ambar',
   sin_datos: 'gris',
   sin_accion: 'gris',
 }
@@ -292,22 +318,86 @@ export function tamanoDelCosteDeOportunidad(co: CosteOportunidad | null | undefi
   return undefined
 }
 
+// --- La tesis de la posición ---------------------------------------------------
+
+/** El texto que escribiste en el punto, sin su punto final, para no doblarlo. */
+const sinPunto = (texto: string) => texto.trim().replace(/\.$/, '')
+
+/** Las tesis invalidadas de tus posiciones, de `/api/theses/vigilancia`: la
+ *  VIGENTE de cada símbolo (la que lee la ficha) con estado `puntos_cruzados`.
+ *  El estado lo pone el backend con la regla de la ficha; antes Inicio lo
+ *  deducía aquí de `saltan`. Con una respuesta de antes (sin `estado` ni
+ *  `vigente`), cualquier tesis con un punto cruzado: ante la duda, avisar. */
+export function tesisInvalidadas(v: VigilanciaResponse | null | undefined): TesisDeCartera {
+  const salida = new Map<string, TesisInvalidada>()
+  for (const t of v?.tesis ?? []) {
+    const invalidada = t.estado ? t.estado === 'puntos_cruzados' : t.vigilancia.saltan > 0
+    if (!invalidada || t.vigente === false || salida.has(t.symbol)) continue
+    salida.set(t.symbol, {
+      thesisId: t.thesis_id,
+      titulo: t.title,
+      puntos: t.vigilancia.disparadores.filter((d) => d.medible && d.salta).map((d) => sinPunto(d.descripcion)),
+    })
+  }
+  return salida
+}
+
+/** La de la ficha, de su propio análisis (`seccion_tesis`: la misma tesis
+ *  vigente y la misma regla que Vigilancia). */
+export function tesisDelAnalisis(tesis: AnalisisEmpresa['tesis'] | null | undefined): TesisInvalidada | null {
+  if (!tesis || tesis.estado !== 'puntos_cruzados' || tesis.id == null) return null
+  return {
+    thesisId: tesis.id,
+    titulo: tesis.titulo ?? null,
+    puntos: (tesis.disparadores ?? []).filter((d) => d.medible && d.salta).map((d) => sinPunto(d.descripcion ?? '')),
+  }
+}
+
+/** «Tu tesis «El margen aguanta» tiene un punto de invalidación cruzado: margen
+ *  operativo < 18 %.» */
+export function fraseDeLaTesis(t: TesisInvalidada): string {
+  const cual = t.titulo ? `Tu tesis «${t.titulo}»` : 'Tu tesis'
+  const cuantos = t.puntos.length === 1 ? 'un punto de invalidación cruzado' : 'puntos de invalidación cruzados'
+  return `${cual} tiene ${cuantos}${t.puntos.length > 0 ? `: ${unir(t.puntos, 'y')}` : ''}.`
+}
+
+/** La posición con su tesis invalidada (decisión de Victor, 30 nov): lo que
+ *  sería «Mantener» pasa a «Revisar» con el motivo de la tesis, y lo demás
+ *  conserva su verbo con la tesis como un paso más. «Vender» y «Reducir» ya
+ *  piden actuar, y «Revisar» por el stop ya pide mirar: no se rebajan. Nada de
+ *  esto toca el motor: la regla sigue diciendo lo que dice, y se cuenta. */
+function conTesis(a: Aviso, tesis: TesisInvalidada | null | undefined): Aviso {
+  if (!tesis) return a
+  const motivo = fraseDeLaTesis(tesis)
+  if (a.tipo === 'mantener') {
+    return aviso(
+      'revisar_tesis',
+      `${motivo} Reléela antes de decidir: no es una orden de venta.`,
+      [a.frase, ...a.pasos],
+      a.cifras,
+    )
+  }
+  return { ...a, pasos: [...a.pasos, motivo] }
+}
+
 /** Si el repaso del stop se pudo hacer: sin él (respuesta antigua, o falló) no
  *  se sabe qué está abierto ahora. */
 export function carteraRepasada(repaso: StopsDeCartera | undefined | null): repaso is StopsDeCartera {
   return repaso !== undefined && repaso !== null && repaso.abiertas !== null && !repaso.error
 }
 
-/** Lo que una fila de la lista necesita para su aviso: su stop, si la tienes, y
- *  su tamaño, si está en la lista corta. */
+/** Lo que una fila de la lista necesita para su aviso: su stop, si la tienes,
+ *  su tamaño, si está en la lista corta, y su tesis, si está invalidada. */
 export function contextoDeLaFila(
   symbol: string,
   data: Pick<TodayResponse, 'cartera' | 'shortlist'> | null | undefined,
-): Pick<DatosDelAviso, 'stop' | 'tamano'> {
+  tesis: TesisDeCartera = SIN_TESIS,
+): Pick<DatosDelAviso, 'stop' | 'tamano' | 'tesis'> {
   const repaso = data?.cartera
   return {
     stop: carteraRepasada(repaso) ? (repaso.posiciones.find((p) => p.symbol === symbol) ?? null) : null,
     tamano: tamanoDeLaLista(symbol, data?.shortlist),
+    tesis: tesis.get(symbol) ?? null,
   }
 }
 
@@ -321,8 +411,9 @@ export function contextoDeLaFila(
 export function avisoDeLaFila(
   signal: Pick<DailySignal, 'symbol' | 'decision' | 'price'>,
   data: Pick<TodayResponse, 'cartera' | 'shortlist'> | null | undefined,
+  tesis: TesisDeCartera = SIN_TESIS,
 ): Aviso {
-  return avisoDe({ decision: signal.decision, ...contextoDeLaFila(signal.symbol, data), precio: signal.price?.last })
+  return avisoDe({ decision: signal.decision, ...contextoDeLaFila(signal.symbol, data, tesis), precio: signal.price?.last })
 }
 
 /** Qué stop es el que se enseña cuando no es el fijado al abrir de un solo lote:
@@ -663,11 +754,13 @@ function avisoDeEspera(decision: Decision, moneda: string | null | undefined): A
  * decisión de posición (`owned`): una «comprar» de una lista calculada antes de
  * abrirla no es sobre tu posición.
  */
-export function avisoDe({ decision, tamano, stop, precio, moneda }: DatosDelAviso): Aviso {
+export function avisoDe({ decision, tamano, stop, precio, moneda, tesis }: DatosDelAviso): Aviso {
   const deLaPosicion = decision?.owned ? decision : null
-  if (stop) return avisoDePosicion(stop, deLaPosicion)
+  // La tesis solo cuenta para una posición: una idea que no tienes no tiene
+  // nada que revisar (y una tesis de la lista de seguimiento no es una posición).
+  if (stop) return conTesis(avisoDePosicion(stop, deLaPosicion), tesis)
   if (!decision) return aviso('sin_datos', 'No hay decisión sobre esta empresa.')
-  if (decision.owned) return avisoDeLaLista(decision, precio, moneda)
+  if (decision.owned) return conTesis(avisoDeLaLista(decision, precio, moneda), tesis)
 
   switch (decision.action) {
     case 'comprar':
@@ -688,7 +781,7 @@ export function avisoDe({ decision, tamano, stop, precio, moneda }: DatosDelAvis
       return aviso('sin_datos', 'Sin datos suficientes para decidir.', [(decision.reasons ?? [])[0]])
     default:
       // mantener, reducir o vender sin `owned`: una decisión de posición igualmente.
-      return avisoDeLaLista(decision, precio, moneda)
+      return conTesis(avisoDeLaLista(decision, precio, moneda), tesis)
   }
 }
 
@@ -699,6 +792,8 @@ export interface AvisoDePosicion {
   stop: StopDePosicion | null
   /** Su fila de la lista, si la lista la decide como posición. */
   senal: DailySignal | null
+  /** Su tesis vigente, si tiene puntos de invalidación cruzados. */
+  tesis: TesisInvalidada | null
 }
 
 /**
@@ -710,20 +805,29 @@ export interface AvisoDePosicion {
  * recuento juntaba las ventas de la lista con los stops perforados y el panel
  * solo enseñaba los stops, así que no cuadraban.
  */
-export function avisosDeCartera(signals: DailySignal[] | null | undefined, repaso: StopsDeCartera | null | undefined): AvisoDePosicion[] {
+export function avisosDeCartera(
+  signals: DailySignal[] | null | undefined,
+  repaso: StopsDeCartera | null | undefined,
+  tesisDeCartera: TesisDeCartera = SIN_TESIS,
+): AvisoDePosicion[] {
   const propias = new Map((signals ?? []).filter((s) => s.decision?.owned).map((s) => [s.symbol, s]))
   if (!carteraRepasada(repaso)) {
-    return [...propias.values()].map((s) => ({
-      symbol: s.symbol,
-      aviso: avisoDe({ decision: s.decision, precio: s.price?.last }),
-      stop: null,
-      senal: s,
-    }))
+    return [...propias.values()].map((s) => {
+      const tesis = tesisDeCartera.get(s.symbol) ?? null
+      return { symbol: s.symbol, aviso: avisoDe({ decision: s.decision, precio: s.price?.last, tesis }), stop: null, senal: s, tesis }
+    })
   }
   // La lista puede venir de la caché (hasta 6 h): con el repaso, que es de ahora,
   // solo cuenta lo que sigue abierto.
   return repaso.posiciones.map((p) => {
     const s = propias.get(p.symbol) ?? null
-    return { symbol: p.symbol, aviso: avisoDe({ decision: s?.decision, stop: p, precio: s?.price?.last, moneda: p.moneda }), stop: p, senal: s }
+    const tesis = tesisDeCartera.get(p.symbol) ?? null
+    return {
+      symbol: p.symbol,
+      aviso: avisoDe({ decision: s?.decision, stop: p, precio: s?.price?.last, moneda: p.moneda, tesis }),
+      stop: p,
+      senal: s,
+      tesis,
+    }
   })
 }

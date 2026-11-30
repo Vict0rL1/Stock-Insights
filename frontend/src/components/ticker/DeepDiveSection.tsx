@@ -338,10 +338,18 @@ function Informe({
             </div>
             <div>
               <dt className="text-xs text-slate-400">Altman Z</dt>
-              <dd className="tabular-nums">
-                {fmtFrente(debt.altman_z.score, debt.altman_z.umbrales ?? [])}
-                {debt.altman_z.zone && (
-                  <span className="ml-1 text-[10px] text-slate-500">({debt.altman_z.zone})</span>
+              {/* En una financiera, «no aplica» con su motivo, no un guion de dato que
+                  falta: la lectura conjunta tampoco la cuenta (M16; decisión de Victor, 30 nov). */}
+              <dd className="tabular-nums" title={debt.altman_z.aplica === false ? debt.altman_z.motivo : undefined}>
+                {debt.altman_z.aplica === false ? (
+                  <span className="text-xs text-slate-500">no aplica a financieras</span>
+                ) : (
+                  <>
+                    {fmtFrente(debt.altman_z.score, debt.altman_z.umbrales ?? [])}
+                    {debt.altman_z.zone && (
+                      <span className="ml-1 text-[10px] text-slate-500">({debt.altman_z.zone})</span>
+                    )}
+                  </>
                 )}
               </dd>
             </div>

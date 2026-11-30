@@ -134,6 +134,11 @@ export interface Financials extends Sourced {
 export interface AltmanZ {
   score: number | null
   zone: string | null
+  /** `false` en una financiera (bancos, aseguradoras…): la fórmula no se aplica,
+   *  sin puntuación ni zona, con su `motivo` (M16; decisión de Victor, 30 nov).
+   *  Ausente en respuestas de antes. */
+  aplica?: boolean
+  motivo?: string
   /** Las fronteras de las zonas (riesgo, segura): con ellas se escribe la cifra de su lado. */
   umbrales?: number[]
   components: Record<string, number | null>
@@ -1135,8 +1140,27 @@ export interface Verdict {
   negatives: string[]
   /** Lo que la lectura mira y no pudo comprobar por falta del dato (revisión 12). */
   sin_comprobar?: string[]
-  /** De qué sale la lectura y qué no entra en ella (revisión 12). */
+  /** De qué sale la lectura y qué no entra en ella (revisión 12): el ejercicio,
+   *  el último trimestre si es posterior, y que el DCF no entra. */
   alcance?: string
+  /** La postura que daría el recuento solo. Distinta de `stance` cuando hay
+   *  comprobaciones sin dato: entonces no puede ser constructiva (decisión de
+   *  Victor, 30 nov) y `stance_motivo` dice por qué. */
+  stance_por_recuento?: string
+  stance_motivo?: string | null
+  /** Lo que no se aplica a esta empresa (el Altman Z de una financiera): no
+   *  cuenta ni a favor, ni en contra, ni como sin comprobar. */
+  no_aplica?: { comprobacion: string; motivo: string }[]
+  /** El último trimestre, si se publicó después del ejercicio (`posterior`);
+   *  si no, por qué no se lee. */
+  trimestre?: {
+    estado: 'posterior' | 'ninguno_posterior' | 'sin_trimestres'
+    periodo?: string | null
+    periodo_fin?: string | null
+    publicado?: string | null
+    revenue_yoy?: number | null
+    operating_margin?: number | null
+  } | null
   quant_label: string | null
   quant_score: number | null
   summary: string
@@ -1443,6 +1467,9 @@ export interface MultifactorResult {
   nota_coste: string
   nota: string
   advertencia: string
+  /** El ROIC de la familia calidad sale con un impuesto supuesto (M16;
+   *  decisión de Victor, 30 nov). Ausente en respuestas de antes. */
+  aviso_roic?: string
 }
 
 export interface MultifactorMeta {
@@ -1824,6 +1851,11 @@ export interface DisparadorVigilado {
   }[]
   titulares_revisados?: number
   aviso?: string
+  /** Un punto viejo en «veces» sin unidad guardada (el formulario viejo dividía
+   *  los ratios entre 100): sus dos lecturas, para confirmar cuál escribiste sin
+   *  borrarlo (`api.confirmarUnidad`; decisión de Victor, 30 nov). Ausente = sin
+   *  esa duda. */
+  lecturas?: { guardado: number; escrito: number }
 }
 
 export interface VigilanciaTesis {
@@ -1832,6 +1864,12 @@ export interface VigilanciaTesis {
   title: string
   invalidation_criteria: string | null
   days_elapsed?: number
+  /** El estado con la regla de la ficha (`thesis_watch.estado_de_la_tesis`):
+   *  `puntos_cruzados` pone en «Revisar» la posición si es la `vigente`
+   *  (decisión de Victor, 30 nov). Ausentes en respuestas de antes. */
+  estado?: 'intacta' | 'puntos_cruzados' | 'sin_comprobar' | 'sin_puntos'
+  /** La tesis que lee la ficha de ese símbolo (la última actualizada). */
+  vigente?: boolean
   vigilancia: {
     disparadores: DisparadorVigilado[]
     saltan: number
@@ -1853,7 +1891,9 @@ export interface VigilanciaResponse {
 export type UnidadMetrica = 'pct' | 'veces'
 
 export interface MetricasVigilables {
-  metricas: { clave: string; etiqueta: string; alto_mejor: boolean; unidad?: UnidadMetrica }[]
+  /** `aviso`: lo que hay que saber de la métrica al elegirla (el ROIC, con su
+   *  impuesto supuesto; M16, decisión de Victor, 30 nov). */
+  metricas: { clave: string; etiqueta: string; alto_mejor: boolean; unidad?: UnidadMetrica; aviso?: string }[]
   crecimientos: { clave: string; etiqueta: string; unidad?: UnidadMetrica }[]
   operadores: { clave: string; etiqueta: string }[]
   nota: string

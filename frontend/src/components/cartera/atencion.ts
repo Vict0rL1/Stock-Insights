@@ -1,5 +1,5 @@
 import type { Portfolio, PortfolioPosition, RepasoDeCartera } from '../../api/types'
-import { avisosDeCartera, carteraRepasada, type AvisoDePosicion, type TipoAviso } from '../../lib/avisos'
+import { avisosDeCartera, carteraRepasada, SIN_TESIS, type AvisoDePosicion, type TesisDeCartera, type TipoAviso } from '../../lib/avisos'
 import { fmtAntiguedad, fmtNum } from '../../lib/formato'
 
 /** El estado del límite de pérdida (stop) de UN lote, para su fila de la tabla,
@@ -49,8 +49,9 @@ export function estadoDelStop(p: PortfolioPosition): EstadoDelStop {
 }
 
 /** Los avisos que necesitan atención, del más urgente al menos: lo que Explorar
- *  cuenta en «Para vender» y «sin comprobar», y «Reducir». «Mantener» no. */
-const URGENCIA: Partial<Record<TipoAviso, number>> = { vender: 0, reducir: 1, sin_comprobar: 2 }
+ *  cuenta en «Para vender» y «sin comprobar», «Reducir» y «Revisar» por una tesis
+ *  invalidada (decisión de Victor, 30 nov). «Mantener» no. */
+const URGENCIA: Partial<Record<TipoAviso, number>> = { vender: 0, reducir: 1, sin_comprobar: 2, revisar_tesis: 3 }
 
 export type AtencionDeCartera =
   | {
@@ -85,8 +86,15 @@ export type AtencionDeCartera =
  * venta por puntuación no salía ni en Mi cartera ni en Inicio («Nada urgente»);
  * Inicio contaba lotes y repetía el aviso de cada uno; y con un lote sin stop, Mi
  * cartera decía que la POSICIÓN no tenía límite (revisión 14).
+ *
+ * `tesis`: las tesis invalidadas de tus posiciones (`tesisInvalidadas`, de
+ * `/api/theses/vigilancia`, la misma fuente en Inicio, Mi cartera y Explorar):
+ * la posición pasa a «Revisar» con su motivo (decisión de Victor, 30 nov).
  */
-export function atencionDeCartera(cartera: Pick<Portfolio, 'positions' | 'repaso'>): AtencionDeCartera {
+export function atencionDeCartera(
+  cartera: Pick<Portfolio, 'positions' | 'repaso'>,
+  tesis: TesisDeCartera = SIN_TESIS,
+): AtencionDeCartera {
   const repaso = cartera.repaso
   // Antes de la guarda: fuera de ella, sin repaso válido, TypeScript no deja leerlo.
   const error = repaso?.error
@@ -99,7 +107,7 @@ export function atencionDeCartera(cartera: Pick<Portfolio, 'positions' | 'repaso
       error: error ?? 'La respuesta no trae el repaso del límite de pérdida de tus posiciones.',
     }
   }
-  const posiciones = avisosDeCartera(repaso.senales ?? [], repaso)
+  const posiciones = avisosDeCartera(repaso.senales ?? [], repaso, tesis)
   const urgencia = (a: AvisoDePosicion) => URGENCIA[a.aviso.tipo] ?? Infinity
   const avisos = posiciones.filter((a) => urgencia(a) !== Infinity).sort((a, b) => urgencia(a) - urgencia(b))
   return { repasada: true, abiertas: repaso.abiertas ?? posiciones.length, posiciones, avisos, lista: repaso.lista ?? null }

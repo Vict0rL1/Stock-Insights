@@ -347,8 +347,9 @@ def test_lo_que_no_se_pudo_comprobar_no_se_lee_como_nada_en_contra():
         {"interest_coverage": None, "altman_z": {"score": None, "zone": None}},
         {"current": {"operating_margin": 0.21}, "trends": {"operating_margin": None}, "ejercicio": "2025"},
     )
-    # La postura sale de lo comprobado, como antes: eso no cambia aquí.
-    assert verdict["stance"] == "constructiva"
+    # Con algo sin comprobar ya no es «constructiva» (decisión de Victor, 30 nov):
+    # ver `test_con_comprobaciones_sin_dato_la_postura_no_es_constructiva`.
+    assert verdict["stance"] == "mixta" and verdict["stance_por_recuento"] == "constructiva"
     assert verdict["sin_comprobar"] == [
         "valoración frente a su historia", "tendencia del margen operativo", "cobertura de intereses", "Altman Z",
     ]
@@ -376,9 +377,12 @@ def test_el_margen_del_informe_dice_que_es_anual_y_de_que_ejercicio():
     assert margenes["reading"].startswith("Margen operativo anual del 20,0 % (ejercicio 2023): márgenes sólidos")
     verdict = build_verdict(None, {}, {}, {}, margenes)
     assert "margen operativo anual del 20,0 % (ejercicio 2023)" in verdict["positives"]
+    # Sin trimestres en los datos no se sabe si hay uno después, y se dice; el DCF
+    # no entra (decisión de Victor, 30 nov).
     assert verdict["alcance"] == (
-        "Lectura del ejercicio anual 2023 y de la valoración frente a su propia historia. No entran "
-        "los trimestres publicados después ni el DCF precargado de más abajo."
+        "Lectura del ejercicio anual 2023 y de la valoración frente a su propia historia; la fuente no trae "
+        "trimestres, así que no se sabe si hay alguno publicado después. El DCF precargado de más abajo no "
+        "entra en ella: es un rango con supuestos, no un dato."
     )
 
 
@@ -450,3 +454,155 @@ def test_una_serie_sin_un_solo_punto_dice_que_dato_falta():
     # Ni con precios de antes de cualquier ejercicio publicado.
     antes = valuation_vs_history(periods, filings, _bars(date(2010, 1, 1), 400, 40.0), 40.0)
     assert "aún no había ningún ejercicio publicado" in antes["multiples"]["pe"]["reason"]
+
+
+# ---------------------------------------------------------------------------
+# Decisiones de Victor (30 nov): la postura con lo que falta, el último
+# trimestre, el DCF fuera, y el Altman Z de una financiera
+# ---------------------------------------------------------------------------
+
+_TODO_A_FAVOR = dict(
+    signal=None, valuation={"cheapness_score": 0.8}, growth={"revenue_cagr": 0.12},
+    debt={"interest_coverage": 12.0, "altman_z": {"zone": "segura", "aplica": True}},
+    margins={"current": {"operating_margin": 0.25}, "trends": {"operating_margin": "estable"}, "ejercicio": "2023"},
+)
+
+
+def test_con_comprobaciones_sin_dato_la_postura_no_es_constructiva():
+    """Antes la postura salía solo de lo comprobado: «constructiva» en verde con
+    la valoración frente a su historia y la cobertura sin calcular. Ahora queda en
+    «mixta» y dice por qué; «cautelosa» no se suaviza por lo que falta."""
+    completo = build_verdict(**_TODO_A_FAVOR)
+    assert completo["stance"] == "constructiva" and completo["stance_motivo"] is None
+
+    sin_cobertura = build_verdict(**{**_TODO_A_FAVOR, "debt": {"interest_coverage": None,
+                                                              "altman_z": {"zone": "segura", "aplica": True}}})
+    assert sin_cobertura["stance_por_recuento"] == "constructiva"
+    assert sin_cobertura["stance"] == "mixta"
+    assert sin_cobertura["stance_motivo"] == (
+        "Lo comprobado apunta en dirección favorable, pero no se pudo comprobar cobertura de intereses: con una "
+        "comprobación clave sin dato, la lectura no es constructiva."
+    )
+    assert sin_cobertura["summary"].startswith(
+        "Lectura mixta: lo comprobado apunta en dirección favorable, pero faltan comprobaciones clave. A favor:")
+
+    cautelosa = build_verdict(
+        None, {"cheapness_score": 0.1}, {"revenue_cagr": -0.05},
+        {"interest_coverage": None, "altman_z": {"zone": "riesgo", "aplica": True}},
+        {"current": {"operating_margin": 0.03}, "trends": {"operating_margin": "deteriorándose"}},
+    )
+    assert cautelosa["sin_comprobar"] == ["cobertura de intereses"]
+    assert cautelosa["stance"] == "cautelosa" and cautelosa["stance_motivo"] is None
+
+
+def _con_trimestres(revenue_q, margen_q, fin="2024-06-30", revenue_hace_un_ano=300.0):
+    periods = _periods(6)  # ejercicios 2018–2023, cierre a 31 de diciembre
+    trimestres = [
+        {"end_date": "2023-06-30", "periodo": "2023-Q2", "revenue": revenue_hace_un_ano,
+         "operating_income": revenue_hace_un_ano * 0.2, "filed_at": "2023-08-01"},
+        {"end_date": "2023-12-31", "periodo": "2023-Q4", "revenue": 320.0, "operating_income": 64.0,
+         "filed_at": "2024-02-15"},
+        {"end_date": fin, "periodo": "2024-Q2", "revenue": revenue_q,
+         "operating_income": None if margen_q is None else revenue_q * margen_q, "filed_at": "2024-08-01"},
+    ]
+    return periods, trimestres
+
+
+def test_el_informe_lee_el_ultimo_trimestre_si_es_posterior_al_ejercicio():
+    """El recuadro verde convivía sin decirlo con un trimestre que invalidaba la
+    tesis (revisión 12, visual). Ahora el último trimestre publicado después del
+    ejercicio entra en la lectura, y solo puede restar."""
+    from app.analysis.deep_dive import trimestre_posterior
+
+    periods, trimestres = _con_trimestres(270.0, 0.12)
+    t = trimestre_posterior(periods, trimestres)
+    assert t["estado"] == "posterior" and t["periodo"] == "2024-Q2"
+    assert t["revenue_yoy"] == pytest.approx(-0.1) and t["operating_margin"] == pytest.approx(0.12)
+
+    # Tres a favor (crecimiento, margen anual y cobertura) y nada en contra: constructiva.
+    base = {**_TODO_A_FAVOR, "valuation": {"cheapness_score": 0.5}}
+    assert build_verdict(**base)["stance"] == "constructiva"
+    v = build_verdict(**{**base, "trimestre": t})
+    assert v["negatives"] == [
+        "ingresos del trimestre 2024-Q2 por debajo de los del mismo trimestre del año anterior (-10,0\u00a0%)",
+        "margen operativo del trimestre 2024-Q2 del 12,0\u00a0%, que ya no supera el 15\u00a0% que la lectura "
+        "anual cuenta a favor",
+    ]
+    # Con el trimestre, tres a favor y dos en contra: ya no llega a «constructiva».
+    assert v["stance"] == "mixta" and v["stance_por_recuento"] == "mixta" and v["stance_motivo"] is None
+    assert "del trimestre 2024-Q2 (publicado después; solo puede restar)" in v["alcance"]
+    # Con los ingresos anuales ya en contracción, el trimestre no los cuenta dos veces.
+    contraccion = build_verdict(**{**base, "growth": {"revenue_cagr": -0.02}, "trimestre": t})
+    assert [n for n in contraccion["negatives"] if "ingresos" in n] == ["ingresos en contracción"]
+
+    # Un trimestre bueno no suma: un trimestre puede ser estacional.
+    bueno = build_verdict(**{**_TODO_A_FAVOR, "trimestre": trimestre_posterior(*_con_trimestres(400.0, 0.30))})
+    assert bueno["positives"] == build_verdict(**_TODO_A_FAVOR)["positives"] and bueno["negatives"] == []
+    # Sin el mismo trimestre de hace un año, sus ingresos quedan sin comprobar.
+    huerfano = trimestre_posterior(periods, trimestres[1:])
+    assert huerfano["revenue_yoy"] is None
+    assert "ingresos del trimestre 2024-Q2 frente al mismo trimestre del año anterior" in build_verdict(
+        **{**_TODO_A_FAVOR, "trimestre": huerfano})["sin_comprobar"]
+    # Un trimestre del propio ejercicio (o anterior) no se lee dos veces.
+    assert trimestre_posterior(periods, trimestres[:2]) == {"estado": "ninguno_posterior"}
+    assert "no hay ningún trimestre publicado después de ese ejercicio" in build_verdict(
+        **{**_TODO_A_FAVOR, "trimestre": {"estado": "ninguno_posterior"}})["alcance"]
+    assert trimestre_posterior(periods, []) == {"estado": "sin_trimestres"}
+
+
+def test_el_dcf_precargado_no_entra_en_la_postura():
+    """Un DCF muy por debajo del precio no cambia la lectura conjunta: es un rango
+    con supuestos. Se dice en el alcance."""
+    from app.analysis.deep_dive import assemble
+
+    periods = _periods(6)
+    sin = assemble("ACME", {}, {"periods": periods}, {"cheapness_score": 0.8}, {"price": 100.0}, None, None,
+                   [], [], [], None)
+    con = assemble("ACME", {}, {"periods": periods}, {"cheapness_score": 0.8}, {"price": 100.0}, None, None,
+                   [], [], [], {"disponible": True, "rango_global": {"min": 10.0, "max": 20.0}})
+    assert con["verdict"] == sin["verdict"]
+    assert "El DCF precargado de más abajo no entra en ella" in con["verdict"]["alcance"]
+
+
+def test_el_altman_z_no_se_aplica_a_una_financiera():
+    """M16: un banco salía «Altman Z en zona de riesgo» en la lectura conjunta; el
+    aviso solo estaba en Salud. Ahora no cuenta ni falta: «no aplica»."""
+    from app.analysis.deep_dive import assemble
+    from app.analysis.health import es_financiera
+
+    periods = _periods(6)
+    for p in periods:  # un balance de banco: muchos activos, casi todo pasivo
+        p["total_assets"], p["total_liabilities"] = p["revenue"] * 20, p["revenue"] * 19
+    industrial = assemble("JPM", {"sector": "Technology", "market_cap": 1000.0}, {"periods": periods}, {},
+                          None, None, None, [], [], [], None)
+    assert industrial["debt"]["altman_z"]["zone"] == "riesgo"
+    assert "Altman Z en zona de riesgo" in industrial["verdict"]["negatives"]
+
+    banco = assemble("JPM", {"sector": "Financial Services", "market_cap": 1000.0}, {"periods": periods}, {},
+                     None, None, None, [], [], [], None)
+    z = banco["debt"]["altman_z"]
+    assert z["aplica"] is False and z["score"] is None and z["zone"] is None
+    assert z["motivo"].startswith("no aplica a financieras")
+    v = banco["verdict"]
+    assert "Altman Z" not in " ".join(v["negatives"]) and "Altman Z" not in v["sin_comprobar"]
+    assert v["no_aplica"] == [{"comprobacion": "Altman Z", "motivo": z["motivo"]}]
+    assert "Altman Z: no aplica a financieras" in v["summary"]
+    assert "falta" not in banco["debt"]["reading"] and banco["debt"]["reading"].endswith(
+        "El Altman Z no aplica a financieras.")
+
+    assert es_financiera("Banking") and es_financiera(None, "Insurance - Life") and es_financiera("Financiero")
+    assert es_financiera("Seguros") and es_financiera("Financials")
+    assert es_financiera("Technology", "Semiconductors") is False
+    assert es_financiera("Industrials", "Security & Protection Services") is False
+    assert es_financiera(None, None) is None and es_financiera("", " ") is None
+
+
+def test_el_prompt_de_la_ia_sabe_la_postura_rebajada_y_lo_que_no_aplica():
+    from app.routers.deep_dive import _narrative_prompt
+
+    v = build_verdict(**{**_TODO_A_FAVOR, "debt": {"interest_coverage": None, "altman_z": {
+        "aplica": False, "motivo": "no aplica a financieras"}}})
+    texto = _narrative_prompt("JPM", {"verdict": v})
+    assert "postura mixta" in texto
+    assert "Por qué no es constructiva: Lo comprobado apunta en dirección favorable" in texto
+    assert "No aplica (ni a favor ni en contra ni sin comprobar): Altman Z (no aplica a financieras)" in texto

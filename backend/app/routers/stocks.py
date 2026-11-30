@@ -8,7 +8,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from fastapi.responses import FileResponse
 
 from app.analysis.fundamentals import derive_ratio_series, growth_summary, nota_deuda_parcial
-from app.analysis.health import health_snapshot
+from app.analysis.health import es_financiera, health_snapshot
 from app.analysis import logos
 from app.analysis.indicators import macd, rsi, sma
 from app.analysis.risk import annualized_volatility, beta, daily_returns, max_drawdown, ventana
@@ -200,11 +200,16 @@ def get_health(symbol: SimboloRuta, service: MarketDataService = Depends(get_ser
     symbol = validar_simbolo(symbol)
     financials = _fetch(service, "financials", symbol=symbol)
     market_cap = None
+    perfil: dict = {}
     try:
-        market_cap = service.get("profile", symbol=symbol).get("market_cap")
+        perfil = service.get("profile", symbol=symbol) or {}
+        market_cap = perfil.get("market_cap")
     except (DataNotFoundError, AllProvidersFailedError):
         pass  # sin market cap, el Z-score reporta el componente faltante
-    snapshot = health_snapshot(financials["periods"], market_cap)
+    # Con el sector del perfil: en una financiera la Z no se aplica (M16;
+    # decisión de Victor, 30 nov). Sin perfil no se sabe, y se calcula como siempre.
+    financiera = es_financiera(perfil.get("sector"), perfil.get("industry"))
+    snapshot = health_snapshot(financials["periods"], market_cap, financiera)
     snapshot.update(
         {
             "symbol": symbol,

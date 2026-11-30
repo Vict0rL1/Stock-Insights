@@ -173,7 +173,9 @@ Cómo quedó (fase B):
 
 Cada idea y cada posición dice UNA cosa que hacer (`frontend/src/lib/avisos.ts`, pintada por
 `components/AvisoDeAccion.tsx`): comprar, comprar sin sitio («Buena idea, pero hoy no cabe en tu
-cartera»), esperar, evitar, vender, reducir, mantener o sin comprobar (verbo «Revisar»). Verbo
+cartera»), esperar, evitar, vender, reducir, mantener, sin comprobar (verbo «Revisar») o, desde
+el 30 nov, revisar la tesis (`revisar_tesis`, también «Revisar»: una posición que sería «Mantener»
+con su tesis vigente invalidada, con el motivo de la tesis; decisión de Victor). Verbo
 grande con icono y color (nunca solo color), una frase y las cifras para actuar. Las frases salen
 solo de lo que ya decide el motor (acción, niveles, traza, `cambiaria`, peso final, recortes y
 repaso del stop): ninguna regla ni umbral nuevo. Sin precio nunca es «mantener»; tampoco, con

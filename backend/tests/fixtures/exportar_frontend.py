@@ -125,6 +125,10 @@ def _empresa(caso: str, cartera: str, con_historia: bool) -> dict:
         # La pestaña Valoración: el resumen del único DCF (ítem 3.3), el mismo que
         # abre el módulo completo con el símbolo.
         _publicar(c, rutas, f"/api/valuation/{symbol}", {})
+        # Las tesis de la cartera: Mi cartera pone en «Revisar» la posición con su
+        # tesis invalidada (decisión de Victor, 30 nov). Al final: marca cuándo
+        # saltó cada punto, y nada de lo de arriba debe verlo.
+        _pedir(c, rutas, "/api/theses/vigilancia")
     return {"symbol": symbol, "rutas": rutas}
 
 
@@ -167,6 +171,8 @@ def _hoy(caso: str, con_cartera: bool = False) -> dict:
             corta = {i["symbol"] for i in (d.get("shortlist") or {}).get("ideas") or []}
             d["signals"] = [x for x in d["signals"] if x["symbol"] in corta] + \
                 [x for x in d["signals"] if x["symbol"] not in corta][:MAX_SENALES]
+        # Explorar pide las tesis para el aviso de cada posición (decisión de Victor, 30 nov).
+        _pedir(c, rutas, "/api/theses/vigilancia")
     return {"rutas": rutas}
 
 
