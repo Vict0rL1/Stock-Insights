@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app import punto_en_el_tiempo as pit
 from app import snapshots
-from app.analysis.decision import decide
+from app.analysis.decision import BANDA_TENDENCIA_ENTRAR_PCT, BANDA_TENDENCIA_SALIR_PCT, decide
 from app.analysis.backtest import (
     metrics_from_period,
     monthly_rebalance_dates,
@@ -1517,7 +1517,16 @@ def _today(
             "neutrales": len(ranked) - n_favorables - n_desfavorables,
             "desfavorables": n_desfavorables,
         },
-        "thresholds": {"favorable": FAVORABLE_MIN, "desfavorable": UNFAVORABLE_MAX},
+        # Con la banda de tendencia del motor: el estado vacío de Explorar decía
+        # «con el margen de su banda» sin la cifra, que solo estaba en el código
+        # (decisión de Victor, 30 nov). Ausente en una lista guardada antes: la
+        # pantalla no la supone.
+        "thresholds": {
+            "favorable": FAVORABLE_MIN,
+            "desfavorable": UNFAVORABLE_MAX,
+            "banda_tendencia_entrar_pct": BANDA_TENDENCIA_ENTRAR_PCT,
+            "banda_tendencia_salir_pct": BANDA_TENDENCIA_SALIR_PCT,
+        },
         "sectors": sectors_meta,
         "scored": len(ranked),
         "requested": requested,

@@ -282,6 +282,10 @@ def get_valuation_defaults(
         "cached": financials.get("cached", False),
         "base_fcf": c["base_fcf"],
         "net_debt": c["net_debt"],
+        # La moneda del FCF y de la deuda, la que declaran los estados
+        # financieros: sin ella los rótulos iban sin moneda. Ausente (una copia
+        # en caché de antes), None: no se supone (decisión de Victor, 30 nov).
+        "moneda": financials.get("moneda"),
         "deuda_parcial": c["deuda_parcial"],
         "nota_deuda": nota_deuda_parcial(c["deuda_parcial"]) if c["deuda_parcial"] else None,
         "shares_outstanding": c["shares_outstanding"],

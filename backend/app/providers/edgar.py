@@ -25,6 +25,13 @@ TICKER_MAP_URL = "https://www.sec.gov/files/company_tickers.json"
 FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
 
+# La moneda de los importes de los estados financieros. El parser solo lee los
+# hechos en «USD» (y «USD/shares» para el BPA): una empresa que presenta en otra
+# moneda no da cifras, no las da convertidas. Se declara en el payload para que
+# el FCF y la deuda se rotulen con su código y no con una moneda supuesta
+# (decisión de Victor, 30 nov).
+MONEDA_ESTADOS = "USD"
+
 # Etiquetas us-gaap por campo, en orden de preferencia: las empresas no usan
 # todas las mismas etiquetas XBRL, así que se prueba cada alternativa.
 _FLOW_TAGS: dict[str, list[str]] = {
@@ -298,12 +305,12 @@ def parse_quarters(facts_json: dict, maximo: int = 12) -> list[dict]:
             return
 
     for campo, etiquetas in _FLOW_TAGS.items():
-        flujo(campo, etiquetas, ("USD",), derivar=True)
+        flujo(campo, etiquetas, (MONEDA_ESTADOS,), derivar=True)
     flujo("eps_diluted", ["EarningsPerShareDiluted"], ("USD/shares",), derivar=False)
 
     for campo, etiquetas in _BALANCE_TAGS.items():
         for tag in etiquetas:
-            units = ((gaap.get(tag) or {}).get("units") or {}).get("USD")
+            units = ((gaap.get(tag) or {}).get("units") or {}).get(MONEDA_ESTADOS)
             if not units:
                 continue
             instantes = _originales(units, None)
@@ -384,9 +391,9 @@ def parse_companyfacts(facts_json: dict) -> list[dict]:
             return  # primera etiqueta con datos anuales gana
 
     for field, tags in _FLOW_TAGS.items():
-        collect(field, tags, ("USD",), is_flow=True)
+        collect(field, tags, (MONEDA_ESTADOS,), is_flow=True)
     for field, tags in _BALANCE_TAGS.items():
-        collect(field, tags, ("USD",), is_flow=False)
+        collect(field, tags, (MONEDA_ESTADOS,), is_flow=False)
     collect("eps_diluted", ["EarningsPerShareDiluted"], ("USD/shares",), is_flow=True)
 
     # Acciones en circulación (dei, dato instantáneo por año).
@@ -494,6 +501,7 @@ class EdgarProvider(DataProvider):
             "cik": cik,
             "entity": facts.get("entityName"),
             "periods": periods,
+            "moneda": MONEDA_ESTADOS,
             # Trimestres con fecha de publicación y linaje: los resultados de
             # cada trimestre frente a lo que se esperaba de él.
             "quarters": parse_quarters(facts),

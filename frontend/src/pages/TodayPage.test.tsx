@@ -9,7 +9,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import hoyCompleto from '../test/fixtures/hoy_completo.json'
 import hoySinCandidatas from '../test/fixtures/hoy_sin_candidatas.json'
-import { TodayPage } from './TodayPage'
+import { bandaDeEntrada, TodayPage } from './TodayPage'
 
 const rutas = (hoySinCandidatas as { rutas: Record<string, { status: number; json: unknown }> }).rutas
 
@@ -28,10 +28,10 @@ describe('Hoy sin candidatas', () => {
     expect(container.textContent).not.toMatch(/undefined|NaN/)
   })
 
-  it('el estado vacío pide la media con su banda, como la regla', async () => {
+  it('el estado vacío pide la media con su banda y su cifra, como la regla', async () => {
     // Revisión 4: decía «cotizar sobre su media de 200 sesiones» cuando la regla
-    // exige cerrar en o por encima de la media + 2 %. La cifra no viaja en la
-    // respuesta de Hoy (añadirla cambia el golden): se nombra la banda.
+    // exige cerrar en o por encima de la media + 2 %. La cifra viaja ahora en los
+    // `thresholds` de Hoy (decisión de Victor, 30 nov).
     vi.stubGlobal('fetch', vi.fn(async (e: RequestInfo | URL) => {
       const url = typeof e === 'string' ? e : e instanceof URL ? e.pathname + e.search : e.url
       const r = rutas[url]
@@ -40,12 +40,17 @@ describe('Hoy sin candidatas', () => {
     const { container } = render(<MemoryRouter><TodayPage /></MemoryRouter>)
     fireEvent.click(await screen.findByRole('button', { name: /^Todas las que califican \(0\)/ }))
     await screen.findByText(/Ninguna empresa está hoy en «Comprar»/)
-    expect(container.textContent).toContain('cerrar por encima de su media de 200 sesiones con el margen de su banda')
+    expect(container.textContent).toContain('cerrar en o por encima de su media de 200 sesiones + 2\u00a0%)')
     // Revisión 5: una «Vigilar» aplazada por resultados cumple las dos y no
     // espera ningún precio; el texto no puede decir lo contrario.
     expect(container.textContent).toContain('o se aplaza (resultados en los próximos días, precio viejo)')
     expect(container.textContent).not.toContain('dice a qué precio')
     expect(container.textContent).not.toContain('cotizar sobre su media')
+  })
+
+  it('una lista guardada sin la banda en `thresholds` la nombra sin suponer su cifra', () => {
+    expect(bandaDeEntrada({ favorable: 0.35, desfavorable: -0.35 })).toBe('con el margen de su banda')
+    expect(bandaDeEntrada({ favorable: 0.35, desfavorable: -0.35, banda_tendencia_entrar_pct: 2.5 })).toBe('+ 2,5\u00a0%')
   })
 })
 

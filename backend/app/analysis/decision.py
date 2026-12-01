@@ -23,9 +23,10 @@ no garantiza nada. `confidence` dice explícitamente si están validadas.
 from __future__ import annotations
 
 import math
+from decimal import Decimal
 
 from app import datos
-from app.formato import decimales_frente, fmt_fecha, fmt_frente, fmt_num, fmt_pct, fmt_precio
+from app.formato import decimales_frente, decimales_precio, fmt_fecha, fmt_frente, fmt_num, fmt_pct, fmt_precio
 
 # --- Parámetros del sistema. Están aquí, juntos y con nombre, para que se
 # puedan discutir y ajustar sin bucear por el código. ---
@@ -165,12 +166,16 @@ def stop_de_su_clase(coste, clase: str = "accion") -> float | None:
 def _es_el_de_su_clase(stop: float, coste, clase: str) -> bool:
     """¿Es `stop` exactamente el punto medio de su clase desde `coste`, con
     alguno de los redondeos con que se ha guardado al abrir? `round(…, 4)` hasta
-    el 20 oct (auditoría A1) y la rejilla de precios desde entonces."""
+    el 20 oct (auditoría A1); la rejilla de precios con `round()` desde entonces,
+    y la rejilla con el redondeo del formateador desde que lo servido se
+    redondea como lo escrito (decisión de Victor, 30 nov). En un empate de medio
+    céntimo los dos últimos difieren (0,86005: 0,86 y 0,8601), y sin el de
+    `round()` un provisional guardado antes se leería como fijado."""
     coste = datos.precio(coste)
     if coste is None:
         return False
     medio = coste * (1 - _stop_pct(None, clase) / 100)
-    return stop in (datos.redondear_precio(medio), round(medio, 4))
+    return stop in (datos.redondear_precio(medio), round(medio, decimales_precio(medio)), round(medio, 4))
 
 
 def stop_guardado(stop, coste, clase: str = "accion", provisional: bool | None = None) -> dict:
@@ -475,11 +480,12 @@ def decide(
                 **({"stop_provisional": True} if provisional else {}),
             }
         disparadores = [
-            # El texto escribe el stop SERVIDO (`levels.stop`), no el entero: con
-            # 2,675, la tarjeta decía «Stop 2,67» y el disparador «2,68», porque
-            # `round()` y el formateador redondean distinto (revisión de A1).
             # «En o por debajo», como la regla (≤): con «por debajo de 95,00» un
-            # cierre de 95,00 vendía sin que el texto lo dijera (revisión 5).
+            # cierre de 95,00 vendía sin que el texto lo dijera (revisión 5). Y el
+            # stop hacia abajo, el mismo que `levels.stop`: al más cercano, el de
+            # 92,006 se escribía 92,01 y un cierre de 92,01 no vendía. (Escribir
+            # el servido ya no hace falta por el redondeo: lo servido se redondea
+            # como lo escrito; decisión de Victor, 30 nov.)
             f"Vender si cierra en o por debajo de {fmt_precio(datos.redondear_precio(stop_posicion, hacia='abajo'))}"
             if stop_posicion is not None else
             "Vender si el precio perfora tu stop",
@@ -671,16 +677,32 @@ def _regla(id_: str, texto: str, resultado: str, efecto: str | None = None, **da
 # umbral era 1,03 en vez de 1,0255: la traza daba la tendencia por cumplida con
 # 1,0256 y «Qué la cambiaría» pedía además «precio ≥ 1,03» (revisión de A1).
 #
-# Sin el ruido de la coma flotante, eso sí (nueve decimales, muy por debajo de
-# cualquier tick): 14 × 1,02 es 14,280000000000001 y un cierre de 14,28, justo
-# en la media + 2 %, no compraba; 12 × 0,99 es 11,879999999999999 y un cierre
-# de 11,88 no reducía (revisión 5). La regla y lo que se escribe usan el mismo.
-def _umbral_entrar(sma200: float | None) -> float | None:
-    return round(sma200 * (1 + BANDA_TENDENCIA_ENTRAR_PCT / 100), 9) if sma200 is not None else None
+# Y exacto: en decimal, desde la representación más corta de la media y del
+# cierre (`_exacto`), sin multiplicar en coma flotante. 14 × 1,02 es
+# 14,280000000000001 y un cierre de 14,28, justo en la media + 2 %, no compraba;
+# 12 × 0,99 es 11,879999999999999 y un cierre de 11,88 no reducía (revisión 5).
+# Podar ese ruido a nueve decimales lo arreglaba por encima del céntimo y movía
+# el umbral por debajo: con la media en 0,0000123452 el umbral exacto es
+# 0,000012592104, la poda daba 0,000012592 y un cierre de 0,000012592, por
+# debajo de la media + 2 %, compraba (decisión de Victor, 30 nov). La regla, lo
+# que se escribe y el backtest usan el mismo.
+def _exacto(valor) -> Decimal | None:
+    """El número tal como se escribe (su representación decimal más corta), o
+    None si no es finito: un NaN no está ni encima ni debajo de nada."""
+    if isinstance(valor, Decimal):
+        return valor if valor.is_finite() else None
+    f = datos.numero(valor)
+    return Decimal(repr(f)) if f is not None else None
 
 
-def _umbral_salir(sma200: float | None) -> float | None:
-    return round(sma200 * (1 - BANDA_TENDENCIA_SALIR_PCT / 100), 9) if sma200 is not None else None
+def _umbral_entrar(sma200: float | None) -> Decimal | None:
+    media = _exacto(sma200)
+    return media * (1 + _exacto(BANDA_TENDENCIA_ENTRAR_PCT) / 100) if media is not None else None
+
+
+def _umbral_salir(sma200: float | None) -> Decimal | None:
+    media = _exacto(sma200)
+    return media * (1 - _exacto(BANDA_TENDENCIA_SALIR_PCT) / 100) if media is not None else None
 
 
 # Los rótulos salen de las constantes: antes «media 200 + 2 %» estaba escrito a
@@ -878,7 +900,7 @@ def _cambiaria_sin_posicion(
         pendientes = [
             c for c in comprar
             if not (c["regla"] == "puntuacion_favorable" and score >= favorable_min)
-            and not (c["regla"] == "tendencia_a_favor" and entrar is not None and ultimo >= entrar)
+            and not (c["regla"] == "tendencia_a_favor" and entrar is not None and _exacto(ultimo) >= entrar)
         ]
         salida.append({"hacia": "comprar", "requiere": "todas", "condiciones": pendientes + extra})
     if accion == "comprar":
@@ -972,8 +994,14 @@ def _tendencia(
         # calculó a partir de esa misma media, así que tampoco vale. Aceptarlo
         # sería creerle a la conclusión después de rechazar la premisa.
         return crudo if not corrupta else None
-    if ultimo >= _umbral_entrar(sma200):
+    # Exactos (`_exacto`): un cierre justo en el umbral cumple, sin depender del
+    # ruido de la coma flotante. Sin cierre o sin media finitos, ni encima ni
+    # debajo, como hacía la comparación con NaN.
+    precio, entrar, salir = _exacto(ultimo), _umbral_entrar(sma200), _umbral_salir(sma200)
+    if precio is None or entrar is None:
+        return None
+    if precio >= entrar:
         return True
-    if ultimo <= _umbral_salir(sma200):
+    if precio <= salir:
         return False
     return None

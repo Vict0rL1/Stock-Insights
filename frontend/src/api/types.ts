@@ -879,6 +879,10 @@ export interface Sizing {
   clusters: string[][]
   cartera_actual?: Record<string, number>
   recortes: string[]
+  /** Los mismos recortes, en el mismo orden, con las ideas a que afecta cada uno
+   *  (decisión de Victor, 30 nov): la tarjeta lo deducía buscando el símbolo en
+   *  el texto. Ausente en una respuesta de antes: no se atribuye ninguno. */
+  recortes_ideas?: RecorteDelTamano[]
   /** Posiciones abiertas que este barrido no pudo valorar. */
   aviso_cartera?: string
   /** Cada límite de riesgo, con si se pudo aplicar de verdad o no. */
@@ -890,6 +894,18 @@ export interface Sizing {
    *  (`invertido`, `invertido_parcial`, `invertido_sin_cambio`): entonces un 0 %
    *  es una conclusión del supuesto, no del dato. Ausente: no se sabe. */
   base_cartera?: string
+}
+
+/** Un recorte del dimensionador y a qué ideas afecta (`sizing.recortes_ideas`). */
+export interface RecorteDelTamano {
+  texto: string
+  /** El límite que recortó, como en `ControlDeRiesgo.limite`. */
+  limite: 'evidencia' | 'posición' | 'sector' | 'correlación' | 'volatilidad'
+  /** Las ideas dimensionadas que recorta. */
+  ideas: string[]
+  /** Vale para cualquier idea nueva, también las que no se dimensionaron (la
+   *  volatilidad de la cartera entera: «Ideas nuevas al 0 %…»). */
+  todas: boolean
 }
 
 export interface ControlDeRiesgo {
@@ -930,8 +946,15 @@ export interface TodayResponse {
   /** TODAS las puntuadas, de mejor a peor — incluida la franja neutral. */
   signals: DailySignal[]
   counts: { favorables: number; neutrales: number; desfavorables: number }
-  /** Fronteras de los cubos; vienen del backend para no duplicarlas aquí. */
-  thresholds: { favorable: number; desfavorable: number }
+  /** Fronteras de los cubos; vienen del backend para no duplicarlas aquí. Con
+   *  la banda de tendencia del motor, en puntos (2 = 2 %), para escribirla con su
+   *  cifra (decisión de Victor, 30 nov); ausente en una lista guardada antes. */
+  thresholds: {
+    favorable: number
+    desfavorable: number
+    banda_tendencia_entrar_pct?: number
+    banda_tendencia_salir_pct?: number
+  }
   sectors: DailySectorMeta[]
   scored: number
   requested: number

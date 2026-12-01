@@ -419,6 +419,7 @@ def dimensionar(
         return {
             "pesos": {},
             "recortes": [],
+            "recortes_ideas": [],
             "clusters": [],
             "controles": [],
             "todos_los_limites_aplicados": True,
@@ -435,6 +436,16 @@ def dimensionar(
     }
     sin_volatilidad = sorted(set(pesos) - set(vols))
     recortes: list[str] = []
+    # Cada recorte con las ideas a que afecta, en el mismo orden que `recortes`:
+    # la tarjeta de cada idea lo deducía del texto, buscando su símbolo en la
+    # frase («KO» no es parte de «KOF»), y el que no nombraba a ninguna valía
+    # para todas (decisión de Victor, 30 nov). `todas`: el recorte vale para
+    # cualquier idea nueva, también las que no se han dimensionado.
+    recortes_ideas: list[dict] = []
+
+    def recortar(texto: str, limite: str, ideas: list[str], todas: bool = False) -> None:
+        recortes.append(texto)
+        recortes_ideas.append({"texto": texto, "limite": limite, "ideas": ideas, "todas": todas})
 
     # 0) Evidencia baja → la mitad del peso bruto. Solo si la candidata trae su
     #    nivel de confianza; sin él no se recorta ni se infla: se dice.
@@ -442,9 +453,10 @@ def dimensionar(
     for c in con_confianza:
         if c["confianza"] == "baja" and pesos.get(c["symbol"]):
             nuevo = pesos[c["symbol"]] * FACTOR_EVIDENCIA_BAJA
-            recortes.append(
+            recortar(
                 f"{c['symbol']}: {fmt_pct(pesos[c['symbol']], en_puntos=True)} → {fmt_pct(nuevo, en_puntos=True)} (evidencia BAJA: "
-                f"× {fmt_num(FACTOR_EVIDENCIA_BAJA, ceros=False)}). Menos base para la decisión, menos tamaño."
+                f"× {fmt_num(FACTOR_EVIDENCIA_BAJA, ceros=False)}). Menos base para la decisión, menos tamaño.",
+                "evidencia", [c["symbol"]],
             )
             pesos[c["symbol"]] = nuevo
     if con_confianza:
@@ -458,17 +470,19 @@ def dimensionar(
         tope = max(0.0, max_posicion_pct - en_libro.get(s, 0.0))
         if w > tope:
             if en_libro.get(s):
-                recortes.append(
+                recortar(
                     f"{s}: {fmt_pct(w, en_puntos=True)} → {fmt_pct(tope, en_puntos=True)} (tope por posición). Ya tienes "
                     f"un {fmt_pct(en_libro[s], en_puntos=True)} en {s}, y el tope de "
-                    f"{fmt_pct(max_posicion_pct, 0, en_puntos=True)} cuenta lo que tienes más lo que añades."
+                    f"{fmt_pct(max_posicion_pct, 0, en_puntos=True)} cuenta lo que tienes más lo que añades.",
+                    "posición", [s],
                 )
             else:
-                recortes.append(
+                recortar(
                     f"{s}: {fmt_pct(w, en_puntos=True)} → {fmt_pct(tope, en_puntos=True)} (tope por posición). "
                     "Un stop ceñido puede justificar aritméticamente mucho más, pero "
                     "el modelo puede estar equivocado sobre esa empresa y entonces el "
-                    "tamaño no te salva el stop."
+                    "tamaño no te salva el stop.",
+                    "posición", [s],
                 )
             pesos[s] = tope
 
@@ -492,7 +506,8 @@ def dimensionar(
         {s: [k for k, v in sectores.items() if v == s] for s in set(sectores.values())},
         max_sector_pct, "sector", ocupado=ocupado_sector,
     )
-    recortes += r
+    for texto, ideas in r:
+        recortar(texto, "sector", ideas)
     sin_sector = sorted(s for s, v in sectores.items() if v == "Sin sector")
     controles.append(
         {
@@ -533,7 +548,8 @@ def dimensionar(
     pesos, r = _recortar_por_grupo(
         pesos, grupos, max_cluster_pct, "correlación", ocupado=ocupado_cluster
     )
-    recortes += r
+    for texto, ideas in r:
+        recortar(texto, "correlación", ideas)
 
     # Y aquí lo que faltaba: DECIR si el tope se ha podido comprobar.
     #
@@ -592,14 +608,15 @@ def dimensionar(
     if vol_llena and vol_llena * 100 > objetivo_vol_pct:
         if vol_solo_libro and vol_solo_libro * 100 >= objetivo_vol_pct:
             escala = 0.0
-            recortes.append(
+            recortar(
                 f"{RECORTE_SIN_HUECO_DE_RIESGO}: la cartera que YA tienes estima un "
                 # De su lado del objetivo: con 12,03 decía «un 12,0 % … por encima
                 # del objetivo (12 %)» (revisión 10).
                 f"{fmt_frente(vol_solo_libro, objetivo_vol_pct / 100, pct=True)} de volatilidad, por encima del "
                 f"objetivo ({fmt_pct(objetivo_vol_pct, en_puntos=True, ceros=False)}). No es que las ideas sean malas "
                 "— es que no cabe más riesgo. Bajar del objetivo pasa por soltar "
-                "algo de lo que ya tienes, y eso no lo decide el dimensionador."
+                "algo de lo que ya tienes, y eso no lo decide el dimensionador.",
+                "volatilidad", sorted(pesos), todas=True,
             )
         else:
             # Bisección en vez de despejar: con un libro ya abierto la
@@ -615,10 +632,11 @@ def dimensionar(
                 else:
                     bajo = medio
             escala = bajo
-            recortes.append(
+            recortar(
                 f"Ideas nuevas escaladas al {fmt_pct(escala, 0)}: la volatilidad "
                 f"estimada de la cartera combinada ({fmt_frente(vol_llena, objetivo_vol_pct / 100, pct=True)}) "
-                f"superaba el objetivo ({fmt_pct(objetivo_vol_pct, en_puntos=True, ceros=False)})."
+                f"superaba el objetivo ({fmt_pct(objetivo_vol_pct, en_puntos=True, ceros=False)}).",
+                "volatilidad", sorted(pesos), todas=True,
             )
         pesos = {s: w * escala for s, w in pesos.items()}
 
@@ -681,6 +699,7 @@ def dimensionar(
             s: round(w, 2) for s, w in sorted(en_libro.items(), key=lambda kv: -kv[1])
         },
         "recortes": recortes,
+        "recortes_ideas": recortes_ideas,
         "nota": (
             "El tamaño se decide sobre la cartera entera, no idea por idea: la "
             "misma empresa merece un peso distinto según qué más tengas. Los "
@@ -703,12 +722,14 @@ def _recortar_por_grupo(
     tope: float,
     etiqueta: str,
     ocupado: dict[str, float] | None = None,
-) -> tuple[dict[str, float], list[str]]:
+) -> tuple[dict[str, float], list[tuple[str, list[str]]]]:
     """Recorta proporcionalmente los grupos que superan su tope.
 
     `ocupado` es lo que las posiciones ya abiertas consumen de cada grupo. El
     tope se reparte entre lo que tienes y lo que añades, así que el margen para
     ideas nuevas es `tope − ocupado`, no `tope`.
+
+    Cada aviso va con las ideas del grupo a que afecta (las que nombra).
     """
     salida = dict(pesos)
     avisos = []
@@ -726,24 +747,27 @@ def _recortar_por_grupo(
         for s in presentes:
             salida[s] *= factor
         if ya and disponible <= 0:
-            avisos.append(
+            avisos.append((
                 f"«{nombre}»: sin margen para ideas nuevas (tope por {etiqueta}). "
                 f"Lo que ya tienes ({fmt_pct(ya, en_puntos=True)}) agota el tope del {fmt_pct(tope, 0, en_puntos=True)}: "
-                f"añadir aquí exige soltar antes. Afecta a {', '.join(presentes)}."
-            )
+                f"añadir aquí exige soltar antes. Afecta a {', '.join(presentes)}.",
+                presentes,
+            ))
         elif ya:
-            avisos.append(
+            avisos.append((
                 f"«{nombre}»: {fmt_pct(nuevo, en_puntos=True)} → {fmt_pct(disponible, en_puntos=True)} (tope por "
                 f"{etiqueta}). Ya tienes un {fmt_pct(ya, en_puntos=True)} en el libro y el tope de "
                 f"{fmt_pct(tope, 0, en_puntos=True)} cuenta lo que tienes más lo que añades. Afecta a "
-                f"{', '.join(presentes)}."
-            )
+                f"{', '.join(presentes)}.",
+                presentes,
+            ))
         else:
-            avisos.append(
+            avisos.append((
                 f"«{nombre}»: {fmt_pct(nuevo, en_puntos=True)} → {fmt_pct(tope, en_puntos=True)} (tope por {etiqueta}). "
                 f"Afecta a {', '.join(presentes)}, que se mueven juntas y por "
-                "tanto cuentan como una sola apuesta."
-            )
+                "tanto cuentan como una sola apuesta.",
+                presentes,
+            ))
     return salida, avisos
 
 

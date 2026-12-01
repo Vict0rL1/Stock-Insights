@@ -724,6 +724,17 @@ function AvoidList({
   )
 }
 
+/** La banda de entrada de la regla, con su cifra: «+ 2 %». El estado vacío de
+ *  Explorar la nombraba sin cifra, que solo estaba en el motor; ahora viaja en
+ *  `thresholds` (decisión de Victor, 30 nov). Sin ella (una lista guardada
+ *  antes), se nombra sin suponerla. */
+export function bandaDeEntrada(thresholds: TodayResponse['thresholds']): string {
+  const banda = thresholds.banda_tendencia_entrar_pct
+  return banda === undefined || banda === null
+    ? 'con el margen de su banda'
+    : `+ ${fmtPct(banda, 2, { enPuntos: true, ceros: false })}`
+}
+
 /** Por qué el peso final no es el que pedía el stop.
  *
  *  El dimensionador ya explicaba cada recorte y esas explicaciones no llegaban
@@ -1532,16 +1543,12 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
               </p>
               {data.shortlist.ideas.length > 0 && (
                 <ul className="space-y-3">
-                  {data.shortlist.ideas.map((s, _, ideas) => (
+                  {data.shortlist.ideas.map((s) => (
                     <IdeaCard
                       key={s.symbol}
                       signal={s}
                       aviso={avisoDeLaFila(s, data, tesis)}
-                      motivosDelRecorte={recortesDe(
-                        s.symbol,
-                        data.shortlist.sizing.recortes,
-                        ideas.map((i) => i.symbol),
-                      )}
+                      motivosDelRecorte={recortesDe(s.symbol, data.shortlist.sizing)}
                       onOpen={() => {
                         setView('comprar')
                         setQuery(s.symbol)
@@ -1608,10 +1615,10 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
                       Ninguna empresa está hoy en «Comprar»: o no cumple a la vez
                       las dos condiciones (puntuar por encima de{' '}
                       {fmtNum(data.thresholds.favorable, 2, { signo: true })} frente a
-                      sus comparables <em>y</em> cerrar por encima de su media de 200
-                      sesiones con el margen de su banda) o se aplaza (resultados en
-                      los próximos días, precio viejo). Cada una en «Vigilar» dice
-                      qué espera. No actuar también es una decisión.
+                      sus comparables <em>y</em> cerrar en o por encima de su media de
+                      200 sesiones {bandaDeEntrada(data.thresholds)}) o se aplaza
+                      (resultados en los próximos días, precio viejo). Cada una en
+                      «Vigilar» dice qué espera. No actuar también es una decisión.
                     </p>
                     {acciones.vigilar > 0 && (
                       <button

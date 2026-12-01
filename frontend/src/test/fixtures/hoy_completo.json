@@ -2375,6 +2375,16 @@
       "recortes": [
        "LOW: 10,9 % → 10,0 % (tope por posición). Un stop ceñido puede justificar aritméticamente mucho más, pero el modelo puede estar equivocado sobre esa empresa y entonces el tamaño no te salva el stop."
       ],
+      "recortes_ideas": [
+       {
+        "ideas": [
+         "LOW"
+        ],
+        "limite": "posición",
+        "texto": "LOW: 10,9 % → 10,0 % (tope por posición). Un stop ceñido puede justificar aritméticamente mucho más, pero el modelo puede estar equivocado sobre esa empresa y entonces el tamaño no te salva el stop.",
+        "todas": false
+       }
+      ],
       "todos_los_limites_aplicados": true,
       "vol_cartera_actual_pct": null,
       "vol_estimada_pct": 3.29,
@@ -4768,6 +4778,8 @@
     ],
     "solo_momentum": false,
     "thresholds": {
+     "banda_tendencia_entrar_pct": 2.0,
+     "banda_tendencia_salir_pct": 1.0,
      "desfavorable": -0.35,
      "favorable": 0.35
     },
@@ -5984,7 +5996,7 @@
          "objetivo_pct": 33.0,
          "peso_bruto_pct": 6.1,
          "ratio": 2.0,
-         "stop": 117.73,
+         "stop": 117.74,
          "stop_pct": 16.5
         },
         "owned": false,
@@ -6049,7 +6061,7 @@
         ],
         "triggers": [
          "Comprar entre 138,18 y 143,82",
-         "Salir si cierra en o por debajo de 117,73 (-16,5 %)"
+         "Salir si cierra en o por debajo de 117,74 (-16,5 %)"
         ]
        },
        "events": [],
@@ -7099,6 +7111,24 @@
        "DXCM: 10,9 % → 10,0 % (tope por posición). Un stop ceñido puede justificar aritméticamente mucho más, pero el modelo puede estar equivocado sobre esa empresa y entonces el tamaño no te salva el stop.",
        "XOM: 10,9 % → 10,0 % (tope por posición). Un stop ceñido puede justificar aritméticamente mucho más, pero el modelo puede estar equivocado sobre esa empresa y entonces el tamaño no te salva el stop."
       ],
+      "recortes_ideas": [
+       {
+        "ideas": [
+         "DXCM"
+        ],
+        "limite": "posición",
+        "texto": "DXCM: 10,9 % → 10,0 % (tope por posición). Un stop ceñido puede justificar aritméticamente mucho más, pero el modelo puede estar equivocado sobre esa empresa y entonces el tamaño no te salva el stop.",
+        "todas": false
+       },
+       {
+        "ideas": [
+         "XOM"
+        ],
+        "limite": "posición",
+        "texto": "XOM: 10,9 % → 10,0 % (tope por posición). Un stop ceñido puede justificar aritméticamente mucho más, pero el modelo puede estar equivocado sobre esa empresa y entonces el tamaño no te salva el stop.",
+        "todas": false
+       }
+      ],
       "todos_los_limites_aplicados": true,
       "vol_cartera_actual_pct": null,
       "vol_estimada_pct": 2.13,
@@ -7184,7 +7214,7 @@
         "objetivo_pct": 33.0,
         "peso_bruto_pct": 6.1,
         "ratio": 2.0,
-        "stop": 117.73,
+        "stop": 117.74,
         "stop_pct": 16.5
        },
        "owned": false,
@@ -7249,7 +7279,7 @@
        ],
        "triggers": [
         "Comprar entre 138,18 y 143,82",
-        "Salir si cierra en o por debajo de 117,73 (-16,5 %)"
+        "Salir si cierra en o por debajo de 117,74 (-16,5 %)"
        ]
       },
       "events": [],
@@ -8207,7 +8237,7 @@
         "objetivo_pct": 33.0,
         "peso_bruto_pct": 6.1,
         "ratio": 2.0,
-        "stop": 84.33,
+        "stop": 84.34,
         "stop_pct": 16.5
        },
        "owned": false,
@@ -8218,7 +8248,7 @@
        "traza_en_ficha": true,
        "triggers": [
         "Comprar entre 98,98 y 103,02",
-        "Salir si cierra en o por debajo de 84,33 (-16,5 %)"
+        "Salir si cierra en o por debajo de 84,34 (-16,5 %)"
        ]
       },
       "events": [],
@@ -8534,7 +8564,7 @@
         "objetivo_pct": 33.0,
         "peso_bruto_pct": 6.1,
         "ratio": 2.0,
-        "stop": 117.73,
+        "stop": 117.74,
         "stop_pct": 16.5
        },
        "owned": false,
@@ -8545,7 +8575,7 @@
        "traza_en_ficha": true,
        "triggers": [
         "Comprar entre 138,18 y 143,82",
-        "Salir si cierra en o por debajo de 117,73 (-16,5 %)"
+        "Salir si cierra en o por debajo de 117,74 (-16,5 %)"
        ]
       },
       "events": [],
@@ -8861,7 +8891,7 @@
         "objetivo_pct": 33.0,
         "peso_bruto_pct": 6.1,
         "ratio": 2.0,
-        "stop": 97.69,
+        "stop": 97.7,
         "stop_pct": 16.5
        },
        "owned": false,
@@ -8872,7 +8902,7 @@
        "traza_en_ficha": true,
        "triggers": [
         "Comprar entre 114,66 y 119,34",
-        "Salir si cierra en o por debajo de 97,69 (-16,5 %)"
+        "Salir si cierra en o por debajo de 97,70 (-16,5 %)"
        ]
       },
       "events": [],
@@ -9492,6 +9522,8 @@
     ],
     "solo_momentum": false,
     "thresholds": {
+     "banda_tendencia_entrar_pct": 2.0,
+     "banda_tendencia_salir_pct": 1.0,
      "desfavorable": -0.35,
      "favorable": 0.35
     },
@@ -11825,6 +11857,16 @@
       "recortes": [
        "LOW: 10,9 % → 10,0 % (tope por posición). Un stop ceñido puede justificar aritméticamente mucho más, pero el modelo puede estar equivocado sobre esa empresa y entonces el tamaño no te salva el stop."
       ],
+      "recortes_ideas": [
+       {
+        "ideas": [
+         "LOW"
+        ],
+        "limite": "posición",
+        "texto": "LOW: 10,9 % → 10,0 % (tope por posición). Un stop ceñido puede justificar aritméticamente mucho más, pero el modelo puede estar equivocado sobre esa empresa y entonces el tamaño no te salva el stop.",
+        "todas": false
+       }
+      ],
       "todos_los_limites_aplicados": true,
       "vol_cartera_actual_pct": null,
       "vol_estimada_pct": 3.29,
@@ -14218,6 +14260,8 @@
     ],
     "solo_momentum": false,
     "thresholds": {
+     "banda_tendencia_entrar_pct": 2.0,
+     "banda_tendencia_salir_pct": 1.0,
      "desfavorable": -0.35,
      "favorable": 0.35
     },

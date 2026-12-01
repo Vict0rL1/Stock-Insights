@@ -516,7 +516,8 @@ class _ServicioValoracion:
 
         comun = {"source": "fake", "as_of": ex.AHORA.isoformat(), "cached": False}
         if data_type == "financials":
-            return {**comun, "symbol": kw["symbol"], "periods": [dict(p) for p in self.periodos]}
+            # Con la moneda que declara EDGAR (`edgar.MONEDA_ESTADOS`).
+            return {**comun, "symbol": kw["symbol"], "periods": [dict(p) for p in self.periodos], "moneda": "USD"}
         if data_type == "quote" and self.precio is not None:
             return {**comun, "symbol": kw["symbol"], "price": self.precio}
         raise DataNotFoundError(data_type)

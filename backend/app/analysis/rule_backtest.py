@@ -6,7 +6,7 @@ El backtest de `backtest.py` responde a una pregunta distinta y más estrecha:
 
 Pero eso no es lo que ejecuta la app. La app aplica reglas: entra solo si además
 el precio está en o por encima de su media de 200 sesiones + 2 % (la banda del
-motor, `decision._umbral_entrar`), pone un stop dimensionado por
+motor, `decision._tendencia`), pone un stop dimensionado por
 volatilidad, un objetivo al doble, y sale por lo que llegue antes. Ninguna de
 esas piezas aparecía en el backtest anterior, así que **el sistema que de verdad
 se usa nunca se había medido**.
@@ -48,7 +48,7 @@ from app.analysis.backtest import (
     momentum_12_1,
     point_in_time_period,
 )
-from app.analysis.decision import BANDA_TENDENCIA_ENTRAR_PCT, _stop_pct, _umbral_entrar, vol_diaria_pct
+from app.analysis.decision import BANDA_TENDENCIA_ENTRAR_PCT, _stop_pct, _tendencia, vol_diaria_pct
 from app.analysis.factors import (
     build_raw_factors,
     composite_score,
@@ -294,9 +294,10 @@ def run_rule_backtest(
                 # El umbral del motor, con su banda (media + 2 %): con «precio >
                 # media», el backtest abría operaciones que `decide` deja en
                 # «vigilar», y «calibrada» salía de compras que la app no hace
-                # (revisión 4).
-                entrar = _umbral_entrar(entrada["sma200"])
-                if entrar is None or entrada["precio"] < entrar:
+                # (revisión 4). La misma comparación exacta que el motor
+                # (`decision._tendencia`): un cierre justo en la media + 2 % entra
+                # (decisión de Victor, 30 nov).
+                if _tendencia(entrada["precio"], entrada["sma200"], None) is not True:
                     descartes["sin_tendencia"] += 1
                     continue
 

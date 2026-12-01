@@ -1107,15 +1107,29 @@ pequeños; un cambio de golden aprobado aquí se regenera en su PR con este vist
     detector como antes y dicho en la nota de la cartera; un NaN lo para `a_por_usd`. Las
     cifras se escribieron sin red: `validar` las compara con la serie real
     (`coherencia.rango_historico`). Tests en `tests/test_momento_y_bandas_fx.py`.
-13. Servir con el redondeo del formateador (golden `decide` y `hoy`).
+13. Servir con el redondeo del formateador (golden `decide` y `hoy`). — **Hecho**:
+    `datos.redondear_precio` redondea con `formato.redondear` (a la mitad hacia arriba sobre la cifra
+    decimal); el stop de 90,615 se sirve 90,62, como se escribe. Sobra el apaño de la revisión de A1
+    (los textos ya no escriben el servido por el redondeo; el stop de una posición se sigue
+    escribiendo hacia abajo, por la regla de la revisión 5); un provisional guardado con `round()`
+    se sigue reconociendo.
 14. Umbral de la banda de tendencia sin ruido de coma flotante; aprobado que los ETF usen la banda
-    del motor.
+    del motor. — **Hecho**: media, banda y cierre en decimal (`decision._exacto`), sin la poda a nueve
+    decimales, que movía el umbral bajo el céntimo; el backtest de reglas compara con
+    `_tendencia`. Los ETF ya usaban la regla del motor: confirmado en el README. Golden igual.
 15. Stops guardados fuera de la rejilla (30 sep–20 oct): leídos en la rejilla, del lado que protege.
     — **Hecho**: `decision.stop_en_rejilla` (hacia arriba; la misma regla del stop tecleado al abrir)
     en la comparación, en pantalla y en «Fijar stop», sin migración que reescriba datos.
-16. Correlación con 0 parejas: «no aplica» (golden `sizing`).
-17. Recortes del tamaño estructurados y la banda en `thresholds` (golden `sizing` y `hoy`).
-18. Moneda en los valores de partida del DCF (golden `dcf_ficha`).
+16. Correlación con 0 parejas: «no aplica» (golden `sizing`). — **Pendiente de Victor**: cambia
+    también el golden `analisis` (abajo), que no estaba en el visto bueno.
+17. Recortes del tamaño estructurados y la banda en `thresholds` (golden `sizing` y `hoy`). —
+    **Hecho**: `sizing.recortes_ideas` (`{texto, limite, ideas, todas}`, en el orden de `recortes`) y
+    `thresholds.banda_tendencia_entrar_pct` / `_salir_pct`; la tarjeta (`recortesDe`) ya no busca el
+    símbolo en el texto y el estado vacío de Explorar escribe «+ 2 %».
+18. Moneda en los valores de partida del DCF (golden `dcf_ficha`). — **Hecho en `dcf_ficha`**: EDGAR
+    declara la moneda de sus estados (`moneda: "USD"`, la única que lee) y los valores de partida la
+    sirven. **Pendiente de Victor** la pantalla: hoy rotula el FCF y la deuda el módulo de
+    Valoración (`POST /api/valuation`), y servirla ahí cambia el golden `dcf_modulo` (abajo).
 19. Puntos viejos de tesis en «veces»: aprobados los topes de `TOPE_LEGADO` (10, 10, 30), confirmar
     la unidad sin borrar el punto y un caso en el golden. **Hecho**: `PATCH
     /api/theses/triggers/{id}/unidad` y su botón en Tesis y vigilancia; caso
@@ -1147,6 +1161,27 @@ tiene banda); dentro, `fx.BANDAS_POR_USD` desaparece y salen `RANGOS_30_ANOS`,
 `tipos_de_cambio`, también; `evaluar_noticia` pide `ahora` (y `obtenido_en`);
 `get_news` acepta `hasta`; `validar` añade la fila `rango_historico:<moneda>`. Fuera: las
 cifras de la tabla no se han contrastado con FRED (sin red; lo hace `validar`, tarea 22).
+
+**Aplicadas el 1 dic (13, 14, 17 y 18), en un worktree y sin commit.** Golden, una decisión cada
+vez: la 13 cambia `decide` (18 casos) y `hoy` (6), solo `levels.stop` en empates de medio céntimo,
+un céntimo arriba (90,61 → 90,62; 117,73 → 117,74); la 14, nada; la 17, `sizing` (los 10 casos:
+`recortes_ideas`) y `hoy` (`sizing.recortes_ideas` y las dos claves de la banda en `thresholds`);
+la 18, `dcf_ficha` (los 5 casos `defaults`: `moneda: "USD"`; el servicio falso del golden declara la
+moneda como EDGAR). Los otros siete componentes, «igual». Contratos nuevos: `recortes_ideas` en el
+tamaño de la lista corta, la banda en `thresholds` de `/api/signals/today`, `moneda` en
+`/api/stocks/{s}/valuation/defaults` y en el payload de `financials` de EDGAR; los niveles servidos
+cambian un céntimo en los empates. Tests en `tests/test_decisiones_30_nov_cifras.py` y en el
+frontend (`avisos`, `TodayPage`), todos fallan sin su cambio.
+
+**Detenidas (cambian golden sin visto bueno):**
+- **16**: el control de correlación sin parejas posibles pasa de `aplicado: false` a `aplicado:
+  null` con `no_aplica: true`, y con él `todos_los_limites_aplicados` de `false` a `true`. Eso sale
+  en `sizing` (casos `una` y `excede_posicion`) y también en `analisis` (casos `completa|vacia`,
+  `deuda_parcial|vacia`, `stop_perforado|vacia` y `completa|vacia|noticias_a_10_y_20_dias`), porque
+  el coste de oportunidad de la ficha copia los controles del dimensionador. Nada más cambia.
+- **18 en pantalla**: el FCF y la deuda que se rotulan son los de «De dónde salen las entradas»
+  del módulo de Valoración; servir `entradas.moneda` en `POST /api/valuation/{s}` añade esa clave
+  a todos los casos de `dcf_modulo`.
 
 **Tareas de Victor:** 22, `./start.sh validar` con claves (de ahí sale M11: las canadienses que EDGAR
 no lea dirán «sin datos comparables»); 23, volver a ejecutar el backtest tras el 10; 24, activar los

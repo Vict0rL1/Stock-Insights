@@ -128,6 +128,9 @@ const sinHueco = (hoy: Hoy) => {
   const corta = hoy.shortlist as Shortlist
   for (const i of corta.ideas) i.peso_final_pct = 0
   corta.sizing.recortes = [RECORTE_GLOBAL]
+  corta.sizing.recortes_ideas = [
+    { texto: RECORTE_GLOBAL, limite: 'volatilidad', ideas: corta.ideas.map((i) => i.symbol), todas: true },
+  ]
   corta.sin_hueco_de_riesgo = true
 }
 

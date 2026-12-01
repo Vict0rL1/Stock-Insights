@@ -419,7 +419,12 @@ las que califican», porque esconder información no es simplificar.
 
 Si un día no cumple ninguna, lo dice: *«Hoy no hay ninguna compra. No actuar
 también es una decisión»*. Rellenar la lista con lo mejor de un día malo es
-justo cómo una herramienta te empuja a operar cuando no toca.
+justo cómo una herramienta te empuja a operar cuando no toca. Y dice qué haría
+falta con las cifras de la regla, que viajan en los `thresholds` de la lista
+(la puntuación y, desde el 30 nov, la banda de tendencia,
+`banda_tendencia_entrar_pct` y `banda_tendencia_salir_pct`): «cerrar en o por
+encima de su media de 200 sesiones + 2 %». Una lista guardada antes, sin la
+banda, la nombra sin cifra.
 
 **«Lo que NO comprar» tiene su propio texto**, no el de las ideas al revés. Decir
 «destaca en valor» de algo que la app te dice que evites invita justo a lo
@@ -639,6 +644,15 @@ cambia por la tendencia. Los umbrales que se escriben se redondean hacia el lado
 en que la frase es cierta: «Comprar cuando cierre en o por encima de 102,01» con
 un umbral exacto de 102,00408.
 
+La comparación con la banda es **exacta** (decisión de Victor, 30 nov): media,
+banda y cierre se toman en decimal, tal como se escriben, sin multiplicar en
+coma flotante. Un cierre justo en la media + 2 % compra (14 × 1,02 es
+14,280000000000001 en coma flotante, y un cierre de 14,28 no compraba), y uno por
+debajo no compra aunque podar el ruido lo igualara: con la media en 0,0000123452,
+podar a nueve decimales dejaba el umbral en 0,000012592 en vez de 0,000012592104.
+La misma comparación (`decision._tendencia`) decide en el motor, en «Qué la
+cambiaría», en el backtest de reglas y en los ETF.
+
 «Sin acción» es un estado propio y no un sinónimo de «Vigilar»: casi la mitad
 del S&P 500 cae en la franja neutral, y meterla en la lista de espera la
 volvería inútil. Vigilar es para empresas buenas esperando que gire la
@@ -656,7 +670,10 @@ Portafolio):
 
 ### Los niveles: stop, objetivo y tamaño
 
-Toda propuesta de compra viene con su salida ya definida. Se calculan así:
+Toda propuesta de compra viene con su salida ya definida. Se calculan así (y se
+sirven con el mismo redondeo con que se escriben, `formato.redondear`: a la mitad
+hacia arriba sobre la cifra decimal, no con `round()`, que mira el binario; un
+stop de 90,615 se servía 90,61 y se escribía «90,62»; decisión de Victor, 30 nov):
 
 - **Zona de entrada:** ±2 % sobre el último cierre. Perseguir un precio que ya
   se escapó cambia la relación riesgo/beneficio de la operación.
@@ -911,6 +928,8 @@ ETFs) usa lo que sí predice el resultado de un ETF:
    de moneda: es una proporción, y vale igual para un fondo en dólares.
 2. **La tendencia.** El mismo filtro de la media de 200 sesiones que las acciones, con
    su banda: compra en o por encima de la media + 2 %, y dentro de la banda espera.
+   Es la regla del motor (`decision._tendencia`), con su comparación exacta; que
+   los ETF la usen lo aprobó Victor el 30 nov.
 3. **El tamaño.** Por debajo de 100 M de patrimonio hay riesgo real de liquidación, y si
    cierran el fondo te devuelven el dinero cuando a ellos les conviene.
 
@@ -975,6 +994,14 @@ abiertas **ocupan presupuesto** en los cuatro límites:
 Las posiciones abiertas **no se redimensionan** aquí — qué hacer con lo que ya
 tienes es mantener o soltar, y eso lo decide `decide()` mirando la tesis. Los
 pesos que salen del dimensionador son **lo que se añade**, no el peso final.
+
+Cada recorte dice a qué ideas afecta (decisión de Victor, 30 nov): `recortes`
+sigue siendo la lista de frases, y `recortes_ideas` la misma lista, en el mismo
+orden, con `{texto, limite, ideas, todas}` —el límite que recortó, las ideas
+dimensionadas que recorta y si vale para cualquier idea nueva (la volatilidad de
+la cartera entera)—. La tarjeta de cada idea lo deducía del texto buscando su
+símbolo en la frase; ahora lee la lista, y sin ella (una respuesta de antes) no
+atribuye ninguno.
 
 Dos supuestos que van escritos en la respuesta y en pantalla: el peso de lo que
 tienes se mide sobre tu capital total —posiciones más el efectivo anotado en
@@ -1959,7 +1986,9 @@ prosa no entra en el canon):
 
 **`GET /api/stocks/{s}/valuation/defaults` y `POST /api/stocks/{s}/valuation/dcf`
 son alias obsoletos durante una versión**: responden lo de siempre (el golden
-`dcf_ficha` lo congela), van marcados `deprecated` en OpenAPI y con las cabeceras
+`dcf_ficha` lo congela) y, desde el 30 nov, los valores de partida llevan `moneda`,
+la de los estados financieros (EDGAR la declara: solo lee hechos en USD), para
+rotular el FCF y la deuda con su código; sin ella, `null` y no se supone, van marcados `deprecated` en OpenAPI y con las cabeceras
 `Deprecation: true` y `Link: </api/valuation/{s}>; rel="successor-version"`, y su
 aritmética es la de `app/analysis/valuation.py`. Se retiran en la siguiente. El
 frontend ya no los llama. El `dcf` de `/api/deep-dive/{s}` cambió de forma: era
