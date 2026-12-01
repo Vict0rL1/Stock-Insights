@@ -31,6 +31,7 @@ import re
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from app import datos
+from app import punto_en_el_tiempo as pit
 from app.analysis.fundamentals import aviso_roic
 from app.formato import decimales_frente, fmt_antiguedad, fmt_num, fmt_pct, plural
 
@@ -267,7 +268,7 @@ def evaluar_crecimiento(config: dict, crecimiento: dict) -> dict:
 
 def evaluar_noticia(
     config: dict, noticias: list[dict] | None, dias: int = DIAS_NOTICIAS, incompletas: str | None = None,
-    ahora: datetime | None = None,
+    *, ahora: datetime | None, obtenido_en=None,
 ) -> dict:
     """Palabras clave en titulares. Búsqueda de palabras, no comprensión.
 
@@ -289,6 +290,11 @@ def evaluar_noticia(
     comprobación (decisión de Victor, 30 nov): no se ha leído nada en que buscar
     las palabras. Queda sin comprobar con su motivo propio, distinto del de la
     fuente que no respondió.
+
+    `ahora` es el momento del análisis y `obtenido_en`, cuándo se descargó la
+    lista: la ventana son los `dias` que ACABAN en `ahora`, con lo que ya se
+    conocía entonces (`punto_en_el_tiempo.en_ventana`). Sin valor por defecto: antes
+    faltaba y se usaba el reloj de la máquina (decisión de Victor, 30 nov).
     """
     palabras = [p for p in (config.get("palabras") or []) if p.strip()]
     if not palabras:
@@ -307,21 +313,20 @@ def evaluar_noticia(
     # La ventana acaba en el `ahora` del análisis, no en el reloj de la máquina:
     # una tesis reconstruida al 12 de septiembre con un titular del 11 salía
     # «intacta» porque el titular quedaba fuera de los 14 días de hoy: un punto
-    # no mirado contado como no cruzado (revisión 3).
-    corte = (ahora or datetime.now(timezone.utc)) - timedelta(days=dias)
+    # no mirado contado como no cruzado (revisión 3). Y con `punto_en_el_tiempo`,
+    # no a mano: sin `ahora` se usaba el reloj de la máquina, y un titular
+    # posterior a la decisión entraba en ella (decisión de Victor, 30 nov).
+    if pit.marca(ahora) is None:
+        raise ValueError("evaluar_noticia necesita el momento del análisis (`ahora`)")
+    ventana = timedelta(days=dias)
     coincidencias = []
     revisados = 0
     for n in noticias:
         publicado = n.get("published_at")
-        if publicado:
-            try:
-                fecha = datetime.fromisoformat(str(publicado).replace("Z", "+00:00"))
-                if fecha.tzinfo is None:
-                    fecha = fecha.replace(tzinfo=timezone.utc)
-                if fecha < corte:
-                    continue
-            except ValueError:
-                pass  # sin fecha legible se revisa igual: mejor mirarlo que saltárselo
+        # Sin fecha legible se revisa igual si la lista estaba en la mano (en
+        # vivo): mejor mirarlo que saltárselo. En una reconstrucción, no se sabe.
+        if pit.en_ventana(publicado or None, ahora, ventana, obtenido_en) is not True:
+            continue
         revisados += 1
         texto = _normalizar(f"{n.get('headline') or ''} {n.get('summary') or ''}")
         casadas = [
@@ -400,7 +405,7 @@ def evaluar(disparador: dict, datos: dict) -> dict:
     elif kind == "noticia":
         # Sin `or []`: una clave ausente o None es un fallo de descarga, no cero titulares.
         r = evaluar_noticia(config, datos.get("noticias"), incompletas=datos.get("noticias_incompletas"),
-                            ahora=datos.get("ahora"))
+                            ahora=datos.get("ahora"), obtenido_en=datos.get("noticias_obtenidas_en"))
     else:
         r = {"salta": False, "medible": False, "motivo": f"Tipo desconocido: {kind}"}
     return {**disparador, **r}

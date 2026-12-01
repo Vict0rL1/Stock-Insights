@@ -67,6 +67,14 @@ def _dia(m: datetime | date) -> date:
     return m.astimezone(timezone.utc).date() if isinstance(m, datetime) else m
 
 
+def dia_utc(momento) -> date | None:
+    """El día UTC de un momento (un instante sin zona se lee como UTC, como en
+    `marca`); None si no se puede fechar. Para pedir «los días que acaban en el
+    análisis» sin el día de la máquina, que no es el del análisis."""
+    m = marca(momento)
+    return _dia(m[0]) if m else None
+
+
 def disponible_en(publicado, decision, obtenido_en=None) -> bool | None:
     """¿Se podía conocer `publicado` en el momento `decision`?
 
@@ -117,6 +125,46 @@ def descargado_a_tiempo(publicado, decision) -> bool | None:
     if d is not None and d[1]:
         decision = d[0] + MARGEN_DE_DESCARGA
     return disponible_en(publicado, decision)
+
+
+def en_la_mano(publicado, decision, obtenido_en) -> bool | None:
+    """Un elemento de una respuesta descargada (un titular, una observación de
+    FRED): ¿se conocía en `decision`?
+
+    Con fecha, `disponible_en`, con la hora de la descarga (`obtenido_en`) para
+    el desempate del mismo día. Sin fecha, solo si la respuesta que lo trae se
+    descargó a tiempo (`descargado_a_tiempo`): en vivo, lo que está en la mano se
+    conocía aunque no diga cuándo se publicó; en una reconstrucción del pasado la
+    respuesta es posterior y no hay forma de probarlo. Antes las noticias de una
+    tesis revisaban un titular sin fecha también en un análisis a una fecha
+    pasada, y el tipo de cambio cogía la última observación de la serie de hoy
+    (decisión de Victor, 30 nov)."""
+    if marca(publicado) is None:
+        return True if descargado_a_tiempo(obtenido_en, decision) is True else None
+    return disponible_en(publicado, decision, obtenido_en)
+
+
+def en_ventana(publicado, decision, ventana: timedelta, obtenido_en=None) -> bool | None:
+    """¿`publicado` cae en la `ventana` que ACABA en `decision`, y se conocía entonces?
+
+    Para «los titulares de los últimos 14 días» de una tesis. La ventana se
+    recortaba a mano y solo por abajo, contada desde el reloj de la máquina: un
+    análisis a una fecha pasada miraba los 14 días anteriores a hoy y no los
+    anteriores a la decisión, y lo publicado después de la decisión entraba
+    (decisión de Victor, 30 nov). La conocida se decide con `en_la_mano`; lo que
+    no trae fecha y estaba en la mano cuenta como dentro: no hay con qué sacarlo
+    de la ventana, y para un aviso es mejor mirarlo que saltárselo. El inicio de
+    la ventana entra (`>=`); con alguna de las dos fechas por día, se compara
+    por día."""
+    conocido = en_la_mano(publicado, decision, obtenido_en)
+    p, d = marca(publicado), marca(decision)
+    if conocido is not True or p is None or d is None:
+        return conocido
+    (mp, p_instante), (md, d_instante) = p, d
+    inicio = md - ventana
+    if p_instante and d_instante:
+        return mp >= inicio
+    return _dia(mp) >= _dia(inicio)
 
 
 def antiguedad_dias(publicado, decision) -> int | None:

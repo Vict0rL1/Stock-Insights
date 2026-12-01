@@ -122,7 +122,7 @@ la red de seguridad tenía agujeros. Cada hallazgo, su arreglo y su commit:
 | S13 | (revisor D4) Ejes y cruz del gráfico en inglés («123.45», «1.2M», «12 Sep '26») | hecho: `LOCALIZACION` y volumen con `fmtCompacto`; fecha de barra diaria en UTC. Guarda: test | `d97b44a` |
 | S14 | (revisor D3, D5) Unas 30 fechas ISO en pantalla y en frases del backend; la hora de una cotización sin la zona del mercado | hecho: `fmtFecha`/`fmt_fecha` en todas; ET para la hora del dato de mercado. Multifactor no: sus «desde–hasta» son ejercicios. Guarda: patrón `fecha_iso` en los dos trinquetes (14 sitios en pantalla y 7 frases del backend) y test del rótulo ET | `1aeb8f0` |
 | — | (revisor A6) Los commits llevan `Co-Authored-By: Claude Opus 5.5`, y CLAUDE.md dice «sin identificadores de modelo en commits» | **decidido por Victor (2026-10-09)**: manda CLAUDE.md. Desde ese día los commits van sin identificador de modelo; los 147 anteriores no se reescriben (exigiría forzar `main`) | — |
-| — | (revisor B6) Las bandas de tipo de cambio no ven una inversión cerca de la paridad (EUR del revés da 1,09 por dólar, dentro de 0,5–1,8; también GBP y CHF) | **para Victor**: estrecharlas es cambiar un umbral (§3). Propuesta: banda por divisa alrededor de su rango de 30 años | — |
+| — | (revisor B6) Las bandas de tipo de cambio no ven una inversión cerca de la paridad (EUR del revés da 1,09 por dólar, dentro de 0,5–1,8; también GBP y CHF) | **hecho (decisión 12 de Victor, 30 nov)**: banda por divisa = rango de 30 años de FRED (`fx.RANGOS_30_ANOS`) ±10 % (`fx.MARGEN_BANDA`). GBP resuelto; EUR y CHF siguen en su `zona_ciega` (en 30 años han estado a los dos lados de la paridad) y `./start.sh validar` lo dice | — |
 | — | (revisor B5) Un instante sin zona: el backend lo escribe en UTC y el frontend en la hora del navegador | **hecho (27 oct)**: los dos gemelos escriben UTC, con hora rotulada y sin ella (`fmtFecha` usaba la zona del navegador y el mismo instante daba dos días distintos); la hora de un dato de mercado, en ET | — |
 | — | (revisor B1) La guarda AST no ve un float crudo en un subíndice o una variable local (`f"{est['sharpe']}"`), ni ESLint un `${x}` con un float | **límite conocido**: los tipos no se ven sin ejecutar; lo cubren los trinquetes de fugas (`decimal_punto`) sobre el paquete de casos extremos |  — |
 
@@ -141,13 +141,13 @@ git push origin 'refs/tags/fase-*:refs/tags/fase-*'   # cuando se pueda; despué
 
 ## Hallazgos fuera de la lista (para decidir en su fase)
 
-- **`thesis_watch.evaluar_noticia` usa la hora real** (`datetime.now`) para la ventana de noticias, no el
+- **Resuelto (decisión 11 de Victor, 30 nov)**: ver «Sesión de decisiones». **`thesis_watch.evaluar_noticia` usa la hora real** (`datetime.now`) para la ventana de noticias, no el
   momento del análisis: un análisis a fecha pasada filtra las noticias de la tesis con la ventana de hoy.
   Posible fuga de «punto en el tiempo». Encontrado al montar el golden (que congela el reloj por esto).
   Tocarlo cambia decisiones del replay: requiere tu visto bueno. (Revisión del 9-oct: hoy es latente,
   porque el replay solo lee lo congelado y ningún camino con `ahora` pasado tiene tesis; y la raíz
   también está en el proveedor: `FinnhubProvider.get_news` pide `from/to` con `datetime.now`.)
-- **El tipo de cambio de la cartera también usa la hora real** (encontrado por el revisor de la Fase 0).
+- **Resuelto (decisión 11 de Victor, 30 nov)**: ver «Sesión de decisiones». **El tipo de cambio de la cartera también usa la hora real** (encontrado por el revisor de la Fase 0).
   `contexto_cartera` llama a `_fx_completo` (`routers/portfolio.py`) sin pasarle el momento del
   análisis; `fx.inicio_de_ventana()` y `fx.tipo_desde_observaciones()` usan `date.today()` y no
   descartan observaciones posteriores. Un análisis a fecha pasada (o un replay) convierte con el tipo de
@@ -1093,8 +1093,20 @@ pequeños; un cambio de golden aprobado aquí se regenera en su PR con este vist
     volver a ejecutarlos; el backtest puntúa por sector, como la lista del día (M10).
 
 **Correcciones técnicas:**
-11. Tipo de cambio y noticias con el momento del análisis, no la hora real.
-12. Una banda de tipo de cambio por divisa (inversión cerca de la paridad).
+11. Tipo de cambio y noticias con el momento del análisis, no la hora real. — **Hecho**: el
+    momento llega a toda la cadena y se filtra con `punto_en_el_tiempo` (`en_la_mano`,
+    `en_ventana`, nuevos). Noticias: `evaluar_noticia(…, ahora=, obtenido_en=)` sin
+    `datetime.now`; en una reconstrucción, `get_news(…, hasta=)` (Finnhub `to`); Vigilancia
+    toma su momento después de descargar. Cambio: `tipo_desde_observaciones(moneda, puntos,
+    ahora, obtenido_en)`, `inicio_de_ventana(ahora)`, `fx.conocidos_en`, `_fx_completo(…,
+    ahora=)` en `contexto_cartera` y el efectivo. En vivo, igual (golden igual y tests en vivo).
+12. Una banda de tipo de cambio por divisa (inversión cerca de la paridad). — **Hecho**:
+    `fx.RANGOS_30_ANOS` (FRED desde 1996, redondeado hacia fuera, cada extremo con su fecha) y
+    `fx.MARGEN_BANDA` (10 %); `fx.banda` y `fx.zona_ciega`. La libra del revés ya no pasa; el
+    euro y el franco siguen en su zona ciega, dicha en `validar`. Sin rango propio, sin
+    detector como antes y dicho en la nota de la cartera; un NaN lo para `a_por_usd`. Las
+    cifras se escribieron sin red: `validar` las compara con la serie real
+    (`coherencia.rango_historico`). Tests en `tests/test_momento_y_bandas_fx.py`.
 13. Servir con el redondeo del formateador (golden `decide` y `hoy`).
 14. Umbral de la banda de tendencia sin ruido de coma flotante; aprobado que los ETF usen la banda
     del motor.
@@ -1124,6 +1136,17 @@ componentes, «igual». Contratos nuevos: `estado` y `vigente` en cada tesis de
 Salud); `aviso_roic` en Multifactor; `aviso` del ROIC en el catálogo de métricas vigilables. Fuera: el informe a fondo no usa el ROIC (no hay aviso que
 poner); la confirmación de unidad solo vale para puntos de métrica en «veces» con la duda (409 si
 no); y la tesis de una idea que no tienes no cambia su aviso.
+
+**Aplicadas 11 y 12, en un worktree y sin commit.** Golden: los 11 componentes, «igual» (el
+de `tesis` pasa el `ahora` que antes ponía el reloj congelado; en `umbrales.py`, las
+mutaciones de `RANGOS_30_ANOS` y `MARGEN_BANDA` sustituyen a la de `BANDAS_POR_USD`).
+Contratos: sin cambios en la API servida (solo la nota de la cartera, si alguna divisa no
+tiene banda); dentro, `fx.BANDAS_POR_USD` desaparece y salen `RANGOS_30_ANOS`,
+`MARGEN_BANDA`, `INICIO_RANGOS`, `banda`, `zona_ciega` y `conocidos_en`;
+`tipo_desde_observaciones` e `inicio_de_ventana` piden `ahora`; `_fx_completo` y
+`tipos_de_cambio`, también; `evaluar_noticia` pide `ahora` (y `obtenido_en`);
+`get_news` acepta `hasta`; `validar` añade la fila `rango_historico:<moneda>`. Fuera: las
+cifras de la tabla no se han contrastado con FRED (sin red; lo hace `validar`, tarea 22).
 
 **Tareas de Victor:** 22, `./start.sh validar` con claves (de ahí sale M11: las canadienses que EDGAR
 no lea dirán «sin datos comparables»); 23, volver a ejecutar el backtest tras el 10; 24, activar los

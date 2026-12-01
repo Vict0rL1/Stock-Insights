@@ -127,10 +127,16 @@ class ServicioFalso:
             # Como el proveedor real: solo los días pedidos hacia atrás. Lo que no
             # trae fecha se deja pasar (no hay con qué filtrarlo) y lo descarta
             # el punto en el tiempo, que es lo que se quiere probar con eso.
+            # Con `hasta`, los días que acaban en ese día, como Finnhub con `to`;
+            # sin él, sin límite por arriba: lo posterior a `ahora` simula una
+            # fuente consultada después, y lo tiene que tirar el punto en el tiempo.
             items = list(self.noticias.get(symbol, []))
             if kw.get("days") is not None:
-                desde = (self.ahora.date() - timedelta(days=kw["days"])).isoformat()
-                items = [n for n in items if not n.get("published_at") or str(n["published_at"])[:10] >= desde]
+                fin = date.fromisoformat(kw["hasta"]) if kw.get("hasta") else self.ahora.date()
+                desde = (fin - timedelta(days=kw["days"])).isoformat()
+                hasta = kw.get("hasta") or "9999"
+                items = [n for n in items
+                         if not n.get("published_at") or desde <= str(n["published_at"])[:10] <= hasta]
             return {"items": items, "source": "finnhub", "as_of": self.ahora.isoformat()}
         if tipo == "earnings_calendar":
             # Como el proveedor real: solo los eventos dentro de la ventana pedida.

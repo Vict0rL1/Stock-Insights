@@ -563,21 +563,22 @@ def _directorio_de_datos() -> Path:
     return Path(settings.database_path).parent
 
 
-def tipos_de_cambio(service: MarketDataService, monedas: set[str]) -> dict[str, dict]:
-    """Tipos de FRED para las monedas que hay en la cartera, y solo esas.
+def tipos_de_cambio(service: MarketDataService, monedas: set[str], ahora: datetime) -> dict[str, dict]:
+    """Tipos de FRED para las monedas que hay en la cartera, y solo esas, en `ahora`.
 
     FRED es gratis y sin límite práctico, y el TTL de `macro` es de 24 h: una
     llamada por divisa y día. El dólar no necesita tipo — es la pata común— y
     las monedas sin serie configurada no se piden.
     """
     salida: dict[str, dict] = {}
-    desde = fx.inicio_de_ventana()
+    desde = fx.inicio_de_ventana(ahora)
     for moneda in sorted(monedas):
         if moneda == fx.BASE or moneda not in fx.SERIES:
             continue
         try:
             payload = service.get("macro", series_id=fx.SERIES[moneda]["serie"], start=desde)
-            salida[moneda] = fx.tipo_desde_observaciones(moneda, payload.get("points") or [])
+            salida[moneda] = fx.tipo_desde_observaciones(moneda, payload.get("points") or [], ahora,
+                                                         payload.get("as_of"))
         except (DataNotFoundError, AllProvidersFailedError, fx.SinTipo) as exc:
             # Sin tipo no se convierte y la posición queda fuera del total, con
             # su motivo. Inventar una paridad sería el error que esto evita.
@@ -1043,7 +1044,7 @@ def get_portfolio(
     # total y con su motivo.
     monedas = {m for p in open_positions if (m := _moneda_segura(p.get("currency")))}
     monedas |= {p["currency"] for p in closed if p.get("currency") and not p.get("sin_convertir")}
-    tipos, series_fx, _ = _fx_completo(service, monedas)
+    tipos, series_fx, _ = _fx_completo(service, monedas, ahora=datetime.now(timezone.utc))
     realizado_base, realizado_fuera = _realizado_en_base(closed, series_fx)
     divisas = fx.convertir_cartera(open_positions, tipos)
     abiertas_por_id = {o["id"]: o for o in open_positions}
@@ -1351,12 +1352,18 @@ def _referencia_del_universo(session: Session) -> tuple[dict | None, int]:
 INICIO_FX_HISTORICO = (min(c["desde"] for c in portfolio_risk.CRISIS) - timedelta(days=31)).isoformat()
 
 
-def _fx_completo(service: MarketDataService, monedas: set[str]) -> tuple[dict, dict, dict]:
-    """UNA descarga larga por divisa, de la que salen el tipo de hoy Y la serie.
+def _fx_completo(service: MarketDataService, monedas: set[str], *, ahora: datetime) -> tuple[dict, dict, dict]:
+    """UNA descarga larga por divisa, de la que salen el tipo de `ahora` Y la serie.
 
-    Devuelve (tipos de hoy, series completas, fallos). Pedir la ventana corta
-    para el tipo actual y la larga para el histórico eran dos llamadas por
+    Devuelve (tipos en `ahora`, series hasta `ahora`, fallos). Pedir la ventana
+    corta para el tipo actual y la larga para el histórico eran dos llamadas por
     divisa para el mismo dato.
+
+    Con `ahora`, el momento del análisis, y solo con lo que ya se conocía
+    entonces (`fx.conocidos_en`): la serie descargada hoy trae los tipos
+    posteriores, y un análisis a una fecha pasada (`contexto_cartera`, el
+    efectivo de Hoy) los tenía delante (decisión de Victor, 30 nov). En vivo,
+    con la serie recién descargada, no quita nada.
     """
     tipos, series, fallos = {}, {}, {}
     desde = INICIO_FX_HISTORICO
@@ -1365,9 +1372,9 @@ def _fx_completo(service: MarketDataService, monedas: set[str]) -> tuple[dict, d
             continue
         try:
             payload = service.get("macro", series_id=fx.SERIES[moneda]["serie"], start=desde)
-            puntos = payload.get("points") or []
+            puntos = fx.conocidos_en(payload.get("points") or [], ahora, payload.get("as_of"))
             series[moneda] = fx.serie_por_usd(moneda, puntos)
-            tipos[moneda] = fx.tipo_desde_observaciones(moneda, puntos)
+            tipos[moneda] = fx.tipo_desde_observaciones(moneda, puntos, ahora, payload.get("as_of"))
         except (DataNotFoundError, AllProvidersFailedError, fx.SinTipo) as exc:
             fallos[moneda] = str(exc)[:200]
             tipos[moneda] = {"por_usd": None, "error": str(exc)[:200]}
@@ -1375,13 +1382,13 @@ def _fx_completo(service: MarketDataService, monedas: set[str]) -> tuple[dict, d
 
 
 def _series_fx(service: MarketDataService, monedas: set[str]) -> tuple[dict, dict]:
-    """Series completas de tipos, para convertir CADA fecha con SU tipo.
+    """Series completas de tipos, hasta hoy, para convertir CADA fecha con SU tipo.
 
     Con el tipo de hoy aplicado a todo el histórico, una depreciación de la
     divisa desaparece del gráfico y lo que movió el cambio parece que lo movió
     la acción.
     """
-    _, series, fallos = _fx_completo(service, monedas)
+    _, series, fallos = _fx_completo(service, monedas, ahora=datetime.now(timezone.utc))
     return series, fallos
 
 
@@ -1493,7 +1500,7 @@ def riesgo_de_cartera(
     # mal. Lo que no se puede convertir queda fuera y se nombra.
     monedas = {m for p in crudas if p["market_value"] and (m := _moneda_segura(p["currency"]))}
     divisas = fx.convertir_cartera(
-        [p for p in crudas if p["market_value"]], tipos_de_cambio(service, monedas)
+        [p for p in crudas if p["market_value"]], tipos_de_cambio(service, monedas, datetime.now(timezone.utc))
     )
     con_precio = [
         {**p, "market_value": p["market_value_base"]}
@@ -1553,7 +1560,8 @@ def riesgo_de_cartera(
     from app.contexto_cartera import convertir_serie
 
     moneda_de = {p["symbol"]: _moneda_segura(p.get("currency")) for p in con_precio}
-    _, series_fx, _ = _fx_completo(service, {m for m in moneda_de.values() if m and m != fx.BASE})
+    _, series_fx, _ = _fx_completo(service, {m for m in moneda_de.values() if m and m != fx.BASE},
+                                   ahora=datetime.now(timezone.utc))
     en_usd: dict[str, list[tuple[date, float]]] = {}
     for symbol, serie in series.items():
         convertida = convertir_serie(serie, moneda_de.get(symbol), series_fx)

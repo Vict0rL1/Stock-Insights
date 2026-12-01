@@ -133,7 +133,7 @@ def efectivo_con_cambio(session: Session, service, ahora: datetime) -> dict:
     from app.routers.portfolio import _fx_completo
 
     monedas = {c.moneda for c in _ultimas_anotaciones(session, ahora)} - {fx.BASE}
-    fx_series = _fx_completo(service, monedas)[1] if monedas else {}
+    fx_series = _fx_completo(service, monedas, ahora=ahora)[1] if monedas else {}
     return efectivo_usd(session, {"fx_series": fx_series}, ahora)
 
 

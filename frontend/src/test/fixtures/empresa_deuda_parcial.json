@@ -4361,7 +4361,7 @@
      }
     ],
     "fallos_de_cambio": {
-     "CAD": "El tipo de CAD sale 0,7299 por dólar y lo esperable está entre 0,9 y 2,2. Eso no es un movimiento de mercado: casi seguro que la serie DEXCAUS está leída del revés. No se convierte nada antes que conv"
+     "CAD": "El tipo de CAD sale 0,7299 por dólar, fuera de su banda de 30 años (0,83–1,78): casi seguro que la serie DEXCAUS está leída del revés (si fuera un movimiento real, se amplía a mano). No se convierte."
     },
     "hasta": "2026-09-11",
     "puntos": [

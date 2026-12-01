@@ -321,11 +321,17 @@ class DecisionCreate(BaseModel):
 def _datos_para_vigilar(
     service: MarketDataService, symbol: str, con_noticias: bool
 ) -> dict:
-    """Lo que hace falta para comprobar los disparadores, sin gastar de más.
+    """Lo que hace falta para comprobar los disparadores AHORA, sin gastar de más.
 
     Los estados financieros son de EDGAR (gratis, cacheados 24 h). Las noticias
     solo se piden si alguna tesis tiene un disparador de ese tipo: pedirlas
     siempre gastaría cuota de Finnhub para nada en la mayoría de los casos.
+
+    Es siempre en vivo, y su momento (`ahora`) es el de después de descargar: el
+    de cuando los datos están en la mano. `thesis_watch` ya no lee el reloj, y
+    este es el único sitio de la vigilancia que lo hace (decisión de Victor,
+    30 nov). Con el del principio de la petición, un titular publicado mientras
+    se descargaba quedaría fuera como «posterior».
     """
     # `noticias` empieza en None: si la descarga falla, el disparador de noticias
     # queda sin comprobar. Con `[]` el fallo se leía como «ningún titular».
@@ -338,18 +344,19 @@ def _datos_para_vigilar(
             datos["crecimiento"] = growth_summary(periodos)
     except (DataNotFoundError, AllProvidersFailedError):
         pass
+    payload = None
     if con_noticias:
         try:
             payload = service.get("news", symbol=symbol, days=DIAS_NOTICIAS)
             datos["noticias"] = payload.get("items") or []
-            # Una copia vieja de la caché no cubre la ventana: se dice, para que
-            # «ningún titular» no cuente como comprobado (revisión de M1).
-            if payload.get("estado") == "viejo":
-                datos["noticias_incompletas"] = copia_vieja(
-                    payload.get("antiguedad_segundos"), datetime.now(timezone.utc)
-                )
+            datos["noticias_obtenidas_en"] = payload.get("as_of")
         except (DataNotFoundError, AllProvidersFailedError):
             pass
+    datos["ahora"] = datetime.now(timezone.utc)
+    # Una copia vieja de la caché no cubre la ventana: se dice, para que
+    # «ningún titular» no cuente como comprobado (revisión de M1).
+    if payload is not None and payload.get("estado") == "viejo":
+        datos["noticias_incompletas"] = copia_vieja(payload.get("antiguedad_segundos"), datos["ahora"])
     return datos
 
 

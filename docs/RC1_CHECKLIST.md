@@ -66,7 +66,8 @@ que está en la segunda mitad de este documento.
 - [x] Reciprocidad: USD→CAD→USD = identidad; CAD/USD = 1/(USD/CAD); cruces no-USD
 - [x] Dirección de cada serie de FRED escrita a mano y comprobada con fixtures
       deterministas (ninguna con valores de mercado reales)
-- [x] Toda serie configurada tiene banda de cordura (lo único que para un NaN de FRED)
+- [x] Toda serie configurada tiene banda de cordura: su rango de 30 años con un 10 % de
+      margen (`fx.RANGOS_30_ANOS`, 30 nov); un NaN lo para `a_por_usd`, con banda o sin ella
 - [x] Moneda desconocida → **fuera del total**, nunca «supongo dólar»
 - [x] Moneda resuelta cotización → instrumento → perfil, y guardada
 - [x] Cada conversión deja traza: par, tipo efectivo, fecha del tipo, serie

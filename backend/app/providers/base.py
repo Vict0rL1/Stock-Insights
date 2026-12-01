@@ -127,8 +127,10 @@ class DataProvider(ABC):
         """-> {series_id, points: [{ts, value|None}]}"""
         raise NotSupportedError(f"{self.name} no ofrece series macro")
 
-    def get_news(self, symbol: str | None, days: int) -> dict:
-        """-> {items: [{headline, summary, url, published_at, source, related}]}"""
+    def get_news(self, symbol: str | None, days: int, hasta: str | None = None) -> dict:
+        """-> {items: [{headline, summary, url, published_at, source, related}]}
+
+        Los `days` que acaban en `hasta` (un día ISO, UTC); sin él, en hoy."""
         raise NotSupportedError(f"{self.name} no ofrece noticias")
 
     def get_earnings_calendar(self, start: str, end: str) -> dict:

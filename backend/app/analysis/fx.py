@@ -30,7 +30,10 @@ Un total parcial que se sabe parcial sirve; uno que se cree completo, no.
 
 from __future__ import annotations
 
+import math
 from datetime import date, timedelta
+
+from app import punto_en_el_tiempo as pit
 from app.formato import fmt_num, plural
 
 # Serie de FRED por divisa, con su dirección explícita.
@@ -75,31 +78,81 @@ SERIES: dict[str, dict] = {
             "titulo": "South Korean Won to One U.S. Dollar"},
 }
 
-# Bandas de cordura, en unidades de la moneda por un dólar. NO son una
-# validación de mercado: son un detector de inversión. Están puestas tan
-# anchas que ningún movimiento real las cruza, y aun así una serie leída del
-# revés las cruza siempre — 1,37 CAD/USD invertido da 0,73, fuera de [0,9; 2,2].
+# Rango de 30 años de cada divisa, en unidades de la moneda por un dólar: el
+# mínimo y el máximo de su serie diaria de FRED (H.10, el cambio de mediodía en
+# Nueva York) de 1996 a 2025 —el euro, desde que existe, en 1999—, redondeados
+# hacia fuera. La fecha de cada extremo, al lado. La tabla vive solo aquí: la
+# banda, el detector de inversión, la coherencia y los tests salen de ella.
 #
-# Donde no hay banda no se comprueba nada: prefiero no tener guarda a tener una
-# que rechace un tipo legítimo por haberla ajustado de memoria.
-BANDAS_POR_USD: dict[str, tuple[float, float]] = {
-    "CAD": (0.9, 2.2),
-    "EUR": (0.5, 1.8),
-    "GBP": (0.4, 1.5),
-    "AUD": (0.8, 2.5),
-    "CHF": (0.5, 2.0),
-    "JPY": (60.0, 400.0),
-    "MXN": (8.0, 60.0),
-    "SEK": (5.0, 20.0),
-    "NOK": (5.0, 20.0),
-    "DKK": (4.0, 12.0),
-    "HKD": (6.0, 9.0),
-    "SGD": (1.0, 2.2),
-    "CNY": (5.0, 10.0),
-    "INR": (40.0, 150.0),
-    "BRL": (1.5, 12.0),
-    "KRW": (700.0, 2500.0),
+# Sustituye a las bandas de antes, puestas a ojo y tan anchas que no veían una
+# inversión cerca de la paridad (decisión de Victor, 30 nov; propuesta del
+# revisor B6). La libra a 0,75 por dólar, leída del revés, da 1,33: dentro de su
+# vieja banda (0,4–1,5) y fuera de esta (0,43–1,03). El euro (0,92 → 1,09) y el
+# franco (0,80 → 1,25) se quedan dentro también con la banda de 30 años, porque
+# en 30 años los dos han estado a un lado y al otro de la paridad: es su
+# `zona_ciega`, dicha, y ahí la dirección la protege solo `SERIES`, escrita a mano.
+#
+# Cifras de FRED tal como las recuerda quien escribió la tabla, sin descargarlas
+# al escribirla (la sesión no tenía red): `coherencia.rango_historico` las
+# compara con la serie real en `./start.sh validar`. Una divisa que salga de su
+# rango y del margen no se convierte (`SinTipo`, con su motivo): si es un
+# movimiento real y no una serie del revés, se amplía AQUÍ, a mano y con la fecha.
+RANGOS_30_ANOS: dict[str, tuple[float, float]] = {
+    "CAD": (0.91, 1.62),        # nov 2007 / ene 2002
+    "EUR": (0.62, 1.21),        # jul 2008 (1,60 USD por euro) / oct 2000 (0,83)
+    "GBP": (0.47, 0.94),        # nov 2007 (2,11 USD por libra) / sep 2022 (1,07)
+    "AUD": (0.90, 2.08),        # jul 2011 (1,10 USD por AUD) / abr 2001 (0,48)
+    "CHF": (0.70, 1.83),        # ago 2011 / oct 2000
+    "JPY": (75.0, 162.0),       # oct 2011 / jul 2024
+    "MXN": (7.2, 25.5),         # 1996 / mar 2020
+    "SEK": (5.8, 11.4),         # abr 2008 / sep 2022
+    "NOK": (4.9, 12.0),         # jul 2008 / mar 2020
+    "DKK": (4.6, 9.1),          # jul 2008 / oct 2000
+    "HKD": (7.69, 7.85),        # 2003 / el lado débil del corredor desde 2005
+    "SGD": (1.19, 1.86),        # jul 2011 / 2001
+    "CNY": (6.0, 8.35),         # ene 2014 / 1996
+    "INR": (34.5, 91.0),        # 1996 / dic 2025
+    "BRL": (0.95, 6.3),         # 1996 / dic 2024
+    "KRW": (760.0, 1970.0),     # 1996 / dic 1997
 }
+# Desde dónde mide la tabla, para pedirle a FRED la misma serie al comprobarla.
+INICIO_RANGOS = "1996-01-01"
+
+# Cuánto se ensancha el rango por cada lado: un 10 % (el suelo, ÷1,1; el techo,
+# ×1,1). Lo bastante para que un extremo nuevo no se rechace al día siguiente,
+# y lo bastante poco para que la libra del revés quede fuera en todo su rango
+# (en su mínimo de 2022, 0,94 por dólar: del revés, 1,06, y el techo es 1,03) y
+# el dólar canadiense a 1,37, del revés (0,73), también (el suelo es 0,83).
+MARGEN_BANDA = 0.10
+
+
+def banda(moneda: str) -> tuple[float, float] | None:
+    """La banda de cordura de una divisa: su rango de 30 años con el margen.
+
+    NO es una validación de mercado: es un detector de inversión. Una divisa sin
+    rango propio no tiene banda y no se comprueba, como antes las que no la
+    tenían, y la nota de la cartera y `./start.sh validar` lo dicen: mejor sin
+    guarda que con una que rechace un tipo legítimo por estar puesta a ojo."""
+    rango = RANGOS_30_ANOS.get(moneda)
+    if rango is None:
+        return None
+    bajo, alto = rango
+    return bajo / (1 + MARGEN_BANDA), alto * (1 + MARGEN_BANDA)
+
+
+def zona_ciega(moneda: str) -> tuple[float, float] | None:
+    """Los tipos cuya inversa también cae en la banda: ahí, una serie leída del
+    revés pasaría el detector. None si no hay ninguno (o no hay banda).
+
+    Es la intersección de la banda con su inversa. El euro y el franco, a sus
+    niveles de 2025, viven dentro de la suya; el dólar canadiense, el
+    australiano y el real solo entraron en sus años cerca de la paridad."""
+    b = banda(moneda)
+    if b is None:
+        return None
+    bajo, alto = max(b[0], 1 / b[1]), min(b[1], 1 / b[0])
+    return (bajo, alto) if bajo <= alto else None
+
 
 BASE = "USD"
 # Un tipo de hace una semana no mueve una decisión de cartera; uno de hace un
@@ -159,23 +212,28 @@ def a_por_usd(moneda: str, valor: float) -> float:
     info = SERIES.get(moneda)
     if info is None:
         raise SinTipo(f"No hay serie de FRED configurada para {moneda}.")
+    # Un NaN pasa por `<= 0` (es False) y antes solo lo paraba la banda: en una
+    # divisa sin banda propia, entraba (decisión de Victor, 30 nov).
+    if not math.isfinite(valor):
+        raise SinTipo(f"Tipo no numérico para {moneda}.")
     if valor <= 0:
         raise SinTipo(f"Tipo no positivo para {moneda}: {fmt_num(valor, 4, ceros=False)}.")
     return valor if info["por_usd"] else 1.0 / valor
 
 
 def comprobar_banda(moneda: str, por_usd: float) -> None:
-    """Detector de inversión. Deja pasar cualquier movimiento real."""
-    banda = BANDAS_POR_USD.get(moneda)
-    if banda is None:
+    """Detector de inversión: fuera de la banda de la divisa (`banda`), `SinTipo`."""
+    b = banda(moneda)
+    if b is None:
         return
-    bajo, alto = banda
+    bajo, alto = b
     if not (bajo <= por_usd <= alto):
         raise SinTipo(
-            f"El tipo de {moneda} sale {fmt_num(por_usd, 4)} por dólar y lo esperable está "
-            f"entre {fmt_num(bajo, 2, ceros=False)} y {fmt_num(alto, 2, ceros=False)}. Eso no es un movimiento de mercado: casi seguro "
-            f"que la serie {SERIES[moneda]['serie']} está leída del revés. No se "
-            "convierte nada antes que convertir mal."
+            # Corto: quien lo enseña lo recorta a 200 caracteres, y lo que importa va primero.
+            f"El tipo de {moneda} sale {fmt_num(por_usd, 4)} por dólar, fuera de su banda de 30 años "
+            f"({fmt_num(bajo, 2, ceros=False)}–{fmt_num(alto, 2, ceros=False)}): casi seguro que la serie "
+            f"{SERIES[moneda]['serie']} está leída del revés (si fuera un movimiento real, se amplía a mano). "
+            "No se convierte."
         )
 
 
@@ -217,16 +275,22 @@ def comprobar_serie(serie_id: str | None, valores: list[float | None]) -> None:
     comprobar_banda(moneda, a_por_usd(moneda, utiles[len(utiles) // 2]))
 
 
-def tipo_desde_observaciones(moneda: str, puntos: list[dict], hoy: date | None = None) -> dict:
-    """La última observación utilizable de una serie de FRED -> tipo por dólar.
+def tipo_desde_observaciones(moneda: str, puntos: list[dict], ahora, obtenido_en=None) -> dict:
+    """La última observación de FRED que ya se conocía en `ahora` -> tipo por dólar.
 
     FRED publica huecos como `.` en días de fiesta, así que se busca hacia atrás
     hasta encontrar un número. Si el más reciente es viejo se usa igual y se
     dice su fecha: un tipo de hace tres días es información; uno sin fecha es un
     número suelto.
+
+    `ahora` es el momento del análisis y `obtenido_en`, cuándo se descargó la
+    serie (`conocidos_en`). Antes se contaba desde `date.today()` y se cogía la
+    última observación de la serie aunque fuera posterior: un análisis a una
+    fecha pasada convertía con el tipo de hoy (decisión de Victor, 30 nov). En
+    vivo, con la serie recién descargada, es la misma observación.
     """
-    hoy = hoy or date.today()
-    for punto in sorted(puntos, key=lambda p: str(p.get("ts") or ""), reverse=True):
+    for punto in sorted(conocidos_en(puntos, ahora, obtenido_en), key=lambda p: str(p.get("ts") or ""),
+                        reverse=True):
         valor = punto.get("value")
         if valor is None:
             continue
@@ -238,20 +302,36 @@ def tipo_desde_observaciones(moneda: str, puntos: list[dict], hoy: date | None =
             continue
         por_usd = a_por_usd(moneda, crudo)
         comprobar_banda(moneda, por_usd)
-        try:
-            fecha = date.fromisoformat(str(punto["ts"])[:10])
-        except (KeyError, TypeError, ValueError):
-            fecha = None
-        antiguedad = (hoy - fecha).days if fecha else None
+        fecha = _fecha_de(punto)
+        antiguedad = pit.antiguedad_dias(fecha, ahora) if fecha else None
         return {
             "moneda": moneda,
             "por_usd": por_usd,
-            "fecha": fecha.isoformat() if fecha else None,
+            "fecha": fecha,
             "dias": antiguedad,
             "fresco": antiguedad is not None and antiguedad <= DIAS_FRESCO,
             "serie": SERIES[moneda]["serie"],
         }
     raise SinTipo(f"La serie {SERIES[moneda]['serie']} no trae ninguna observación con valor.")
+
+
+def _fecha_de(punto: dict) -> str | None:
+    """El día ISO de una observación de FRED; None si no se puede leer."""
+    try:
+        return date.fromisoformat(str(punto["ts"])[:10]).isoformat()
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def conocidos_en(puntos: list[dict], ahora, obtenido_en=None) -> list[dict]:
+    """Las observaciones de una respuesta de FRED que ya se conocían en `ahora`
+    (`punto_en_el_tiempo.en_la_mano`, con `obtenido_en`, la hora de la descarga).
+
+    Para el tipo y para la serie entera de un análisis a una fecha pasada: la
+    serie descargada hoy trae los tipos de después, y quien la leyera para
+    convertir «el último» se llevaba uno del futuro (decisión de Victor, 30
+    nov). En vivo no quita nada: lo que está en la mano se conocía."""
+    return [p for p in puntos if pit.en_la_mano(_fecha_de(p), ahora, obtenido_en) is True]
 
 
 def serie_por_usd(moneda: str, puntos: list[dict]) -> list[tuple[date, float]]:
@@ -273,7 +353,7 @@ def serie_por_usd(moneda: str, puntos: list[dict]) -> list[tuple[date, float]]:
             fecha = date.fromisoformat(str(punto["ts"])[:10])
         except (TypeError, ValueError, KeyError):
             continue
-        if crudo <= 0:
+        if not math.isfinite(crudo) or crudo <= 0:
             continue
         por_usd = a_por_usd(moneda, crudo)
         salida.append((fecha, por_usd))
@@ -449,6 +529,14 @@ def _nota(
             f"Tipos con más de {DIAS_FRESCO} días: {', '.join(viejos)}. FRED publica "
             "con retraso y no publica fines de semana."
         )
+    # Una divisa sin rango propio se convierte como antes, sin detector de
+    # inversión, y se dice (decisión de Victor, 30 nov).
+    sin_banda = [m for m in tipos if m in monedas and m != base and tipos[m].get("por_usd") and banda(m) is None]
+    if sin_banda:
+        partes.append(
+            f"Sin banda de cordura para {', '.join(sorted(sin_banda))}: no se comprueba que su serie no "
+            "esté leída del revés; su dirección es solo la escrita a mano para su serie."
+        )
     if sin_convertir:
         nombres = ", ".join(str(s.get("symbol")) for s in sin_convertir[:5])
         partes.append(
@@ -459,10 +547,14 @@ def _nota(
     return " ".join(partes)
 
 
-def inicio_de_ventana(hoy: date | None = None, dias: int = 30) -> str:
-    """Desde cuándo pedirle observaciones a FRED.
+def inicio_de_ventana(ahora, dias: int = 30) -> str:
+    """Desde cuándo pedirle observaciones a FRED: `dias` antes del día (UTC) de `ahora`.
 
     Un mes cubre de sobra puentes, fiestas y el retraso de publicación, y sigue
-    siendo una respuesta pequeña.
+    siendo una respuesta pequeña. Antes se contaba desde `date.today()`, el día
+    de la máquina y no el del análisis (decisión de Victor, 30 nov).
     """
-    return ((hoy or date.today()) - timedelta(days=dias)).isoformat()
+    dia = pit.dia_utc(ahora)
+    if dia is None:
+        raise ValueError("inicio_de_ventana necesita el momento del análisis")
+    return (dia - timedelta(days=dias)).isoformat()

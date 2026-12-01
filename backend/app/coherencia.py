@@ -22,7 +22,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 
 from app import datos
-from app.formato import fmt_num, fmt_pct, plural
+from app.formato import fmt_fecha, fmt_num, fmt_pct, plural
 
 PASS, FAIL, UNKNOWN = "PASS", "FAIL", "UNKNOWN"
 
@@ -185,15 +185,58 @@ def tipo_de_cambio(moneda: str, tipo: dict | None) -> list[dict]:
     if datos.numero(tipo.get("por_usd")) is None:
         return [_fila(nombre, None, FAIL, tipo.get("error") or "la serie no dio ningún tipo utilizable")]
     por_usd = tipo["por_usd"]
-    banda = fx.BANDAS_POR_USD.get(moneda)
+    banda = fx.banda(moneda)
     if banda and not banda[0] <= por_usd <= banda[1]:
         return [_fila(nombre, None, FAIL, f"{fmt_num(por_usd, 4, ceros=False)} {moneda}/USD fuera de "
                                          f"{fmt_num(banda[0], 2, ceros=False)}–{fmt_num(banda[1], 2, ceros=False)}: ¿serie invertida?")]
     if not tipo.get("fresco"):
         return [_fila(nombre, None, FAIL, f"{fmt_num(por_usd, 4, ceros=False)} {moneda}/USD del {tipo.get('fecha')}: "
                                          f"más de {fx.DIAS_FRESCO} días")]
+    # En la zona ciega, del revés también cabría en la banda: el PASS no prueba
+    # la dirección, y se dice (decisión de Victor, 30 nov).
+    ciega = fx.zona_ciega(moneda)
+    aviso = (f"; en la zona ciega de su banda ({fmt_num(ciega[0], 2, ceros=False)}–"
+             f"{fmt_num(ciega[1], 2, ceros=False)}): leída del revés también cabría, así que la banda no "
+             "prueba la dirección" if ciega and ciega[0] <= por_usd <= ciega[1] else "")
     return [_fila(nombre, None, PASS, f"{fmt_num(por_usd, 4, ceros=False)} {moneda}/USD del {tipo.get('fecha')} ({tipo.get('serie')})"
-                  + ("" if banda else "; sin banda de cordura para esta moneda"))]
+                  + ("" if banda else "; sin banda de cordura para esta moneda") + aviso)]
+
+
+def rango_historico(moneda: str, puntos: list[dict] | None, fallo: str | None = None) -> list[dict]:
+    """La serie larga de FRED de una divisa, dentro del rango de 30 años que dice
+    `fx.RANGOS_30_ANOS`.
+
+    La tabla se escribió sin descargar la serie (decisión de Victor, 30 nov): aquí
+    se comprueba con la de verdad. Un extremo real fuera de la tabla es un FAIL
+    aunque la banda, con su margen, todavía lo cubra: la tabla dice ser el rango y
+    no lo es. Se compara lo que la serie trae, desde `fx.INICIO_RANGOS`."""
+    from app.analysis import fx
+
+    nombre = f"rango_historico:{moneda}"
+    rango = fx.RANGOS_30_ANOS.get(moneda)
+    if moneda not in fx.SERIES:
+        return [_fila(nombre, None, UNKNOWN, "moneda sin serie de FRED configurada")]
+    if rango is None:
+        return [_fila(nombre, None, UNKNOWN, "sin rango propio en la tabla: su tipo no pasa el detector de inversión")]
+    if puntos is None:
+        return [_fila(nombre, None, UNKNOWN, f"sin la serie larga de FRED: {fallo or 'no se pidió'}")]
+    serie = []
+    for p in puntos:
+        try:
+            serie.append((fx.a_por_usd(moneda, float(p["value"])), str(p["ts"])[:10]))
+        except (KeyError, TypeError, ValueError, fx.SinTipo):
+            continue
+    if not serie:
+        return [_fila(nombre, None, UNKNOWN, "la serie larga no trae ningún valor")]
+    (minimo, f_min), (maximo, f_max) = min(serie), max(serie)
+    bajo, alto = rango
+    leido = (f"la serie de {fx.SERIES[moneda]['serie']} va de {fmt_num(minimo, 4, ceros=False)} "
+             f"({fmt_fecha(f_min)}) a {fmt_num(maximo, 4, ceros=False)} ({fmt_fecha(f_max)}) {moneda}/USD")
+    tabla = f"{fmt_num(bajo, 2, ceros=False)}–{fmt_num(alto, 2, ceros=False)}"
+    if minimo < bajo or maximo > alto:
+        return [_fila(nombre, None, FAIL, f"{leido}, fuera del rango de la tabla ({tabla}): corrige "
+                                          "`fx.RANGOS_30_ANOS` con estos extremos")]
+    return [_fila(nombre, None, PASS, f"{leido}, dentro del rango de la tabla ({tabla})")]
 
 
 # --- 5. Cotización frente al último cierre --------------------------------------------

@@ -235,12 +235,17 @@ UMBRALES: dict[str, list[tuple[object, str]]] = {
     "app.analysis.portfolio_risk.SESIONES_ANO": [(504, "riesgo_cartera")],
     "app.analysis.portfolio_risk.UMBRAL_CLUSTER_CORRELACION": [(1.4, "riesgo_cartera")],
     "app.analysis.portfolio_risk.UMBRAL_BETA_ALTA": [(0.65, "riesgo_cartera")],
-    "app.analysis.fx.BANDAS_POR_USD": [({"CAD": (1.8, 4.4), "EUR": (1.0, 3.6), "GBP": (0.8, 3.0), "AUD": (1.6, 5.0),
-                                         "CHF": (1.0, 4.0), "JPY": (120.0, 800.0), "MXN": (16.0, 120.0),
-                                         "SEK": (10.0, 40.0), "NOK": (10.0, 40.0), "DKK": (8.0, 24.0),
-                                         "HKD": (12.0, 18.0), "SGD": (2.0, 4.4), "CNY": (10.0, 20.0),
-                                         "INR": (80.0, 300.0), "BRL": (3.0, 24.0), "KRW": (1400.0, 5000.0)},
-                                        "analisis")],
+    # El rango de 30 años doblado: el CAD a 1,37 queda fuera (por debajo de 1,82/1,1)
+    # y la posición en CAD del caso `cad_en_usd` sale de los pesos.
+    "app.analysis.fx.RANGOS_30_ANOS": [({"CAD": (1.82, 3.24), "EUR": (1.24, 2.42), "GBP": (0.94, 1.88),
+                                         "AUD": (1.8, 4.16), "CHF": (1.4, 3.66), "JPY": (150.0, 324.0),
+                                         "MXN": (14.4, 51.0), "SEK": (11.6, 22.8), "NOK": (9.8, 24.0),
+                                         "DKK": (9.2, 18.2), "HKD": (15.38, 15.7), "SGD": (2.38, 3.72),
+                                         "CNY": (12.0, 16.7), "INR": (69.0, 182.0), "BRL": (1.9, 12.6),
+                                         "KRW": (1520.0, 3940.0)}, "analisis")],
+    # Con un 30 % de margen, el suelo del CAD baja a 0,70 y la serie del revés
+    # (0,73) del caso `fx_invertido` pasa el detector.
+    "app.analysis.fx.MARGEN_BANDA": [(0.3, "analisis")],
     "app.analysis.rule_backtest.COMISION_PCT": [(0.2, "analisis")],
     "app.analysis.rule_backtest.HORQUILLA_PCT": [(0.06, "analisis")],
     "app.analysis.rule_backtest.DESLIZAMIENTO_PCT": [(0.04, "analisis")],
