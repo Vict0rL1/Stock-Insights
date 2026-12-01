@@ -2585,7 +2585,19 @@
      "desfavorable": -0.35,
      "favorable": 0.35
     },
-    "unavailable": []
+    "unavailable": [],
+    "validacion_reglas": {
+     "clase": "accion",
+     "como_ejecutar": "cd backend && .venv/bin/python scripts/run_rule_backtest.py",
+     "confianza": "sin_calibrar",
+     "diferencias": [],
+     "frase": "Las reglas son razonables pero aún no están validadas contra histórico — ejecuta el backtest en Señales para saber si han funcionado.",
+     "guardado_en": null,
+     "medido": null,
+     "n_operaciones": null,
+     "version_metodo": 2,
+     "vigente": null
+    }
    },
    "status": 200
   },
@@ -5122,7 +5134,19 @@
      "desfavorable": -0.35,
      "favorable": 0.35
     },
-    "unavailable": []
+    "unavailable": [],
+    "validacion_reglas": {
+     "clase": "accion",
+     "como_ejecutar": "cd backend && .venv/bin/python scripts/run_rule_backtest.py",
+     "confianza": "sin_calibrar",
+     "diferencias": [],
+     "frase": "Las reglas son razonables pero aún no están validadas contra histórico — ejecuta el backtest en Señales para saber si han funcionado.",
+     "guardado_en": null,
+     "medido": null,
+     "n_operaciones": null,
+     "version_metodo": 2,
+     "vigente": null
+    }
    },
    "status": 200
   },
@@ -7662,7 +7686,19 @@
      "desfavorable": -0.35,
      "favorable": 0.35
     },
-    "unavailable": []
+    "unavailable": [],
+    "validacion_reglas": {
+     "clase": "accion",
+     "como_ejecutar": "cd backend && .venv/bin/python scripts/run_rule_backtest.py",
+     "confianza": "sin_calibrar",
+     "diferencias": [],
+     "frase": "Las reglas son razonables pero aún no están validadas contra histórico — ejecuta el backtest en Señales para saber si han funcionado.",
+     "guardado_en": null,
+     "medido": null,
+     "n_operaciones": null,
+     "version_metodo": 2,
+     "vigente": null
+    }
    },
    "status": 200
   },

@@ -129,6 +129,11 @@ que está en la segunda mitad de este documento.
 - [x] El veredicto dice «NO SUPERA AL BASELINE» cuando no lo supera
 - [x] Los backtests guardados antes del RC1 (calculados mirando el holdout) ya no
       validan decisiones; solo cuenta uno guardado con su partición
+- [x] Ni uno medido con la regla anterior (sin `version_metodo`: z-score global,
+      «precio > media» o la volatilidad vieja): «sin calibrar» con su motivo, sin
+      borrar la fila (decisión 10 de Victor, 30 nov)
+- [x] El backtest puntúa dentro de cada sector con la misma función que la lista
+      del día (`factors.puntuar_sector`, M10)
 
 ### Registro de decisiones y forward testing
 - [x] Cada lista diaria congela lo accionable con la señal entera (solo la que
@@ -183,8 +188,10 @@ registro fiel de datos mal leídos.
       un capex no encontrado deja la valoración en 422 en vez de inflarla.
 - [ ] **Un DCF a mano** una vez, para ver el número salir en pantalla y cuadrar.
 - [ ] **Ejecutar el backtest de reglas con datos reales** y leer el veredicto:
-      `python scripts/run_rule_backtest.py --hipotesis "..." --anos 8`. Este
-      entorno no pudo; nadie sabe todavía si el sistema bate a no hacer nada.
+      `python scripts/run_rule_backtest.py --hipotesis "..." --anos 8` (mejor con
+      `--n 110`: 10 por sector). Este entorno no pudo; nadie sabe todavía si el
+      sistema bate a no hacer nada. Desde la decisión 10 (30 nov), los guardados
+      antes ya no calibran: hay que volver a ejecutarlo.
 - [ ] **Migrar TU base real.** La primera vez que arranques esta versión, la app
       migrará `backend/data/app.db`. Haz antes una copia del fichero. Si la
       migración 0002 se niega por posiciones con cantidad ≤ 0 o coste < 0, te

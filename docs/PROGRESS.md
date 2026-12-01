@@ -205,7 +205,7 @@ Lo que encontraron y adónde va:
 | M7 | Las líneas de cron del README usan `/usr/bin/python3` (sin las dependencias del `.venv`: fallarían al importar) y dicen «horas en UTC» (cron usa la hora local) | corregir el README |
 | M8 | README desfasado: sección «Tests» sin lint/Vitest/ruff, «ocho condiciones» del motor (faltan la banda de tendencia, resultados próximos, precio viejo, datos mínimos), yfinance como «solo respaldo» (es la única fuente de momentum, opciones, histórico largo y ETF), TTL del histórico (6 h, no 15 min), holdout fijo | 4.3 o antes |
 | M9 | TODO.md sin tocar desde el 30-sep: casillas parcialmente hechas (ajuste por sector, eventos de noticias, riesgos cualitativos), errores (catalizadores sin eventos, tres juegos de WACC, migraciones 0001-0006) | actualizar con 4.3 |
-| M10 | El backtest de reglas puntúa con un z-score global; Hoy, dentro de cada sector: el veredicto que enseña Hoy sale de otro sistema | para Victor |
+| M10 | El backtest de reglas puntúa con un z-score global; Hoy, dentro de cada sector: el veredicto que enseña Hoy sale de otro sistema | hecho con la decisión 10 de Victor (30 nov): `factors.puntuar_sector`, la misma para los dos |
 | M11 | El parser de EDGAR no lee 40-F, IFRS ni CAD: las canadienses del universo no tienen «los mismos datos que una estadounidense» (sin comprobar con datos reales) | para Victor (`./start.sh validar`) |
 | M12 | `requirements.txt` solo con `>=`, sin lock: la CI instala lo último en cada push; `anthropic>=0.60` se queda corto para lo que usa el proveedor (`fallbacks`, `output_format`, `thinking`) y un SDK viejo fallaría con un 500 | 4.5 o suelto |
 | M13 | `ubuntu-latest` pasa a Ubuntu 26 el 19-oct-2026; las acciones `@v4/@v5` corren en Node 20, obsoleto | vigilar el CI |
@@ -1093,7 +1093,17 @@ pequeños; un cambio de golden aprobado aquí se regenera en su PR con este vist
    partes. **Hecho**: `aplica: false` y `no_aplica` en el informe y en Salud; `aviso_roic` en
    Multifactor y el aviso en los puntos de tesis de ROIC.
 10. Backtests guardados con la regla o la volatilidad viejas: invalidados («sin calibrar») hasta
-    volver a ejecutarlos; el backtest puntúa por sector, como la lista del día (M10).
+    volver a ejecutarlos; el backtest puntúa por sector, como la lista del día (M10). — **Hecho**:
+    cada resultado guarda `version_metodo` (2) con la banda, el umbral, el filtro y los números
+    del stop y del objetivo de su clase (`rule_backtest.marca_del_metodo`; mover `TOPES_STOP`,
+    `STOP_VOLATILIDADES`, `CIERRES_VOL` o `RATIO_OBJETIVO` invalida lo medido con los de antes),
+    y al leerlo `rule_backtest.vigencia` exige los de ahora;
+    uno de otro método llega sin sus cifras (`leer_guardado`: ni `fiable`, ni esperanza, ni
+    escenarios), con sus `diferencias` y lo que dijo entonces (`medido`). Ninguna fila se borra.
+    La volatilidad vieja no dejó huella en lo guardado: solo la fecha (antes del 6 nov 20:30 UTC,
+    commit 79a2f2d) lo prueba, y solo hacia atrás; por eso el criterio es la versión. El backtest y
+    la lista llaman a `factors.puntuar_sector` (z-score dentro del sector y `MIN_SECTOR_SIZE`), con
+    el sector del mercado (`markets.sectores_de`, `--mercado`) y los pares con datos en cada fecha.
 
 **Correcciones técnicas:**
 11. Tipo de cambio y noticias con el momento del análisis, no la hora real. — **Hecho**: el
@@ -1220,6 +1230,29 @@ tamaño de la lista corta, la banda en `thresholds` de `/api/signals/today`, `mo
 `/api/stocks/{s}/valuation/defaults` y en el payload de `financials` de EDGAR; los niveles servidos
 cambian un céntimo en los empates. Tests en `tests/test_decisiones_30_nov_cifras.py` y en el
 frontend (`avisos`, `TodayPage`), todos fallan sin su cambio.
+
+**Aplicada el 1 dic (10), en un worktree y sin commit.** Golden: los 11 componentes, «igual»
+(el golden de `decide` pasa `reglas` sin `vigente`, y el juicio se hace al leer lo guardado; la
+nueva constante `VERSION_METODO` va a `EXENTOS`, cubierta por `tests/test_backtest_vigente.py`).
+Fixtures del frontend reexportadas: `hoy_completo` y `hoy_sin_candidatas` ganan `validacion_reglas`.
+Contratos: `GET /api/signals/rule-backtest/estado?clase=` (nuevo); `validacion_reglas` en
+`/api/signals/today`, y la confianza, los escenarios y el pie de cada fila leídos en cada visita
+(`_con_las_reglas_de_ahora`), también en la lista servida de la caché; en `POST
+/api/signals/rule-backtest`, `mercado` en la petición (por defecto `us_sp500`; 404 si no existe)
+y, en la respuesta y lo guardado, `version_metodo`, `stop`, `puntuacion` (`sectores`,
+`sin_sector`, `nota`), `mercado`, `sector` en cada operación y `descartes.sin_sector` /
+`sector_pequeno` (el objetivo simulado es `RATIO_OBJETIVO`, hoy el mismo 2); lo
+que devuelve `_stored_rule_backtest` lleva `vigente` y `guardado_en`; `confianza.evaluar` acepta
+`reglas`; el script acepta `--mercado`. Pantalla: panel «¿Están validadas las reglas?» en
+Herramientas avanzadas › Señales (motivo, diferencias y la orden), la fila de Explorar con el
+porqué y el enlace, el factor «Reglas validadas con histórico» de la confianza de la ficha, el
+resultado del botón con sus sectores, y el universo por defecto del botón con tres empresas de
+cada sector. Fuera: el backtest del modelo (`run_walk_forward`, la
+calibración de probabilidades) sigue con el z-score global; los pares del backtest son los de su
+universo y no el sector entero del índice; el sector es el de hoy; y el momentum y los
+fundamentales del backtest siguen saliendo de sus fuentes point-in-time, no de las de la lista.
+Tarea 23 de Victor: volver a ejecutar el backtest (`scripts/run_rule_backtest.py`), mejor con
+`--n 110` (10 por sector).
 
 **Aplicadas el 1 dic (16 y 18 en pantalla), con el visto bueno de Victor del 1 dic al golden que
 estaba detenido, en un worktree y sin commit.** Golden, una decisión cada vez:

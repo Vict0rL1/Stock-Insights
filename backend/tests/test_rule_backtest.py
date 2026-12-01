@@ -106,7 +106,9 @@ def test_la_salida_usa_el_cierre_real_no_el_precio_del_stop():
 
 
 def _universo_sintetico(n=12, sube=True):
-    """Empresas con fundamentales publicados y una tendencia clara.
+    """Empresas con fundamentales publicados y una tendencia clara, todas del
+    mismo sector: se puntúan dentro de su sector, como en la lista del día
+    (M10), y con uno solo la comparación es la de antes.
 
     La dispersión importa: con fundamentales casi idénticos ningún z-score
     llega al umbral y el backtest no abriría ni una operación, que es un
@@ -134,6 +136,7 @@ def _universo_sintetico(n=12, sube=True):
                 {"ts": (date(2020, 1, 1) + timedelta(days=t)).isoformat(), "close": p}
                 for t, p in enumerate(precios)
             ],
+            "sector": "Sintético",
         }
     return universo
 
@@ -262,6 +265,9 @@ def test_el_endpoint_valida_reglas_y_lo_deja_guardado(session_factory, monkeypat
         return None
 
     monkeypatch.setattr(S, "_safe_get", fake_get)
+    # El sector de cada una, como lo daría el archivo del mercado: sin él no se
+    # puntuaría ninguna (M10).
+    monkeypatch.setattr(S, "sectores_de", lambda mercado: {s: "Sintético" for s in universo})
 
     def override_session():
         session = session_factory()
@@ -353,7 +359,7 @@ def test_sin_operaciones_de_un_lado_no_hay_media_de_ese_lado():
         {"ganadora": False, "neto_pct": -3.0 - i, "entrada_fecha": f"2024-0{i + 1}-01", "motivo": "stop"}
         for i in range(5)
     ]
-    r = _resumen(perdedoras, [0.5] * 5, {}, 0.1, True, 0.35)
+    r = _resumen(perdedoras, [0.5] * 5, {}, 0.1)
     assert r["media_ganadora_pct"] is None
     assert r["media_perdedora_pct"] == -5.0
 

@@ -37,11 +37,31 @@ const REGLAS = {
   veredicto: 'Muestra corta para concluir.',
 }
 
-function servir(universos: { status: number; json: unknown }, reglas: object = REGLAS) {
+// Lo que sirve `/api/signals/rule-backtest/estado` sin ningún backtest guardado.
+const SIN_BACKTEST = {
+  clase: 'accion',
+  confianza: 'sin_calibrar',
+  vigente: null,
+  frase: 'Las reglas son razonables pero aún no están validadas contra histórico — ejecuta el backtest en Señales para saber si han funcionado.',
+  diferencias: [],
+  guardado_en: null,
+  n_operaciones: null,
+  medido: null,
+  version_metodo: 2,
+  como_ejecutar: 'cd backend && .venv/bin/python scripts/run_rule_backtest.py',
+}
+
+function servir(
+  universos: { status: number; json: unknown },
+  reglas: object = REGLAS,
+  estado: { status: number; json: unknown } = { status: 200, json: SIN_BACKTEST },
+) {
   vi.stubGlobal('fetch', vi.fn(async (e: RequestInfo | URL) => {
     const url = typeof e === 'string' ? e : e instanceof URL ? e.pathname + e.search : e.url
     if (url === '/api/signals/universes') return new Response(JSON.stringify(universos.json), { status: universos.status })
     if (url === '/api/signals/rule-backtest') return new Response(JSON.stringify(reglas), { status: 200 })
+    if (url === '/api/signals/rule-backtest/estado?clase=accion')
+      return new Response(JSON.stringify(estado.json), { status: estado.status })
     return new Response(JSON.stringify({ detail: 'sin datos en el test' }), { status: 503 })
   }))
 }
@@ -115,6 +135,8 @@ describe('Señales', () => {
       return fetchBase(e, init)
     })
     render(<MemoryRouter><SignalsPage /></MemoryRouter>)
+    // El estado de las reglas, cargado: mientras carga también es un `status`.
+    await screen.findByText(/^Ahora:/)
     fireEvent.click(screen.getByRole('button', { name: 'Universo propio' }))
     const quince = Array.from({ length: 15 }, (_, i) => `S${i + 1}`)
     // Los repetidos, al principio: con el recorte de antes ocupaban dos de los quince.
@@ -128,5 +150,61 @@ describe('Señales', () => {
     // Con quince o menos, sin aviso.
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'KO, ko, PEP, MSFT' } })
     expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('un backtest guardado con la regla anterior: «sin calibrar», por qué y cómo volver a ejecutarlo', async () => {
+    // Decisión de Victor (30 nov): seguía dando «calibrada»; ahora no calibra,
+    // la fila no se borra y la pantalla lo explica.
+    servir({ status: 200, json: { universes: [], note: '' } }, REGLAS, {
+      status: 200,
+      json: {
+        ...SIN_BACKTEST,
+        vigente: false,
+        guardado_en: '2026-10-28T09:00:00+00:00',
+        diferencias: [
+          'puntuaba cada empresa contra todo el universo, no dentro de su sector como la lista del día',
+          'medía el stop con su propia volatilidad, no con la del motor',
+        ],
+        medido: { confianza: 'calibrada', n_operaciones: 120, fiable: true, esperanza_pct: 1.4, ventaja_pct: 0.6 },
+        frase: 'Las reglas están sin calibrar: el último backtest guardado, del 28 oct 2026, se midió con la regla anterior.',
+      },
+    })
+    const { container } = render(<MemoryRouter><SignalsPage /></MemoryRouter>)
+    expect(await screen.findByText('Ahora: sin calibrar.')).toBeInTheDocument()
+    expect(container.textContent).toContain('se midió con la regla anterior')
+    expect(container.textContent).toContain('El backtest guardado el 28 oct 2026 se midió con otras reglas')
+    expect(screen.getByText(/no dentro de su sector como la lista del día/)).toBeInTheDocument()
+    expect(screen.getByText(/su propia volatilidad/)).toBeInTheDocument()
+    expect(container.textContent).toContain('No se borra')
+    expect(screen.getByText(/^Cómo volver a ejecutarlo/)).toBeInTheDocument()
+    expect(screen.getByText('cd backend && .venv/bin/python scripts/run_rule_backtest.py')).toBeInTheDocument()
+    // Sin el verde de una calibración que ya no vale.
+    expect(screen.getByText('Ahora: sin calibrar.').parentElement!.className).not.toMatch(/emerald/)
+  })
+
+  it('si el estado de las reglas no llega, se dice con «Reintentar» (no se supone ninguno)', async () => {
+    servir({ status: 200, json: { universes: [], note: '' } }, REGLAS, { status: 502, json: { detail: 'sin base' } })
+    render(<MemoryRouter><SignalsPage /></MemoryRouter>)
+    expect(await screen.findByText(/No se pudo cargar el estado del backtest de reglas/)).toBeInTheDocument()
+    expect(screen.queryByText(/^Ahora:/)).toBeNull()
+  })
+
+  it('el resultado del botón dice que puntúa por sector y cuáles no tienen sector', async () => {
+    servir({ status: 200, json: { universes: [], note: '' } }, {
+      ...REGLAS,
+      mercado: { key: 'us_sp500', name: 'EE. UU. — S&P 500' },
+      puntuacion: {
+        metodo: 'por_sector',
+        sectores: { Financials: 3, 'Information Technology': 3 },
+        sin_sector: ['ZZZZ'],
+        nota: 'Cada empresa se puntúa contra las de su sector.',
+      },
+    })
+    const { container } = render(<MemoryRouter><SignalsPage /></MemoryRouter>)
+    fireEvent.click(screen.getByRole('button', { name: 'Universo propio' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Validar reglas (comprar/vender)' }))
+    expect(await screen.findByText('Puntuación por sector, como la lista del día')).toBeInTheDocument()
+    expect(container.textContent).toContain('Financials 3 · Information Technology 3')
+    expect(container.textContent).toContain('Sin sector en ese mercado, no se puntúa: ZZZZ')
   })
 })

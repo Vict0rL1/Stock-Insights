@@ -994,6 +994,38 @@ export interface TodayResponse {
   /** Si esta lista dejó registrada la decisión del día (`signals._today`). Ausente
    *  en una respuesta antigua. */
   instantaneas?: InstantaneasDeLista
+  /** Qué se puede decir de las reglas y por qué, leído en cada visita como la
+   *  confianza de cada fila (decisión de Victor, 30 nov). Ausente en una
+   *  respuesta antigua. */
+  validacion_reglas?: EstadoReglas
+}
+
+/** El backtest de reglas que vale hoy, dicho (`rule_backtest.estado_de_las_reglas`):
+ *  lo sirven `/api/signals/rule-backtest/estado` (Señales) y la lista del día. */
+export interface EstadoReglas {
+  clase: string
+  /** La de las filas (`decision._confianza`). */
+  confianza: 'calibrada' | 'refutada' | 'sin_calibrar'
+  /** `false`: el último guardado se midió con la regla anterior y ya no calibra;
+   *  `null`: no hay ninguno guardado de esta clase. */
+  vigente: boolean | null
+  /** Por qué, en una frase (la misma del pie de la lista). */
+  frase: string
+  /** En qué se diferenciaba la regla con que se midió, si no es la de ahora. */
+  diferencias: string[]
+  guardado_en: string | null
+  n_operaciones: number | null
+  /** Lo que dijo con aquellas reglas (solo con `vigente: false`). */
+  medido: {
+    confianza: 'calibrada' | 'refutada' | 'sin_calibrar'
+    n_operaciones: number | null
+    fiable: boolean | null
+    esperanza_pct: number | null
+    ventaja_pct: number | null
+  } | null
+  version_metodo: number
+  /** La orden que lo vuelve a ejecutar (README, «El backtest de reglas»). */
+  como_ejecutar: string
 }
 
 /** Lo que se congeló de la lista al calcularla (`snapshots.congelar_lista_diaria`).
@@ -1349,6 +1381,17 @@ export interface RuleBacktestResponse {
   nota?: string
   universo: string[]
   sin_datos: string[]
+  /** Con qué se midió (M10): dentro de cada sector, como la lista del día. */
+  version_metodo?: number
+  puntuacion?: {
+    metodo: 'por_sector'
+    /** Cuántas del universo hay en cada sector. */
+    sectores: Record<string, number>
+    /** Las que no están en el mercado: sin sector, no se puntúan. */
+    sin_sector: string[]
+    nota: string
+  }
+  mercado?: { key: string; name: string }
   /** Percentiles y forma del resultado. Se servía y la pantalla no lo usaba. */
   distribucion?: {
     n: number

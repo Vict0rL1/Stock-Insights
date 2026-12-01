@@ -9,11 +9,18 @@ Guarda el resultado igual que el endpoint, así que al terminar la vista **Hoy**
 deja de decir «sin validar» y pasa a decir si las reglas están **calibradas** o
 **refutadas**.
 
+Cada empresa se puntúa dentro de su sector, el de la lista del día de su mercado
+(M10, decisión de Victor, 30 nov): con `--simbolos`, las que no están en
+`--mercado` no tienen sector y no se puntúan. Un backtest guardado antes de eso
+(o con «precio > media», o con la volatilidad anterior) ya no calibra nada: la
+app dice «sin calibrar» y por qué hasta que se vuelve a ejecutar este script.
+
     cd backend
     .venv/bin/python scripts/run_rule_backtest.py                # 40 grandes del S&P 500
-    .venv/bin/python scripts/run_rule_backtest.py --n 60 --anos 8
+    .venv/bin/python scripts/run_rule_backtest.py --n 110 --anos 8  # 10 por sector
     .venv/bin/python scripts/run_rule_backtest.py --sin-divisa   # sin coste CAD→USD
-    .venv/bin/python scripts/run_rule_backtest.py --simbolos AAPL,MSFT,JNJ,KO
+    .venv/bin/python scripts/run_rule_backtest.py --simbolos AAPL,MSFT,NVDA,JNJ,PFE,MRK
+    .venv/bin/python scripts/run_rule_backtest.py --mercado nasdaq --n 60
 
 Coste de API: los estados financieros salen de EDGAR (gratis) y el histórico de
 precios de Twelve Data o yfinance. Todo queda cacheado 24 h, así que repetirlo
@@ -30,7 +37,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from app.analysis.markets import load_market  # noqa: E402
+from app.analysis.markets import MARKETS, load_market, sectores_de  # noqa: E402
 from app.analysis.baselines import comparar  # noqa: E402
 from app.analysis.experiments import (  # noqa: E402
     HoldoutBloqueado,
@@ -61,13 +68,16 @@ def _safe(service, tipo, **kwargs):
         return None
 
 
-def _universo_por_defecto(n: int) -> list[str]:
-    """Las primeras `n` del S&P 500, repartidas entre sectores.
+def _universo_por_defecto(n: int, mercado: str = "us_sp500") -> list[str]:
+    """Las primeras `n` del mercado, repartidas entre sectores.
 
     Se toman alternando sectores en vez de las primeras alfabéticamente: un
     backtest sobre 40 empresas del mismo sector mide ese sector, no las reglas.
+    Y como cada una se puntúa dentro de su sector (M10), alternar es también lo
+    que da a cada sector el máximo de pares: con 40 y once sectores, 3 o 4; con
+    110, 10. Con menos de 3 con datos en una fecha, el sector queda fuera.
     """
-    sectores = load_market("us_sp500")["sectors"]
+    sectores = load_market(mercado)["sectors"]
     listas = [list(v) for v in sectores.values()]
     salida: list[str] = []
     i = 0
@@ -84,6 +94,12 @@ def main() -> int:
     p.add_argument("--n", type=int, default=40, help="cuántas empresas (por defecto 40)")
     p.add_argument("--anos", type=int, default=6, help="años de histórico (por defecto 6)")
     p.add_argument("--simbolos", help="lista propia separada por comas")
+    p.add_argument(
+        "--mercado",
+        default="us_sp500",
+        choices=[k for k in MARKETS if k != "cripto"],
+        help="el mercado cuyos sectores puntúan, como su lista del día (por defecto us_sp500)",
+    )
     p.add_argument(
         "--cripto",
         action="store_true",
@@ -117,14 +133,20 @@ def main() -> int:
     Base.metadata.create_all(engine)
     service = get_service()
 
+    mercado = "cripto" if args.cripto else args.mercado
     if args.cripto:
         simbolos = [c["symbol"] for c in load_market("cripto")["companies"]]
     elif args.simbolos:
         simbolos = [s.strip().upper() for s in args.simbolos.split(",") if s.strip()]
     else:
-        simbolos = _universo_por_defecto(args.n)
+        simbolos = _universo_por_defecto(args.n, mercado)
     solo_momentum = args.cripto
     clase = "cripto" if args.cripto else "accion"
+    # El sector de la lista del día de ese mercado: el backtest puntúa igual (M10).
+    sector_de = sectores_de(mercado)
+    fuera_del_mercado = [s for s in simbolos if s not in sector_de]
+    if fuera_del_mercado:
+        print(f"Sin sector en {mercado} (no se puntúan): {', '.join(fuera_del_mercado)}")
 
     print(f"Universo: {len(simbolos)} empresas · {args.anos} años de histórico")
     print("Descargando (EDGAR gratis + histórico de precios). Cacheado 24 h.\n")
@@ -147,6 +169,7 @@ def main() -> int:
             "periods": (financials or {}).get("periods", []),
             "filings": (filings or {}).get("filings", []),
             "bars": history["bars"],
+            "sector": sector_de.get(symbol),
         }
         print(f"  [{i:3}/{len(simbolos)}] {symbol:6} ok")
 
@@ -248,6 +271,8 @@ def main() -> int:
                         "con_divisa": con_divisa,
                         "solo_momentum": solo_momentum,
                         "top_momentum": top,
+                        "mercado": mercado,
+                        "version_metodo": resultado["version_metodo"],
                     },
                     desde=fechas[0].isoformat(),
                     hasta=fechas[-1].isoformat(),
@@ -268,6 +293,7 @@ def main() -> int:
                             # Sin esto, la lista diaria no lo acepta como validación.
                             "particion": {"corte": particion["corte"],
                                           "holdout_mirado": usando_holdout},
+                            "mercado": mercado,
                         }
                     ),
                     model=f"reglas/{clase}/{args.anos}a",
@@ -402,6 +428,12 @@ def _imprimir(r: dict, sin_filtro: dict, sin_datos: list[str], con_divisa: bool)
           f"{salidas['stop']} stop · {salidas['plazo']} plazo")
     print(f"  Coste aplicado          {r['coste_total_por_operacion_pct']} % por operación"
           f"{' (incluye divisa CAD→USD)' if con_divisa else ' (sin divisa)'}")
+    puntuacion = r.get("puntuacion") or {}
+    if puntuacion.get("sectores"):
+        descartes = r.get("descartes") or {}
+        print(f"  Puntuación              dentro de cada sector, como la lista del día "
+              f"({len(puntuacion['sectores'])} sectores; {descartes.get('sector_pequeno', 0)} "
+              "veces una empresa en un sector con menos de 3)")
     if sin_filtro["n_operaciones"] > 0:
         print(f"  Sin filtro de tendencia {sin_filtro['n_operaciones']} operaciones, "
               f"esperanza {pct(sin_filtro.get('esperanza_pct'))}")

@@ -26,7 +26,7 @@ from datetime import date, datetime, timezone
 import pytest
 
 from app.analysis import experiments as ex
-from app.analysis.rule_backtest import rebalance_dates_mensuales
+from app.analysis.rule_backtest import marca_del_metodo, rebalance_dates_mensuales
 from app.db.models import Experiment
 
 
@@ -163,7 +163,8 @@ def test_un_backtest_guardado_sin_particion_no_valida_las_decisiones(session_fac
         s.add(LlmOutput(kind="rule_backtest", model="reglas/6a",
                         content_md=json.dumps({"n_operaciones": 80, "esperanza_pct": 0.2,
                                                "particion": {"corte": "2023-01-01",
-                                                             "holdout_mirado": False}})))
+                                                             "holdout_mirado": False},
+                                               **marca_del_metodo()})))
         s.commit()
         assert _stored_rule_backtest(s)["n_operaciones"] == 80
 
@@ -188,12 +189,14 @@ def test_el_endpoint_guarda_la_particion_con_el_resultado(backtest_http, session
 
 
 def _guardar(s, **contenido):
+    """Un backtest guardado con el método de ahora (`marca_del_metodo`): uno
+    sin él ya no calibra nada (decisión de Victor, 30 nov)."""
     import json
 
     from app.db.models import LlmOutput
 
     s.add(LlmOutput(kind="rule_backtest", model="reglas/6a", content_md=json.dumps(
-        {"particion": {"corte": "2023-01-01", "holdout_mirado": False}, **contenido})))
+        {"particion": {"corte": "2023-01-01", "holdout_mirado": False}, **marca_del_metodo(), **contenido})))
     s.commit()
 
 

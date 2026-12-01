@@ -116,6 +116,14 @@ def load_market(key: str) -> dict:
     }
 
 
+def sectores_de(key: str) -> dict[str, str]:
+    """{símbolo: sector} de un mercado: el sector con que la lista del día de ese
+    mercado puntúa a cada empresa. El backtest de reglas lo usa para puntuar
+    igual (M10); una misma empresa puede estar en dos mercados con sectores
+    distintos (ABNB, GRMN…), así que se pide el del mercado, no uno cualquiera."""
+    return {c["symbol"]: c["sector"] for c in load_market(key)["companies"]}
+
+
 @lru_cache(maxsize=1)
 def universes_meta() -> dict:
     """Procedencia y fecha de los datos, para poder mostrarla en la UI."""
