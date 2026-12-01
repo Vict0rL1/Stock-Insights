@@ -6,16 +6,23 @@
 14. El umbral de la banda de tendencia se compara de forma exacta: un cierre
     justo en la media + 2 % compra, y uno justo por debajo no, sin depender del
     ruido de la coma flotante ni de podarlo a nueve decimales.
+16. El tope por correlación con una sola posición no tiene parejas que medir:
+    «no aplica», ni cumplido ni sin comprobar, y no cuenta contra
+    `todos_los_limites_aplicados` (visto bueno del golden, 1 dic).
 17. El dimensionador dice a qué ideas afecta cada recorte, sin que la pantalla
     lo deduzca del texto; y la lista del día sirve la banda de tendencia en sus
     `thresholds`.
 18. Los valores de partida del DCF llevan la moneda de los estados financieros,
-    para rotular el FCF y la deuda con su código.
+    para rotular el FCF y la deuda con su código; también las entradas del
+    módulo de Valoración y el DCF del informe a fondo (visto bueno del golden,
+    1 dic).
 
 Cada test falla sin su cambio.
 """
 
 from __future__ import annotations
+
+import pytest
 
 from app.analysis.decision import _stop_pct, decide, stop_guardado
 from app.datos import redondear_precio
@@ -96,6 +103,67 @@ def test_los_etf_usan_la_misma_banda_del_motor():
     justo = evaluar_etf({"symbol": "MINI"}, {"last": 0.000012592104, "sma200": MEDIA_DIMINUTA})
     assert "dentro de la banda" in dentro["reasons"][1]
     assert "con margen" in justo["reasons"][1]
+
+
+# ---------------------------------------------------------------------------
+# 16. Correlación sin parejas que medir: «no aplica»
+# ---------------------------------------------------------------------------
+
+
+def _correlacion(r: dict) -> dict:
+    return next(c for c in r["controles"] if c["limite"] == "correlación")
+
+
+@pytest.mark.parametrize("cartera", [None, [{"symbol": "A", "sector": "Tech", "peso_pct": 4.0, "vol_anual_pct": 25.0}]],
+                         ids=["una_idea_y_nada_en_cartera", "reforzar_la_unica_posicion"])
+def test_con_una_sola_posicion_la_correlacion_no_aplica(cartera):
+    from app.analysis.sizing import dimensionar
+
+    r = dimensionar([_idea("A", "Tech", 5.0, 25.0)], cartera=cartera)
+    c = _correlacion(r)
+    # Ni cumplido (`True`) ni sin comprobar (`False`): no aplica.
+    assert c["aplicado"] is None and c["no_aplica"] is True
+    assert c["parejas_posibles"] == 0
+    assert c["motivo"] == "No aplica: una sola posición, sin parejas que medir."
+    assert "comprobado" not in c["motivo"]
+    # Lo que no aplica no cuenta como no aplicado.
+    assert r["todos_los_limites_aplicados"] is True
+
+
+def test_lo_que_no_aplica_no_queda_en_el_registro_como_no_aplicado(caplog):
+    import logging
+
+    from app.analysis.sizing import dimensionar
+
+    # Como en `test_fail_safe_sizing`: `registro.configurar()` corta la propagación.
+    registro = logging.getLogger("app.riesgo")
+    registro.addHandler(caplog.handler)
+    try:
+        with caplog.at_level(logging.WARNING, logger="app.riesgo"):
+            dimensionar([_idea("A", "Tech", 5.0, 25.0)])
+    finally:
+        registro.removeHandler(caplog.handler)
+    assert not [r for r in caplog.records if "correlación" in r.getMessage()]
+
+
+def test_el_coste_de_oportunidad_copia_el_no_aplica_y_no_lo_pone_en_el_veredicto(session_factory):
+    from datetime import datetime, timedelta, timezone
+
+    from app import analisis_empresa
+    from app.db.models import CashBalance
+    from tests.fakes_empresa import ServicioFalso, financieros_base
+
+    ahora = datetime.now(timezone.utc)
+    servicio = ServicioFalso(ahora).empresa("CCC", precio=104.0, score=0.6, periodos=financieros_base())
+    with session_factory() as s:
+        s.add(CashBalance(moneda="USD", importe=1000.0, as_of=ahora - timedelta(hours=1),
+                          registrado_en=ahora - timedelta(hours=1)))
+        s.commit()
+        co = analisis_empresa.analizar("CCC", servicio, s, con_pares=False)["coste_oportunidad"]
+    c = _correlacion(co["sizing"])
+    assert c["aplicado"] is None and c["no_aplica"] is True
+    assert co["sizing"]["todos_los_limites_aplicados"] is True
+    assert "Tope por" not in co["veredicto"]["motivo"]
 
 
 # ---------------------------------------------------------------------------
@@ -192,3 +260,42 @@ def test_los_valores_de_partida_del_dcf_llevan_la_moneda_de_los_estados(session_
     assert d["moneda"] == "USD" and d["base_fcf"] is not None and d["net_debt"] is not None
     # Una copia en caché de antes, sin moneda declarada: ausente, no supuesta.
     assert _valores_de_partida(session_factory, None)["moneda"] is None
+
+
+def _dcf_del_modulo_y_del_informe(session_factory, moneda) -> tuple[dict, dict]:
+    from fastapi.testclient import TestClient
+
+    from app.db.engine import get_session
+    from app.deps import get_llm, get_service
+    from app.main import app
+    from tests.test_deep_dive_api import DeepDiveService
+
+    class ConMoneda(DeepDiveService):
+        def get(self, data_type, **kwargs):
+            r = super().get(data_type, **kwargs)
+            return {**r, "moneda": moneda} if data_type == "financials" and moneda else r
+
+    def sesion():
+        s = session_factory()
+        try:
+            yield s
+        finally:
+            s.close()
+
+    app.dependency_overrides[get_service] = ConMoneda
+    app.dependency_overrides[get_session] = sesion
+    app.dependency_overrides[get_llm] = lambda: None
+    try:
+        c = TestClient(app)
+        return c.post("/api/valuation/AAPL").json(), c.get("/api/deep-dive/AAPL").json()["dcf"]
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_las_entradas_del_modulo_y_del_informe_llevan_la_moneda_de_los_estados(session_factory):
+    modulo, informe = _dcf_del_modulo_y_del_informe(session_factory, "USD")
+    assert modulo["entradas"]["moneda"] == "USD" and modulo["entradas"]["base_fcf"] is not None
+    assert informe["disponible"] is True and informe["entradas"]["moneda"] == "USD"
+    # Una copia en caché de antes, sin moneda declarada: ausente, no supuesta.
+    modulo, informe = _dcf_del_modulo_y_del_informe(session_factory, None)
+    assert modulo["entradas"]["moneda"] is None and informe["entradas"]["moneda"] is None

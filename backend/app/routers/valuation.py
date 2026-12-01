@@ -141,6 +141,10 @@ def _cimientos(service: MarketDataService, symbol: str) -> dict:
         "periodos": financials["periods"],
         "precio": (quote or {}).get("price"),
         "source": financials.get("source", "edgar"),
+        # La moneda que declaran los estados (EDGAR solo lee los hechos en USD):
+        # rotula el FCF de partida y la deuda neta. Una copia en caché de antes,
+        # sin ella, la deja en None: no se supone (decisión de Victor, 30 nov).
+        "moneda": financials.get("moneda"),
     }
 
 
@@ -368,6 +372,9 @@ def valorar(
             "crecimiento_historico": datos["crecimiento"],
             "years": request.years,
             "source": datos["source"],
+            # La de los estados, también para lo que escribas: el DCF no convierte,
+            # así que tu FCF o tu deuda se leen en esa misma moneda.
+            "moneda": datos["moneda"],
         },
         "escenarios": escenarios,
         "rango_global": global_,

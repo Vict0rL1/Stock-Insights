@@ -326,10 +326,12 @@ def evaluar(
     # más (revisión 7; RC1: «un límite no aplicado se ve en pantalla»). Sin
     # ninguna pareja posible (la cartera vacía, o nada valorado) no hay nada que
     # comprobar: toda compra de un usuario nuevo avisaba de «0 de 0 parejas»
-    # (revisión 8). Van al final, para que «Esa posición…» siga al paréntesis del
-    # efectivo que la nombra.
+    # (revisión 8). Ese control lo marca ya el dimensionador (`no_aplica`), y no
+    # se deduce aquí de `parejas_posibles`; la ficha lo dice aparte, «no aplica»,
+    # no en el veredicto (decisión de Victor, 30 nov). Van al final, para que
+    # «Esa posición…» siga al paréntesis del efectivo que la nombra.
     sin_aplicar = [c for c in (sizing or {}).get("controles") or []
-                   if not c.get("aplicado") and c.get("motivo") and c.get("parejas_posibles") != 0]
+                   if not c.get("aplicado") and not c.get("no_aplica") and c.get("motivo")]
     if sin_aplicar:
         topes = " ".join(f"Tope por {etiqueta(c['limite'])}. {c['motivo']}" for c in sin_aplicar)
         resultado["veredicto"] = {**resultado["veredicto"],

@@ -9,6 +9,7 @@ import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import empresaCompleta from '../../test/fixtures/empresa_completa.json'
+import { fmtCompacto } from '../../lib/formato'
 import { DeepDiveSection } from './DeepDiveSection'
 import { textoRango } from '../valoracion/ResumenDcf'
 import { rutaValoracion } from '../valoracion/ruta'
@@ -86,6 +87,18 @@ describe('informe a fondo, revisión 12 (visual)', () => {
     }
     expect(screen.getByRole('link', { name: 'Abrir el análisis completo' })).toHaveAttribute('href', rutaValoracion('ACME'))
     expect(screen.queryByText('Valor intrínseco (DCF precargado)')).toBeNull()
+  })
+
+  it('el FCF y la deuda del DCF del informe, con la moneda de los estados (decisión de Victor, 30 nov)', async () => {
+    servirInforme(() => {})
+    render(<MemoryRouter><DeepDiveSection symbol="ACME" /></MemoryRouter>)
+    const dcf = (empresaCompleta as unknown as { rutas: Rutas }).rutas['/api/deep-dive/ACME?history_years=10'].json as {
+      dcf: { entradas: { base_fcf: number; net_debt: number; moneda: string | null } }
+    }
+    const { base_fcf: fcf, net_debt: deuda, moneda } = dcf.dcf.entradas
+    expect(moneda).toBe('USD')
+    const pie = (await screen.findByText(/^Estados financieros de/, {}, { timeout: 3000 })).textContent
+    expect(pie).toContain(`FCF de partida ${fmtCompacto(fcf, 'USD')} y deuda neta ${fmtCompacto(deuda, 'USD')};`)
   })
 
   it('lo que el informe no precarga lo dice, con su motivo y el enlace al módulo (revisión 15, H7)', async () => {

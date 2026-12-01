@@ -1040,6 +1040,22 @@ número fino. Solo se cruzan símbolos con historiales de longitud parecida: 32
 puntos sobre 250 sesiones y 32 sobre 100 cubren periodos distintos, y
 correlacionarlos daría un número con la misma pinta que uno bueno.
 
+Cada control del dimensionador dice si se aplicó (`controles[].aplicado`), y uno sin
+aplicar lleva su `motivo` y deja `todos_los_limites_aplicados` en falso. **Con una
+sola posición** (una idea y nada más en cartera, o reforzar la única que tienes) no
+hay ninguna pareja que medir, y el de correlación tiene un estado propio (decisión
+de Victor del 30 nov; golden `sizing` y `analisis` con su visto bueno del 1 dic):
+`aplicado: null`, `no_aplica: true`, `parejas_posibles: 0` y el motivo «No aplica:
+una sola posición, sin parejas que medir.». No es un tope cumplido ni uno sin
+comprobar: no cuenta contra `todos_los_limites_aplicados`, no deja aviso en el
+registro y no entra en el veredicto del coste de oportunidad. Antes salía
+`aplicado: false` («Solo se pudieron medir 0 de 0 parejas… NO se ha comprobado») y
+cada pantalla lo filtraba a mano con `parejas_posibles`. Explorar («Cómo se repartió
+el tamaño», plegado y sin rojo) y la ficha (el coste de oportunidad) lo dicen:
+«Tope por correlación. No aplica: una sola posición, sin parejas que medir.». Una
+respuesta de antes (la lista en caché, una instantánea) con `aplicado: false` y 0
+parejas posibles se lee igual (`limiteNoAplica` en `lib/avisos.ts`).
+
 ### Ningún retorno se enseña sin su caída al lado
 
 «+12 % anual» y «+12 % anual con un −45 % por el camino» son propuestas
@@ -1984,6 +2000,18 @@ prosa no entra en el canon):
   símbolo: buscar la misma empresa desde su ficha y volver «atrás» a
   `?pestana=novedades` ya no lo monta ni congela otra vez.
 
+**La moneda de las entradas** (decisión de Victor del 30 nov; golden `dcf_modulo`
+con su visto bueno del 1 dic). `entradas.moneda` en `POST /api/valuation/{s}` y en el
+`dcf` del informe completo, que tiene la misma forma: la que declaran los estados
+financieros en `financials` (EDGAR, `MONEDA_ESTADOS`: solo lee hechos en USD). Sin
+ella (una copia en caché de antes), `null`, sin suponer. También vale para lo que
+escribas en «Tus entradas»: el DCF no convierte. El FCF de partida y la deuda neta
+se rotulan con ella en «De dónde salen las entradas» del módulo y en el pie de
+`ResumenDcf` (la pestaña Valoración de la ficha y el informe), que antes no los
+enseñaba: en M y mil M con su código (`fmtCompacto(valor, moneda)`), como las cifras
+de la empresa en el resto de la app; sin moneda, sin código. Las acciones no son un
+importe y van sin ella.
+
 **`GET /api/stocks/{s}/valuation/defaults` y `POST /api/stocks/{s}/valuation/dcf`
 son alias obsoletos durante una versión**: responden lo de siempre (el golden
 `dcf_ficha` lo congela) y, desde el 30 nov, los valores de partida llevan `moneda`,
@@ -2666,7 +2694,9 @@ Lo que cambia para quien usa la app:
   frontera y se pasa a la siguiente fuente; si todas fallan, se sirve la última
   copia marcada como vieja, con su antigüedad.
 - **Los límites de riesgo dicen si se aplicaron.** Si no se pudo medir la
-  correlación, la pantalla lo dice en rojo en vez de enseñar «sin clusters».
+  correlación, la pantalla lo dice en rojo en vez de enseñar «sin clusters». Con una
+  sola posición no hay parejas que medir: el tope por correlación «no aplica», que
+  no es ni cumplido ni sin comprobar (decisión de Victor del 30 nov).
 - **El stop se fija al comprar** y ya no se recalcula. (Salvo el provisional de
   una compra sin histórico con que medirlo, que se recalcula cuando lo hay:
   decisión de Victor del 30 nov.)

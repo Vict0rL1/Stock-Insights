@@ -315,7 +315,10 @@ ninguna valorada no hay nada que pese de más y el tamaño es una cota superior.
 que el `aviso_cartera` de Hoy (`sizing.aviso_cartera_parcial`). Un tope de correlación o de
 volatilidad que no se pudo aplicar llega también al veredicto de la ficha («Tope por
 correlación. …», como en el panel de Hoy); sin ninguna pareja que comprobar (la cartera vacía o
-nada valorado) no hay aviso. El riesgo se mide solo sobre las posiciones con precio e histórico y
+nada valorado) el dimensionador lo marca «no aplica» (`aplicado: null`, `no_aplica: true`; decisión
+de Victor del 30 nov): no hay aviso en el veredicto, `sizing.todos_los_limites_aplicados` no lo
+cuenta en contra, y la ficha lo dice aparte, sin alarma («Tope por correlación. No aplica: una sola
+posición, sin parejas que medir.»). El riesgo se mide solo sobre las posiciones con precio e histórico y
 nombra las que faltan, cada una con su motivo (`aviso`); si ninguna se
 pudo valorar, o la propia empresa está sin valorar, es desconocido y no «sin cartera». De cada posición, su última
 lectura **congelada** que ya existía en la fecha de la decisión (una posterior no esconde la

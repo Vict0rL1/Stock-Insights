@@ -808,14 +808,23 @@ export function ValuationPage() {
             <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
               De dónde salen las entradas
             </h3>
+            {/* Los importes, con la moneda que declaran los estados (`entradas.moneda`):
+                salían «1,4 mil M» sin decir en qué moneda, en una app con
+                posiciones en varias. Sin moneda declarada, sin código: no se supone
+                (decisión de Victor, 30 nov). En M y mil M, como las cifras de la
+                empresa en el resto de la app. */}
             <dl className="mt-2 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
               <div>
                 <dt className="text-[10px] uppercase tracking-wide text-slate-400">FCF de partida</dt>
-                <dd className="tabular-nums text-slate-800">{fmtCompacto(data.entradas.base_fcf) + tuya('base_fcf')}</dd>
+                <dd className="tabular-nums text-slate-800">
+                  {fmtCompacto(data.entradas.base_fcf, data.entradas.moneda) + tuya('base_fcf')}
+                </dd>
               </div>
               <div>
                 <dt className="text-[10px] uppercase tracking-wide text-slate-400">Deuda neta</dt>
-                <dd className="tabular-nums text-slate-800">{fmtCompacto(data.entradas.net_debt) + tuya('net_debt')}</dd>
+                <dd className="tabular-nums text-slate-800">
+                  {fmtCompacto(data.entradas.net_debt, data.entradas.moneda) + tuya('net_debt')}
+                </dd>
                 {/* El mismo marcador que Salud y el informe (Ronda 2): qué partida
                     cuenta como cero. Antes, aquí solo «(parcial)». */}
                 <DeudaParcial falta={data.entradas.deuda_parcial} />

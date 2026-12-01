@@ -189,6 +189,24 @@ describe('H10: lo que el plan prometía para Explorar › Acciones', () => {
     expect(tamano.closest('details')?.open).toBe(true)
     expect(tamano.closest('summary')!.textContent).toContain('un límite sin comprobar')
   })
+
+  // Decisión de Victor, 30 nov: con una sola posición no hay parejas que medir. El
+  // panel lo filtraba (`parejas_posibles !== 0`) y no lo decía; ahora lo dice, sin
+  // rojo y plegado, también con la forma de una lista guardada antes del cambio.
+  it.each([
+    ['la forma de ahora', { aplicado: null, no_aplica: true, motivo: 'No aplica: una sola posición, sin parejas que medir.' }],
+    ['una lista de antes', { aplicado: false, motivo: 'Solo se pudieron medir 0 de 0 parejas: el tope por correlación NO se ha comprobado del todo.' }],
+  ])('con una sola posición, el tope por correlación «no aplica», nunca «sin comprobar» (%s)', async (_, forma) => {
+    servir((hoy) => {
+      const correlacion = hoy.shortlist.sizing.controles!.find((c) => c.limite === 'correlación')!
+      Object.assign(correlacion, { parejas_medidas: 0, parejas_posibles: 0, ...forma })
+    })
+    const tamano = await screen.findByRole('heading', { name: 'Cómo se repartió el tamaño' }, { timeout: 3000 })
+    const panel = tamano.closest('details')!
+    expect(panel.open).toBe(false)
+    expect(panel.textContent).toContain('Tope por correlación. No aplica: una sola posición, sin parejas que medir.')
+    expect(panel.textContent).not.toMatch(/sin comprobar|NO se ha|no se ha podido comprobar/i)
+  })
 })
 
 // ---------------------------------------------------------------------------

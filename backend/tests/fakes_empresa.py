@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from app.analysis.markets import parametros_lista_diaria
 from app.providers.base import DataNotFoundError
+from app.providers.edgar import MONEDA_ESTADOS
 
 
 def periodo(ano: int, presentado: str, **campos) -> dict:
@@ -88,8 +89,11 @@ class ServicioFalso:
                                "source": "finnhub", "as_of": self.ahora.isoformat(), "estado": "valido"}
         self.historias[symbol] = barras(self.ahora.date() - timedelta(days=1))
         if periodos is not None:
+            # Con la moneda que declara EDGAR (`edgar.MONEDA_ESTADOS`): rotula el FCF
+            # y la deuda del DCF en pantalla (decisión de Victor, 30 nov).
             self.financials[symbol] = {"symbol": symbol, "source": "edgar", "periods": periodos,
-                                       "quarters": trimestres or [], "as_of": self.ahora.isoformat()}
+                                       "quarters": trimestres or [], "moneda": MONEDA_ESTADOS,
+                                       "as_of": self.ahora.isoformat()}
         self.noticias[symbol] = noticias or []
         if score is not None:
             self.senal(symbol, score)

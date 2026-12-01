@@ -563,26 +563,39 @@ def dimensionar(
     posibles = len(universo) * (len(universo) - 1) // 2
     medidas = len(corr)
     completo = posibles > 0 and medidas == posibles
-    controles.append(
-        {
-            "limite": "correlación",
-            "tope_pct": max_cluster_pct,
-            "aplicado": completo,
-            "parejas_medidas": medidas,
-            "parejas_posibles": posibles,
-            "motivo": (
-                None
-                if completo
-                else (
-                    f"Solo se pudieron medir {medidas} de {posibles} {plural(posibles, 'pareja', 'parejas')}: el tope "
-                    f"por correlación NO se ha comprobado del todo. «Sin clusters» "
-                    "aquí no significa que nada se mueva junto, significa que no se "
-                    "ha podido mirar. Hacen falta al menos 20 retornos comunes por "
-                    "pareja."
-                )
-            ),
-        }
-    )
+    # Con una sola posición (una idea y nada más en cartera, o reforzar la única
+    # que tienes) no hay ninguna pareja que medir: el tope ni se cumple ni se
+    # deja sin comprobar, no aplica (decisión de Victor, 30 nov). Salía
+    # `aplicado: false` con «Solo se pudieron medir 0 de 0 parejas… NO se ha
+    # comprobado», `todos_los_limites_aplicados` en falso, un aviso en el
+    # registro a cada compra de un usuario nuevo, y cada pantalla lo filtraba a
+    # mano (`parejas_posibles != 0`, revisión 8). `aplicado: None` y no `True`:
+    # no se ha comprobado nada, y quien lea solo `aplicado` no debe tomarlo por
+    # un tope cumplido.
+    no_aplica = posibles == 0
+    correlacion = {
+        "limite": "correlación",
+        "tope_pct": max_cluster_pct,
+        "aplicado": None if no_aplica else completo,
+        "parejas_medidas": medidas,
+        "parejas_posibles": posibles,
+        "motivo": (
+            None
+            if completo
+            else "No aplica: una sola posición, sin parejas que medir."
+            if no_aplica
+            else (
+                f"Solo se pudieron medir {medidas} de {posibles} {plural(posibles, 'pareja', 'parejas')}: el tope "
+                f"por correlación NO se ha comprobado del todo. «Sin clusters» "
+                "aquí no significa que nada se mueva junto, significa que no se "
+                "ha podido mirar. Hacen falta al menos 20 retornos comunes por "
+                "pareja."
+            )
+        ),
+    }
+    if no_aplica:
+        correlacion["no_aplica"] = True
+    controles.append(correlacion)
 
     # 4) Volatility targeting sobre el libro entero: el que tienes más el que
     #    propones. Las candidatas traen la volatilidad en PORCENTAJE; aquí se
@@ -671,9 +684,10 @@ def dimensionar(
     )
 
     # Un límite que no se aplicó deja rastro también fuera de la pantalla: la
-    # pantalla no la mira nadie a las tres de la mañana.
+    # pantalla no la mira nadie a las tres de la mañana. Uno que no aplica, no:
+    # no hay nada que mirar (decisión de Victor, 30 nov).
     for c in controles:
-        if not c["aplicado"]:
+        if not c["aplicado"] and not c.get("no_aplica"):
             log("riesgo").warning("límite por %s NO aplicado: %s", c["limite"], c["motivo"])
 
     invertido = sum(pesos.values())
@@ -682,7 +696,9 @@ def dimensionar(
 
     return {
         "controles": controles,
-        "todos_los_limites_aplicados": all(c["aplicado"] for c in controles),
+        # Todos los que aplican: el de correlación con una sola posición no cuenta
+        # como no aplicado (decisión de Victor, 30 nov).
+        "todos_los_limites_aplicados": all(c["aplicado"] or c.get("no_aplica") for c in controles),
         "pesos": {s: round(w, 2) for s, w in sorted(pesos.items(), key=lambda kv: -kv[1])},
         "invertido_pct": round(invertido, 2),
         "ya_invertido_pct": round(ya_invertido, 2),

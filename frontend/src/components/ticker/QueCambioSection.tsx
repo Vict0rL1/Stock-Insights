@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { api } from '../../api/client'
 import type { AnalisisEmpresaResponse, CambioMetrica, CosteOportunidad, RiesgoEnCartera } from '../../api/types'
+import { limiteNoAplica, motivoNoAplica } from '../../lib/avisos'
 import { etiqueta } from '../../lib/etiquetas'
 import { leerNumero } from '../../lib/entrada'
 import { fmtFecha, fmtFrente, fmtNum, fmtPct, plural } from '../../lib/formato'
@@ -102,6 +103,11 @@ const VEREDICTO: Record<string, string> = {
 
 export function CosteOportunidadResumen({ oc }: { oc: CosteOportunidad }) {
   if (!oc.veredicto) return <p className="text-xs text-amber-800">Coste de oportunidad no disponible: {oc.motivo}</p>
+  // Los topes sin comprobar ya vienen en el veredicto («Tope por correlación. …»).
+  // El que no aplica (una sola posición) se callaba: el backend lo quitaba del
+  // veredicto y no se distinguía de uno cumplido. Se dice aparte, sin alarma, como
+  // en Explorar (decisión de Victor, 30 nov).
+  const noAplican = (oc.sizing?.controles ?? []).filter(limiteNoAplica)
   return (
     <div className="space-y-2 text-xs">
       <div className="flex flex-wrap items-center gap-2">
@@ -117,6 +123,11 @@ export function CosteOportunidadResumen({ oc }: { oc: CosteOportunidad }) {
         )}
       </div>
       <p className="text-slate-700">{oc.veredicto.motivo}</p>
+      {noAplican.map((c) => (
+        <p key={c.limite} className="text-slate-500">
+          <span className="font-medium text-slate-700">Tope por {etiqueta(c.limite)}.</span> {motivoNoAplica(c)}
+        </p>
+      ))}
       {oc.candidatos_a_revisar && oc.candidatos_a_revisar.length > 0 && (
         <table className="w-full text-left">
           <thead className="text-[10px] uppercase tracking-wide text-slate-400">

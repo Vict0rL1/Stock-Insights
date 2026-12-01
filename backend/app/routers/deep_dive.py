@@ -217,13 +217,13 @@ def deep_dive(
         earnings=earnings,
         filings=None if filings_caidos else filings_payload.get("filings", []),
         events=[],
-        dcf=_dcf_defaults(periods, quote, financials.get("source", "edgar")),
+        dcf=_dcf_defaults(periods, quote, financials.get("source", "edgar"), financials.get("moneda")),
     )
     report["generated_at"] = datetime.now(timezone.utc).isoformat()
     return report
 
 
-def _dcf_defaults(periods: list[dict], quote: dict | None, source: str) -> dict:
+def _dcf_defaults(periods: list[dict], quote: dict | None, source: str, moneda: str | None) -> dict:
     """El DCF del módulo Valoración con los datos del informe, para no obligar a
     ir a otra pestaña a verlo.
 
@@ -268,6 +268,9 @@ def _dcf_defaults(periods: list[dict], quote: dict | None, source: str) -> dict:
             "fiscal_year": c["fiscal_year"],
             "years": ANOS,
             "source": source,
+            # La de los estados, como el módulo: rotula el FCF y la deuda. Sin
+            # ella, None, sin suponer (decisión de Victor, 30 nov).
+            "moneda": moneda,
         },
     }
 

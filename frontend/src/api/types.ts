@@ -887,6 +887,7 @@ export interface Sizing {
   aviso_cartera?: string
   /** Cada límite de riesgo, con si se pudo aplicar de verdad o no. */
   controles?: ControlDeRiesgo[]
+  /** Todos los que aplican: el que no aplica no cuenta en contra. */
   todos_los_limites_aplicados?: boolean
   nota: string
   /** Sobre qué se midieron los pesos de lo que ya tienes: `capital` (posiciones
@@ -910,9 +911,15 @@ export interface RecorteDelTamano {
 
 export interface ControlDeRiesgo {
   limite: 'posición' | 'sector' | 'correlación' | 'volatilidad'
-  aplicado: boolean
+  /** `true`, aplicado; `false`, sin comprobar (se avisa); `null`, no aplica
+   *  (`no_aplica`): el de correlación con una sola posición, sin parejas que
+   *  medir (decisión de Victor, 30 nov). */
+  aplicado: boolean | null
+  /** Solo cuando no aplica; ausente en los demás. Una respuesta de antes lo
+   *  decía con `aplicado: false` y `parejas_posibles: 0` (`limiteNoAplica`). */
+  no_aplica?: boolean
   motivo: string | null
-  /** Solo el de correlación. 0: una sola idea y nada en cartera, no hay nada que comprobar. */
+  /** Solo el de correlación. 0: una sola posición, no hay nada que comprobar. */
   parejas_medidas?: number
   parejas_posibles?: number
 }
@@ -1792,6 +1799,11 @@ export interface Valoracion {
   entradas: {
     base_fcf: number
     net_debt: number
+    /** La moneda que declaran los estados financieros (EDGAR: «USD»), la del FCF y
+     *  la deuda; también la de lo que escribas, que el DCF no convierte. `null`:
+     *  no declarada (una copia de antes), sin suponer; ausente en una respuesta
+     *  de antes (decisión de Victor, 30 nov). */
+    moneda?: string | null
     deuda_parcial?: string[] | null
     nota_deuda?: string | null
     shares_outstanding: number | null
@@ -1830,6 +1842,8 @@ export interface ResumenValoracion {
   entradas: {
     base_fcf: number
     net_debt: number | null
+    /** Como en `Valoracion`: la de los estados, o `null` sin declarar. */
+    moneda?: string | null
     deuda_parcial?: string[] | null
     nota_deuda?: string | null
     shares_outstanding: number | null
@@ -2360,7 +2374,8 @@ export interface CosteOportunidad {
   veredicto?: { accion: string; motivo: string; revisar?: string; si_no_hubiera_efectivo?: string | null }
   efectivo?: { usd: number | null; estado: string; motivo?: string }
   impuestos?: { tipo: number | null; nota?: string }
-  sizing?: { controles?: unknown[]; recortes?: string[] }
+  /** Los controles del dimensionador con tu cartera, como en Explorar. */
+  sizing?: { controles?: ControlDeRiesgo[]; recortes?: string[]; todos_los_limites_aplicados?: boolean }
   parametros?: Record<string, unknown>
 }
 
