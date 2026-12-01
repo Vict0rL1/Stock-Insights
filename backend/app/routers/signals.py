@@ -27,7 +27,12 @@ from app.analysis.backtest import (
     run_walk_forward,
 )
 from app.analysis import experiments
-from app.analysis.rule_backtest import rebalance_dates_mensuales, run_rule_backtest
+from app.analysis.rule_backtest import (
+    estado_de_las_reglas,
+    leer_guardado,
+    rebalance_dates_mensuales,
+    run_rule_backtest,
+)
 from app.analysis.shortlist import construir_lista_corta
 from app.analysis.sizing import RECORTE_SIN_HUECO_DE_RIESGO, aviso_cartera_parcial, dimensionar
 from app.analysis.factors import (
@@ -35,6 +40,7 @@ from app.analysis.factors import (
     build_raw_factors,
     composite_score,
     family_scores,
+    puntuar_sector,
     zscores,
 )
 from app.analysis.signal import (
@@ -48,10 +54,10 @@ from app.analysis.signal import (
 )
 from app.analysis.markets import (
     DEFAULT_MARKET,
-    MIN_SECTOR_SIZE,
     list_markets,
     load_market,
     parametros_lista_diaria,
+    sectores_de,
     universes_meta,
 )
 from app.analysis.universes import get_universe, list_universes
@@ -125,6 +131,8 @@ class RuleBacktestRequest(BaseModel):
     # Quien invierte desde Canadá paga conversión de divisa en cada operación,
     # y suele pesar más que cualquier ventaja del modelo. Por defecto se cobra.
     con_divisa: bool = True
+    # El mercado cuyos sectores puntúan, como en su lista del día (M10).
+    mercado: str = DEFAULT_MARKET
 
 
 def _validate(symbols: list[str]) -> list[str]:
@@ -467,26 +475,11 @@ def _frase_validacion(reglas: dict | None) -> str:
     """Lo que el pie de Hoy dice de las reglas, con el mismo veredicto que cada
     fila (`decision._confianza`). Antes decía siempre «aún no están validadas…
     ejecuta el backtest» aunque las filas dijeran «calibrada» o «refutada»
-    (revisión de M2)."""
-    from app.analysis.decision import _confianza
-
-    conf = _confianza(reglas)
-    if conf == "calibrada":
-        return ("En el backtest de reglas superaron a comprar a ciegas; haber "
-                "funcionado antes no garantiza que funcionen ahora.")
-    if conf == "refutada":
-        return ("El backtest de reglas dice que perdían dinero o ganaban menos que "
-                "comprar a ciegas: lo que ves es lo que dictan las reglas, no una "
-                "recomendación.")
-    if reglas and not reglas.get("fiable"):
-        return ("Las reglas son razonables pero aún no están validadas contra "
-                "histórico: el último backtest tiene muy pocas operaciones para "
-                "concluir nada.")
-    if reglas:
-        return ("Las reglas son razonables pero aún no están validadas contra "
-                "histórico: el backtest no tiene con qué compararlas (comprar a ciegas).")
-    return ("Las reglas son razonables pero aún no están validadas contra "
-            "histórico — ejecuta el backtest en Señales para saber si han funcionado.")
+    (revisión de M2). La redacción vive en `rule_backtest.estado_de_las_reglas`,
+    la misma del panel de Señales y de la ficha: también dice por qué un
+    backtest guardado con la regla anterior ya no calibra (decisión de Victor,
+    30 nov)."""
+    return estado_de_las_reglas(reglas)["frase"]
 
 
 def _stored_rule_backtest(
@@ -506,6 +499,15 @@ def _stored_rule_backtest(
     corto lanzado después desde la interfaz (8 operaciones, «no sirve para
     concluir nada») tapaba una refutación con 120 y quitaba el aviso rojo. Sin
     ninguno fiable, el último (que deja las reglas sin calibrar).
+
+    Y solo calibra uno que midió las reglas de ahora (`rule_backtest.vigencia`):
+    los medidos con el z-score global (M10), con «precio > media» o con la
+    volatilidad anterior seguían dando «calibrada» (decisión de Victor, 30 nov).
+    Se juzgan al leerlos, sin tocar las filas: uno medido con otro método no
+    cuenta ni como fiable ni como corto, y solo si no queda ninguno vigente se
+    devuelve el último de ellos, sin sus cifras y con su motivo
+    (`rule_backtest.leer_guardado`), para que la pantalla diga por qué está «sin
+    calibrar» y cómo volver a ejecutarlo.
     """
     import json
 
@@ -515,6 +517,7 @@ def _stored_rule_backtest(
         .order_by(LlmOutput.created_at.desc())
     )
     ultimo_no_fiable = None
+    ultimo_de_otro_metodo = None
     for record in session.execute(consulta).scalars():
         # Un análisis a una fecha pasada no puede apoyarse en un backtest
         # ejecutado después: su «calibrada» o «refutada» aún no se sabía.
@@ -528,10 +531,27 @@ def _stored_rule_backtest(
             continue
         if contenido.get("clase", "accion") != clase:
             continue
-        if contenido.get("fiable"):
-            return contenido
-        ultimo_no_fiable = ultimo_no_fiable or contenido
-    return ultimo_no_fiable
+        leido = leer_guardado(contenido, record.created_at)
+        if not leido["vigente"]:
+            ultimo_de_otro_metodo = ultimo_de_otro_metodo or leido
+            continue
+        if leido.get("fiable"):
+            return leido
+        ultimo_no_fiable = ultimo_no_fiable or leido
+    return ultimo_no_fiable or ultimo_de_otro_metodo
+
+
+@router.get("/rule-backtest/estado")
+def estado_del_backtest_de_reglas(
+    clase: Literal["accion", "cripto"] = Query("accion", description="Clase de activo de las reglas"),
+    session: Session = Depends(get_session),
+):
+    """¿Están calibradas las reglas, refutadas o sin calibrar, y por qué?
+
+    Lo que lee el panel de Señales: el último backtest guardado que vale
+    (`_stored_rule_backtest`), con el motivo cuando no calibra —también el de
+    uno medido con la regla anterior— y cómo volver a ejecutarlo."""
+    return estado_de_las_reglas(_stored_rule_backtest(session, clase=clase), clase)
 
 
 def _proximos_resultados(service: MarketDataService, dias: int = 7) -> dict[str, str]:
@@ -822,23 +842,18 @@ def _score_symbols(
             "momentum_source": momentum_source,
             "calibration": calibration,
             "scored": 0,
+            "utilizable": False,
             "pending": pending,
             "fallidas": fallidas,
         }
 
-    # 3) z-scores sobre el conjunto puntuado, y ranking.
-    factor_names = {f for raw in raw_by_symbol.values() for f in raw}
-    factor_z = {
-        factor: zscores({s: raw.get(factor) for s, raw in raw_by_symbol.items()})
-        for factor in factor_names
-    }
-    families = family_scores(factor_z)
+    # 3) z-scores sobre el conjunto puntuado, y ranking. La misma función que
+    # puntúa cada sector en cada fecha del backtest de reglas (M10).
+    puntuacion = puntuar_sector(raw_by_symbol, DEFAULT_WEIGHTS)
 
     signals = []
     for symbol in raw_by_symbol:
-        composite = composite_score(
-            {f: families[f].get(symbol) for f in families}, DEFAULT_WEIGHTS
-        )
+        composite = puntuacion["compuestos"][symbol]
         signal = build_signal(symbol, composite, calibration, horizon="6-12 meses")
         signal["context"] = context.get(symbol, {})
         signal["events"] = []
@@ -860,6 +875,8 @@ def _score_symbols(
         "momentum_source": momentum_source,
         "calibration": calibration,
         "scored": len(raw_by_symbol),
+        # Si el conjunto, como sector, llega al mínimo para puntuarse (`_today`).
+        "utilizable": puntuacion["utilizable"],
         "pending": pending,
         "fallidas": fallidas,
     }
@@ -1304,6 +1321,37 @@ def decisiones_con_la_cartera_de_ahora(
     ]
 
 
+def _aviso_de_la_lista(frase_validacion: str) -> str:
+    return (
+        "Cada acción sale de reglas mecánicas escritas, no de una "
+        "predicción: 'Comprar' significa que la empresa puntúa mejor que "
+        "sus comparables de sector y que el precio acompaña, no que vaya a "
+        "subir. " + frase_validacion + " El tamaño sugerido asume "
+        "arriesgar un 1\u00a0% de tu cartera por operación; ajústalo a tu situación."
+    )
+
+
+def _con_las_reglas_de_ahora(senales: list[dict], reglas: dict | None) -> list[dict]:
+    """Cada decisión con la confianza y los escenarios del backtest de reglas que
+    vale AHORA. Dependen solo de él (`decision._confianza`, `_escenarios`), no de
+    la empresa, y la lista se cachea 6 h —la caducada, una semana— con el de
+    cuando se puntuó: tras volver a ejecutar el backtest las filas seguían «sin
+    calibrar», y uno medido con la regla anterior seguía dando «calibrada» hasta
+    volver a puntuar el mercado (decisión de Victor, 30 nov). Una decisión
+    «sin datos» (`ninguna`) no tiene reglas que calibrar y se queda como está.
+    Diccionarios nuevos: la lista guardada no se toca."""
+    from app.analysis.decision import _confianza, _escenarios
+
+    confianza, escenarios = _confianza(reglas), _escenarios(reglas)
+    salida = []
+    for s in senales:
+        decision = s.get("decision")
+        if isinstance(decision, dict) and decision.get("confidence") not in (None, "ninguna"):
+            s = {**s, "decision": {**decision, "confidence": confianza, "escenarios": escenarios}}
+        salida.append(s)
+    return salida
+
+
 def con_la_cartera_de_ahora(payload: dict, session: Session, service: MarketDataService) -> dict:
     """La lista del día con lo que depende de tu cartera recalculado al servirla.
 
@@ -1321,19 +1369,29 @@ def con_la_cartera_de_ahora(payload: dict, session: Session, service: MarketData
 
     Lo congelado no cambia: las instantáneas del día se toman al calcular la
     lista (`_today`), con la cartera de entonces, y una lista servida no congela.
-    El repaso del stop (`cartera`) ya era de cada petición."""
+    El repaso del stop (`cartera`) ya era de cada petición.
+
+    Lo mismo con el backtest de reglas: la confianza de cada fila, el pie y
+    `validacion_reglas` (qué se puede decir de las reglas, por qué y cómo volver
+    a ejecutar el backtest) se leen en cada visita (`_con_las_reglas_de_ahora`,
+    decisión de Victor, 30 nov). Una lectura más."""
     from app.contexto_cartera import posiciones_para_decidir
 
+    clase = payload.get("asset_class", "accion")
     posiciones = posiciones_para_decidir(session, service=service)
     efectivo = _efectivo_para_hoy(session, service)
+    reglas = _stored_rule_backtest(session, clase=clase)
+    validacion = estado_de_las_reglas(reglas, clase)
     senales = decisiones_con_la_cartera_de_ahora(
-        payload.get("signals") or [], posiciones, session, service, payload.get("asset_class", "accion"))
+        _con_las_reglas_de_ahora(payload.get("signals") or [], reglas), posiciones, session, service, clase)
     return {
         **payload,
         "signals": senales,
         "shortlist": _lista_corta_dimensionada(
             senales, posiciones, efectivo["usd"], efectivo.get("detalle"), efectivo_motivo=efectivo.get("motivo"),
         ),
+        "validacion_reglas": validacion,
+        "disclaimer": _aviso_de_la_lista(validacion["frase"]),
     }
 
 
@@ -1427,8 +1485,10 @@ def _today(
         )
 
         # Un sector con menos de MIN_SECTOR_SIZE puntuadas no produce z-scores
-        # con sentido: se descarta entero en vez de contaminar la lista.
-        usable = scoring["scored"] >= MIN_SECTOR_SIZE
+        # con sentido: se descarta entero en vez de contaminar la lista. La regla
+        # vive con la puntuación (`factors.puntuar_sector`): el backtest de
+        # reglas descarta igual cada sector en cada fecha (M10).
+        usable = scoring["utilizable"]
         if usable:
             for signal in scoring["ranked"]:
                 # Las no puntuables (score None) quedan fuera: no se pueden
@@ -1556,13 +1616,7 @@ def _today(
             "(«Seguir completando»)."
             if fallidas else ""
         ),
-        "disclaimer": (
-            "Cada acción sale de reglas mecánicas escritas, no de una "
-            "predicción: 'Comprar' significa que la empresa puntúa mejor que "
-            "sus comparables de sector y que el precio acompaña, no que vaya a "
-            "subir. " + _frase_validacion(reglas) + " El tamaño sugerido asume "
-            "arriesgar un 1\u00a0% de tu cartera por operación; ajústalo a tu situación."
-        ),
+        "disclaimer": _aviso_de_la_lista(_frase_validacion(reglas)),
     }
 
     # Se congela lo accionable ANTES de cachear, y solo aquí, al calcular: una
@@ -1725,11 +1779,17 @@ def run_rules_backtest(
     que la mediana. Este endpoint valida el **sistema que se ejecuta**: entrar
     solo en o por encima de la media de 200 sesiones + 2 % (la banda del motor),
     con stop por volatilidad,
-    objetivo al doble y salida por lo que llegue antes — neto de costes.
+    objetivo al doble y salida por lo que llegue antes — neto de costes. Y con la
+    puntuación de la lista del día: dentro de cada sector de `mercado` (M10).
 
     Son preguntas distintas y una puede salir bien con la otra mal.
     """
     symbols = _validate(request.symbols)
+    datos_mercado = _mercado(request.mercado)
+    # Cada empresa se puntúa dentro de su sector, el de la lista del día de ese
+    # mercado (M10, decisión de Victor, 30 nov). Una que no está en él no tiene
+    # sector y no se puntúa: se dice en `sin_sector`.
+    sector_de = sectores_de(request.mercado)
 
     universe: dict[str, dict] = {}
     missing: list[str] = []
@@ -1746,6 +1806,7 @@ def run_rules_backtest(
             "periods": financials["periods"],
             "filings": (filings or {}).get("filings", []),
             "bars": history["bars"],
+            "sector": sector_de.get(symbol),
         }
 
     if len(universe) < 3:
@@ -1797,6 +1858,7 @@ def run_rules_backtest(
                     {
                         **{k: v for k, v in resultado.items() if k != "operaciones"},
                         "particion": {"corte": particion["corte"], "holdout_mirado": False},
+                        "mercado": request.mercado,
                     }
                 ),
                 model=f"reglas/{request.years}a",
@@ -1825,6 +1887,7 @@ def run_rules_backtest(
         **resultado,
         "universo": list(universe),
         "sin_datos": missing,
+        "mercado": {"key": request.mercado, "name": datos_mercado["name"]},
         "periodo": {"desde": fechas[0].isoformat(), "hasta": fechas[-1].isoformat()},
         "particion": {
             "corte": particion["corte"],

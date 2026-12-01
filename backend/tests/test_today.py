@@ -494,6 +494,7 @@ def test_la_lista_diaria_recoge_el_backtest_de_reglas_guardado(client, session_f
     """
     import json
 
+    from app.analysis.rule_backtest import marca_del_metodo
     from app.db.models import LlmOutput
 
     c, _ = client
@@ -503,9 +504,12 @@ def test_la_lista_diaria_recoge_el_backtest_de_reglas_guardado(client, session_f
                 kind="rule_backtest",
                 # Con su partición: desde el RC1, un backtest guardado sin ella
                 # (calculado mirando el holdout) no valida nada.
+                # Y medido con el método de ahora: uno guardado con la regla
+                # anterior ya no calibra ni refuta nada (decisión de Victor, 30 nov).
                 content_md=json.dumps(
                     {"fiable": True, "esperanza_pct": -1.2, "ventaja_pct": -3.4,
-                     "particion": {"corte": "2024-01-01", "holdout_mirado": False}}
+                     "particion": {"corte": "2024-01-01", "holdout_mirado": False},
+                     **marca_del_metodo()}
                 ),
                 model="reglas/6a",
             )

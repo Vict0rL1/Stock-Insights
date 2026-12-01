@@ -293,6 +293,9 @@ EXENTOS: dict[str, str] = {
     "app.analysis.rule_backtest.MIN_OPERACIONES_VENTANA": _BACKTEST,
     "app.analysis.rule_backtest.MIN_PARA_FORMA": _BACKTEST,
     "app.analysis.rule_backtest.ANCHOS_BONITOS": _BACKTEST,
+    "app.analysis.rule_backtest.VERSION_METODO": (
+        "versión del método con que se mide un backtest de reglas: decide qué backtest GUARDADO calibra "
+        "(al leerlo), y el golden no guarda ninguno; lo cubre tests/test_backtest_vigente.py"),
     "app.analisis_empresa.MAX_NOTICIAS": "cuántos titulares se muestran: presentación",
     "app.analisis_empresa.MAX_CUERPO_TESIS": "dónde se trunca el texto de la tesis: presentación",
     "app.routers.signals.MAX_UNIVERSE": "tope de coste de llamadas, no una decisión",

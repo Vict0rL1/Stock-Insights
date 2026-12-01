@@ -88,7 +88,9 @@ Cada sección del análisis la aplica: un análisis a una fecha pasada no ve
 cotizaciones, ejercicios o trimestres publicados después, tesis creadas o
 editadas después (si se editó, su texto de entonces es **desconocido**: no se
 enseña el de hoy), posiciones abiertas después, señales de listas posteriores ni
-backtests ejecutados después.
+backtests ejecutados después. Y de los anteriores, solo uno que midió las reglas de
+ahora (`rule_backtest.vigencia`, decisión de Victor del 30 nov): uno medido con la
+regla anterior no calibra, ni en vivo ni en un análisis a una fecha pasada.
 
 Desde el 30 nov (decisión de Victor), tampoco **titulares** ni **tipos de cambio**
 posteriores, que eran los dos sitios que aún leían el reloj de la máquina:

@@ -10,6 +10,7 @@ import type {
   DailySignal,
   Conviction,
   Decision,
+  EstadoReglas,
   PrecioDelStop,
   Sizing,
   StopDePosicion,
@@ -162,8 +163,17 @@ function umbralesDeSuDecision(decision: Decision | undefined, porDefecto: number
   return suyos.length ? suyos : porDefecto
 }
 
-/** El plan completo: por qué, a qué precio, y cuándo salir. */
-function DecisionPlan({ decision, symbol }: { decision: Decision; symbol?: string }) {
+/** El plan completo: por qué, a qué precio, y cuándo salir. `validacion` es la
+ *  de la lista (`validacion_reglas`): con ella, «sin calibrar» dice por qué. */
+function DecisionPlan({
+  decision,
+  symbol,
+  validacion,
+}: {
+  decision: Decision
+  symbol?: string
+  validacion?: EstadoReglas
+}) {
   const { levels } = decision
   return (
     <div className="space-y-3">
@@ -285,6 +295,24 @@ function DecisionPlan({ decision, symbol }: { decision: Decision; symbol?: strin
           aplicarlas en el periodo medido habría perdido dinero, o habría ganado
           menos que comprar a ciegas. La operación de arriba es lo que dictan las
           reglas, no una recomendación. Revisa el detalle en{' '}
+          <Link to={RUTAS.senales} className="font-medium underline">
+            Señales
+          </Link>
+          .
+        </p>
+      ) : decision.confidence !== 'calibrada' && validacion?.vigente === false ? (
+        // Hay un backtest guardado (daba «calibrada» o «refutada»), pero se
+        // midió con la regla anterior (sin la banda, con la volatilidad vieja o
+        // con el z-score global): «todavía sin validar… ejecuta el backtest» no
+        // decía que lo había ni por qué ya no vale (decisión de Victor, 30 nov).
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-[11px] leading-snug text-amber-900">
+          <strong>Reglas sin calibrar:</strong> el último backtest guardado se midió con la regla
+          anterior y ya no dice nada de estas.
+          {/* Una refutación vieja no refuta estas reglas, pero callarla sería
+              quitar un aviso sin haber comprobado nada. */}
+          {validacion.medido?.confianza === 'refutada' &&
+            ' Con aquellas reglas salió «refutada»: no las des por buenas hasta volver a medirlas.'}{' '}
+          Vuelve a ejecutarlo (<code>scripts/run_rule_backtest.py</code>); el motivo y cómo, en{' '}
           <Link to={RUTAS.senales} className="font-medium underline">
             Señales
           </Link>
@@ -954,6 +982,7 @@ function SignalRow({
   expanded,
   onToggle,
   aviso,
+  validacion,
 }: {
   signal: DailySignal
   /** Los de la puntuación: con dos decimales, 0,3496 era «+0,35 · Sin acción» (revisión 8). */
@@ -965,6 +994,8 @@ function SignalRow({
    *  tarjeta da por «Sin sitio», y «Mantener» con el stop perforado en el panel
    *  de arriba; la tarjeta y la fila piden ahora el mismo aviso. */
   aviso: Aviso
+  /** `validacion_reglas` de la lista: por qué las reglas están sin calibrar. */
+  validacion?: EstadoReglas
 }) {
   const positive = signal.score >= 0
   return (
@@ -1061,7 +1092,7 @@ function SignalRow({
           <div className="xl:hidden">
             <FactorBars families={signal.families} withLabels />
           </div>
-          <DecisionPlan decision={signal.decision} symbol={signal.symbol} />
+          <DecisionPlan decision={signal.decision} symbol={signal.symbol} validacion={validacion} />
 
           {signal.price && (
             <div className="max-w-md">
@@ -1676,6 +1707,7 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
                         setExpanded(expanded === signal.symbol ? null : signal.symbol)
                       }
                       aviso={avisoDeLaFila(signal, data, tesis)}
+                      validacion={data?.validacion_reglas}
                     />
                   ))}
                 </ul>

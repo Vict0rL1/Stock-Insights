@@ -22,6 +22,7 @@ import type {
   Portfolio,
   PriceAlert,
   QuantSignal,
+  EstadoReglas,
   RuleBacktestResponse,
   ScanResponse,
   ScreenerPreset,
@@ -459,6 +460,10 @@ export const api = {
       years,
       con_divisa: conDivisa,
     }),
+  /** El backtest de reglas guardado que vale hoy: calibradas, refutadas o sin
+   *  calibrar, y por qué (también si se midió con la regla anterior). */
+  estadoReglas: (clase: 'accion' | 'cripto' = 'accion') =>
+    fetchJson<EstadoReglas>(`/api/signals/rule-backtest/estado?clase=${encodeURIComponent(clase)}`),
   explainSignal: (symbol: string, signal: QuantSignal) =>
     postJson<SignalExplanation>(`/api/signals/${encodeURIComponent(symbol)}/explain`, {
       signal,

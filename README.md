@@ -820,30 +820,70 @@ bien con la otra mal:
 | **Modelo** | ¿La puntuación ordena las empresas mejor que la mediana? | `POST /api/signals/backtest` |
 | **Reglas** | ¿Comprar sobre la SMA200 con este stop y este objetivo gana dinero? | `POST /api/signals/rule-backtest` |
 
-Se ejecuta desde **Señales → Validar reglas** (hasta 15 tickers, el tope del
-formulario) o, mejor, desde la línea de comandos sobre un universo amplio —
-con 15 empresas salen pocas operaciones y el intervalo de confianza no concluye
-nada:
+Se ejecuta desde la línea de comandos sobre un universo amplio — es la forma que
+vale para calibrar:
 
 ```bash
 cd backend
-.venv/bin/python scripts/run_rule_backtest.py              # 40 empresas, 6 años
-.venv/bin/python scripts/run_rule_backtest.py --n 60 --anos 8
-.venv/bin/python scripts/run_rule_backtest.py --sin-divisa # si evitas el coste de cambio
+.venv/bin/python scripts/run_rule_backtest.py                # 40 del S&P 500, 6 años
+.venv/bin/python scripts/run_rule_backtest.py --n 110 --anos 8  # 10 por sector
+.venv/bin/python scripts/run_rule_backtest.py --sin-divisa   # si evitas el coste de cambio
+.venv/bin/python scripts/run_rule_backtest.py --mercado nasdaq --n 60
+.venv/bin/python scripts/run_rule_backtest.py --cripto       # cripto, solo momentum
 ```
+
+o desde **Herramientas avanzadas › Señales › Universo propio → Validar reglas**
+(hasta 15 tickers, el tope del formulario): solo para probar, porque con 15
+empresas salen pocas operaciones y el intervalo de confianza no concluye nada.
 
 Las 40 se toman **alternando sectores**, no las primeras alfabéticamente: un
 backtest sobre 40 empresas del mismo sector mide ese sector, no las reglas. El
-resultado se guarda igual que desde la interfaz, así que al terminar la vista
-**Hoy** deja de decir «sin validar».
+resultado se guarda igual que desde la interfaz, así que al terminar la lista del
+día, la ficha y Señales dejan de decir «sin calibrar».
 
 El segundo es el que valida lo que la app realmente ejecuta, y es una
 **simulación por eventos**: en cada fecha se puntúa el universo con datos
 point-in-time, se abre posición en las que cumplen las reglas (la misma
-tendencia que el motor, con su banda: media + 2 %; hasta la revisión 4 entraba con
-«precio > media», y los backtests guardados antes, sin `banda_tendencia_pct`, se
-calcularon así), y cada operación se sigue sesión a sesión hasta que salta el
-stop, toca el objetivo o vence el año. Tres decisiones lo gobiernan:
+tendencia que el motor, con su banda: media + 2 %), y cada operación se sigue
+sesión a sesión hasta que salta el stop, toca el objetivo o vence el año.
+
+**Puntúa por sector, como la lista del día** (M10, decisión de Victor, 30 nov).
+Cada empresa se compara con las de su sector —el de la lista de su mercado
+(`--mercado`, por defecto el S&P 500)— con la misma función que la lista
+(`factors.puntuar_sector`), no con un z-score de todo el universo: si no, el
+veredicto que se calibraba no era el que enseña la app. En cada fecha, los pares
+son las del sector con datos ya publicados entonces, y un sector con menos de 3
+queda fuera esa fecha, como en la lista. Dos diferencias con la lista, dichas en
+el resultado (`puntuacion.nota`): los pares son las empresas del backtest, no el
+sector entero del índice (con 40, 3 o 4 por sector; con `--n 110`, 10), y el
+sector es el de hoy, como el universo son los miembros de hoy. Una empresa que no
+está en el mercado no tiene sector y no se puntúa (`puntuacion.sin_sector`). Por
+eso el botón de Señales necesita al menos 3 de un mismo sector.
+
+**Un backtest guardado con la regla anterior no calibra** (decisión de Victor,
+30 nov). Cada resultado guarda con qué se midió (`version_metodo`,
+`banda_tendencia_pct`, `umbral`, `filtro_tendencia` y los números del stop y del
+objetivo, `stop`: topes de su clase, desviaciones, cierres de la volatilidad y
+ratio del objetivo), y al leerlo (`rule_backtest.vigencia`) solo vale si coincide
+con lo que la app ejecuta hoy.
+Los guardados antes de este cambio no llevan `version_metodo`: todos puntuaban
+con el z-score global; los que tampoco llevan `banda_tendencia_pct` (antes de la
+revisión 4, 27 oct) entraban con «precio > media»; y la volatilidad del stop
+anterior a la revisión 8 no dejó huella en lo guardado, así que solo la fecha la
+delata, y solo hacia atrás (guardado antes del 6 nov a las 20:30 UTC: seguro la
+vieja; después, una copia sin actualizar pudo usarla igual). Por eso el criterio
+es la versión, no la fecha. Ninguna fila se borra ni se reescribe: uno de otro
+método llega a la decisión sin sus cifras —ni «calibrada», ni «refutada», ni
+escenarios— y la pantalla dice «sin calibrar», por qué (qué cambió, y lo que salió
+entonces) y cómo volver a ejecutarlo. Si cambia algo de lo que el backtest simula
+(la puntuación, la entrada, la forma de medir el stop), se sube
+`rule_backtest.VERSION_METODO`; la banda, el umbral y los números del stop y del
+objetivo (`decision.TOPES_STOP`, `STOP_VOLATILIDADES`, `CIERRES_VOL`,
+`RATIO_OBJETIVO`) se comprueban solos: moverlos invalida lo medido con los de
+antes. El objetivo simulado es el del motor (`RATIO_OBJETIVO`), no un 2 escrito
+aparte.
+
+Tres decisiones gobiernan la simulación:
 
 - **Se entra al cierre siguiente a la señal.** Comprar al precio del día en que
   se conoce la señal es comprar con información que aún no tenías. Es el error
@@ -906,7 +946,16 @@ Cada decisión lleva un campo `confidence` con tres valores que importan:
 |---|---|
 | **calibrada** | El backtest de reglas tiene ≥ 30 operaciones, esperanza positiva y supera a comprar a ciegas. |
 | **refutada** | Se probaron y **perdieron dinero**, o ganaron menos que no hacer nada. |
-| **sin calibrar** | No se ha ejecutado el backtest, no hay muestra suficiente, o falta la esperanza o la comparación con comprar a ciegas (lo que no se pudo medir no cuenta a favor). |
+| **sin calibrar** | No se ha ejecutado el backtest, no hay muestra suficiente, falta la esperanza o la comparación con comprar a ciegas (lo que no se pudo medir no cuenta a favor), o el último guardado se midió con la regla anterior (arriba: vuelve a ejecutarlo). |
+
+Solo cuenta un backtest guardado que midió las reglas de ahora (arriba, «Un
+backtest guardado con la regla anterior no calibra»). Qué se puede decir de las
+reglas y por qué lo sirve `GET /api/signals/rule-backtest/estado?clase=accion|cripto`
+(el panel de Herramientas avanzadas › Señales, con la orden que lo vuelve a
+ejecutar) y, en cada visita, `validacion_reglas` de `/api/signals/today`: la
+confianza de cada fila, el pie de la lista y ese estado se leen con el backtest
+que vale AHORA, también en la lista servida de la caché (seis horas, o la
+caducada).
 
 `refutada` es el estado que ninguna herramienta enseña y el único que de verdad
 ahorra dinero, así que no va en gris: la fila desplegada lo pinta en rojo y dice

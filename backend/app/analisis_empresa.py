@@ -767,13 +767,14 @@ def analizar(
     resultados_en = _resultados_proximos(service, symbol, ahora)
 
     clase = "cripto" if symbol.endswith("-USD") else "accion"
+    reglas = _stored_rule_backtest(session, hasta=ahora, clase=clase)
     decision = decide(
         {"score": senal.get("score"), "probability": senal.get("probability")},
         bloque_precio,
         posicion,
         favorable_min=FAVORABLE_MIN,
         desfavorable_max=UNFAVORABLE_MAX,
-        reglas=_stored_rule_backtest(session, hasta=ahora, clase=clase),
+        reglas=reglas,
         clase=clase,
         resultados_en=resultados_en,
     )
@@ -811,7 +812,7 @@ def analizar(
         analisis["expectativas"] = {"estado": ERROR, "huella": None}
     analisis["faltan"] = datos_desconocidos(analisis)
     # La confianza se mide sobre la evidencia que hay, después de saber qué falta.
-    analisis["confianza"] = confianza.evaluar(analisis, ahora)
+    analisis["confianza"] = confianza.evaluar(analisis, ahora, reglas)
     # ¿Es mejor que lo que ya tienes? Con la confianza ya medida: entra en el tamaño.
     if ctx is None:
         analisis["coste_oportunidad"] = {"estado": ERROR, "motivo": "no se pudo leer la cartera", "huella": None}

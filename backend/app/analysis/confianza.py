@@ -70,7 +70,9 @@ def _hace(dias: int | None) -> str:
     return "hoy" if dias == 0 else f"hace {dias} {plural(dias, 'día', 'días')}"
 
 
-def evaluar(analisis: dict, ahora: datetime) -> dict:
+def evaluar(analisis: dict, ahora: datetime, reglas: dict | None = None) -> dict:
+    """`reglas`: el backtest de reglas con que se decidió, como lo deja
+    `signals._stored_rule_backtest`; solo para decir por qué no calibra."""
     a = analisis
     factores = []
 
@@ -189,11 +191,17 @@ def evaluar(analisis: dict, ahora: datetime) -> dict:
         f"presenta resultados en {dias_res} {plural(dias_res, 'día', 'días')} ({fmt_fecha(res)})" if res else "sin resultados en los próximos 7 días",
     ))
 
-    # 10) Validación de las reglas
+    # 10) Validación de las reglas. Con el último backtest guardado medido con
+    # la regla anterior, el porqué y cómo volver a ejecutarlo: «razonables pero
+    # no validadas» no decía que había uno ni por qué ya no valía (decisión de
+    # Victor, 30 nov).
     conf = decision.get("confidence")
+    de_otro_metodo = conf == "sin_calibrar" and (reglas or {}).get("vigente") is False
     factores.append(_f(
         "validacion_reglas", "Reglas validadas con histórico",
         OK if conf == "calibrada" else CRITICO if conf == "refutada" else DEBIL,
+        "el último backtest de reglas se midió con la regla anterior: vuelve a ejecutarlo "
+        "(scripts/run_rule_backtest.py)" if de_otro_metodo else
         {"calibrada": "backtest de reglas con muestra suficiente",
          "refutada": "el backtest dice que estas reglas PERDÍAN dinero",
          "sin_calibrar": "reglas razonables pero no validadas"}.get(conf, f"sin dato ({conf})"),

@@ -32,31 +32,44 @@ leer los números:
    están, así que cualquier resultado aquí está inflado en una cantidad que no
    se puede cuantificar con fuentes gratuitas. Se declara en la salida y la UI
    debe enseñarlo: es la diferencia entre un backtest y un espejismo.
+
+Y la puntuación es la de la lista del día: cada empresa contra las de su sector
+(`factors.puntuar_sector`, M10). Lo que se calibra tiene que ser lo que la app
+enseña; por eso cada resultado guarda con qué se midió y, al leerlo guardado,
+solo calibra si es lo de ahora (`vigencia`, al final del módulo).
 """
 
 from __future__ import annotations
 
 import math
-from datetime import date, timedelta
+from datetime import date, datetime, timezone
 
 from app import datos
+from app import punto_en_el_tiempo as pit
 from app.analysis.backtest import (
-    BACKTESTABLE_WEIGHTS,
     _closest_bar,
     _to_date,
     metrics_from_period,
     momentum_12_1,
     point_in_time_period,
 )
-from app.analysis.decision import BANDA_TENDENCIA_ENTRAR_PCT, _stop_pct, _tendencia, vol_diaria_pct
-from app.analysis.factors import (
-    build_raw_factors,
-    composite_score,
-    family_scores,
-    zscores,
+from app.analysis.decision import (
+    BANDA_TENDENCIA_ENTRAR_PCT,
+    CIERRES_VOL,
+    RATIO_OBJETIVO,
+    SESIONES_MES,
+    STOP_VOLATILIDADES,
+    TOPES_STOP,
+    _confianza,
+    _stop_pct,
+    _tendencia,
+    vol_diaria_pct,
 )
+from app.analysis.factors import build_raw_factors, puntuar_sector
+from app.analysis.markets import MIN_SECTOR_SIZE
 from app.analysis.signal import FAVORABLE_MIN, wilson_interval
-from app.formato import fmt_num, fmt_pct
+from app.etiquetas import etiqueta
+from app.formato import fmt_fecha, fmt_num, fmt_pct
 
 # --- Costes. Los valores por defecto describen a un inversor particular
 # canadiense comprando acciones estadounidenses, que es el caso de esta app. ---
@@ -76,6 +89,42 @@ DIVISA_PCT = 1.50         # conversión CAD→USD en un bróker canadiense típi
 
 MAX_SESIONES = 252    # un año: si no salta stop ni objetivo, se cierra y se cuenta
 SESIONES_SMA = 200
+
+# --- Qué mide un backtest guardado ------------------------------------------
+#
+# Un backtest de reglas guardado convierte «razonable» en «calibrada» (o en
+# «refutada»), así que solo puede hacerlo si midió las reglas que la app ejecuta
+# HOY. Cada resultado lleva la versión del método con que se midió, y al leerlo
+# (`vigencia`) se compara con esta. Se sube cuando cambia CÓMO se simula —la
+# puntuación, la forma de medir la volatilidad del stop, la de entrar o salir—,
+# y los guardados con la anterior pasan a «sin calibrar» con su motivo, sin
+# borrar ninguna fila (decisión de Victor, 30 nov). Los NÚMEROS (la banda, el
+# umbral, los del stop y el objetivo) no hace falta: se guardan con su valor y
+# se comparan solos (`marca_del_metodo`).
+#
+#   1  (implícita: los guardados sin `version_metodo`) puntuaba cada empresa con
+#      un z-score de TODO el universo; además, los guardados antes de la
+#      revisión 4 (27 oct) entraban con «precio > media», sin la banda del motor
+#      (no llevan `banda_tendencia_pct`), y los anteriores a la revisión 8
+#      (6 nov) medían el stop con su propia volatilidad (`VOLATILIDAD_DEL_MOTOR_DESDE`).
+#   2  dentro de cada sector, con la misma función que la lista del día
+#      (`factors.puntuar_sector`; M10), la banda del motor y `vol_diaria_pct`.
+VERSION_METODO = 2
+
+# Cuándo entró en el backtest la volatilidad del motor (`vol_diaria_pct`, commit
+# 79a2f2d de la revisión 8). Lo guardado no dice con qué volatilidad se midió el
+# stop —ni un campo ni una versión—, así que la fecha es la única huella, y solo
+# en un sentido: un backtest guardado ANTES no pudo usarla; uno guardado después
+# pudo ejecutarse con una copia sin actualizar. Por eso la fecha solo explica el
+# motivo; lo que invalida es no llevar `version_metodo`.
+VOLATILIDAD_DEL_MOTOR_DESDE = datetime(2026, 11, 6, 20, 30, 47, tzinfo=timezone.utc)
+
+# Cómo volver a ejecutarlo, para decirlo donde se dice «sin calibrar» (README,
+# «¿Y funcionan? El backtest de reglas»).
+COMO_EJECUTAR = {
+    "accion": "cd backend && .venv/bin/python scripts/run_rule_backtest.py",
+    "cripto": "cd backend && .venv/bin/python scripts/run_rule_backtest.py --cripto",
+}
 
 
 def costes_por_lado(con_divisa: bool = True) -> float:
@@ -188,9 +237,18 @@ def simular_operacion(
 
 def _snapshot(
     universe: dict[str, dict], as_of: date, solo_momentum: bool = False
-) -> dict[str, dict]:
-    """Puntuación y estado técnico de todo el universo en una fecha, sin mirar
-    ni un dato posterior a `as_of`.
+) -> tuple[dict[str, dict], dict[str, int]]:
+    """Puntuación y estado técnico del universo en una fecha, sin mirar ni un
+    dato posterior a `as_of`, y lo que quedó sin puntuar por su sector.
+
+    Cada empresa se puntúa **dentro de su sector**, con la misma función que la
+    lista del día (`factors.puntuar_sector`): antes con un z-score de todo el
+    universo, y el veredicto que se calibraba no era el que enseña la app (M10,
+    decisión de Victor, 30 nov). El sector es el del universo (`sector` de cada
+    empresa, el del archivo del mercado); sus pares en cada fecha son solo las
+    del mismo sector con datos YA publicados en `as_of` (estado financiero
+    point-in-time y cierre hasta esa fecha), y un sector con menos de
+    `MIN_SECTOR_SIZE` en esa fecha queda fuera entero, como en la lista.
 
     `solo_momentum` existe para cripto y ETFs: sin estados financieros no hay
     valor ni calidad que puntuar, y exigirlos dejaba esos activos **imposibles
@@ -229,33 +287,43 @@ def _snapshot(
             "vol": _vol_diaria_pct(serie, as_of),
         }
 
-    if len(crudo) < 3:
-        return {}
-
-    nombres = {f for e in crudo.values() for f in e["raw"]}
-    factor_z = {
-        f: zscores({s: e["raw"].get(f) for s, e in crudo.items()}) for f in nombres
-    }
-    familias = family_scores(factor_z)
+    fuera = {"sin_sector": 0, "sector_pequeno": 0}
+    por_sector: dict[str, dict[str, dict]] = {}
     for symbol, entrada in crudo.items():
-        compuesto = composite_score(
-            {f: familias[f].get(symbol) for f in familias}, BACKTESTABLE_WEIGHTS
-        )
-        entrada["score"] = compuesto["score"]
-    return crudo
+        sector = universe[symbol].get("sector")
+        # Sin sector no hay con quién compararla: la lista del día tampoco la
+        # puntuaría (solo puntúa las del archivo de su mercado, por sector).
+        if not sector:
+            fuera["sin_sector"] += 1
+            continue
+        por_sector.setdefault(sector, {})[symbol] = entrada["raw"]
+
+    puntuadas: dict[str, dict] = {}
+    for sector, raws in por_sector.items():
+        puntuacion = puntuar_sector(raws)
+        if not puntuacion["utilizable"]:
+            fuera["sector_pequeno"] += len(raws)
+            continue
+        for symbol, compuesto in puntuacion["compuestos"].items():
+            puntuadas[symbol] = {**crudo[symbol], "sector": sector, "score": compuesto["score"]}
+    return puntuadas, fuera
 
 
 def run_rule_backtest(
     universe: dict[str, dict],
     rebalance_dates: list[date],
     favorable_min: float = FAVORABLE_MIN,
-    ratio_objetivo: float = 2.0,
+    ratio_objetivo: float = RATIO_OBJETIVO,
     con_divisa: bool = True,
     exigir_tendencia: bool = True,
     solo_momentum: bool = False,
     clase: str = "accion",
 ) -> dict:
     """Simula las reglas de compra tal y como las ejecuta la app.
+
+    `universe`: {símbolo: {periods, filings, bars, sector}}. El `sector` es el
+    de la lista del día en su mercado (`markets.sectores_de`): sin él la empresa
+    no se puntúa.
 
     `exigir_tendencia=False` desactiva el filtro de la media de 200 sesiones.
     Sirve para responder a una pregunta concreta: ese filtro, ¿aporta algo o es
@@ -266,13 +334,16 @@ def run_rule_backtest(
 
     coste_lado = costes_por_lado(con_divisa)
     operaciones: list[dict] = []
-    descartes = {"sin_puntuacion": 0, "sin_tendencia": 0, "sin_volatilidad": 0}
+    descartes = {
+        "sin_puntuacion": 0, "sin_tendencia": 0, "sin_volatilidad": 0,
+        "sin_sector": 0, "sector_pequeno": 0,
+    }
     referencia: list[float] = []
 
     for as_of in rebalance_dates:
-        crudo = _snapshot(universe, as_of, solo_momentum)
-        if not crudo:
-            continue
+        crudo, fuera = _snapshot(universe, as_of, solo_momentum)
+        for motivo, n in fuera.items():
+            descartes[motivo] += n
 
         for symbol, entrada in crudo.items():
             score = entrada.get("score")
@@ -311,14 +382,93 @@ def run_rule_backtest(
             )
             if operacion is None:
                 continue
-            operaciones.append({**operacion, "symbol": symbol, "score": round(score, 3)})
+            operaciones.append({**operacion, "symbol": symbol, "sector": entrada["sector"],
+                                "score": round(score, 3)})
 
-    resumen = _resumen(
-        operaciones, referencia, descartes, coste_lado, exigir_tendencia, favorable_min
-    )
+    resumen = _resumen(operaciones, referencia, descartes, coste_lado)
+    # Con qué se midió, también sin operaciones: la configuración describe la
+    # ejecución, no el resultado, y al leerlo guardado dice si mide las reglas
+    # de ahora (`vigencia`).
+    resumen.update(marca_del_metodo(exigir_tendencia, favorable_min, clase, ratio_objetivo))
     resumen["clase"] = clase
     resumen["solo_momentum"] = solo_momentum
+    resumen["puntuacion"] = _como_se_puntuo(universe)
+    if resumen["n_operaciones"] == 0 and not referencia and (descartes["sector_pequeno"] or descartes["sin_sector"]):
+        resumen["nota"] = (
+            f"Ningún sector llegó a {MIN_SECTOR_SIZE} empresas con datos en ninguna fecha: "
+            "cada empresa se puntúa dentro de su sector, como en la lista del día, y con "
+            f"menos de {MIN_SECTOR_SIZE} no hay comparación con sentido. Elige al menos "
+            f"{MIN_SECTOR_SIZE} empresas de un mismo sector, o ejecuta "
+            "scripts/run_rule_backtest.py sobre un universo amplio."
+        )
     return resumen
+
+
+def _como_se_puntuo(universe: dict[str, dict]) -> dict:
+    """La puntuación del backtest, dicha: por sector, con cuántas de cada uno y
+    lo que no se pudo puntuar."""
+    sectores: dict[str, int] = {}
+    sin_sector: list[str] = []
+    for symbol, data in universe.items():
+        if data.get("sector"):
+            sectores[data["sector"]] = sectores.get(data["sector"], 0) + 1
+        else:
+            sin_sector.append(symbol)
+    return {
+        "metodo": "por_sector",
+        "sectores": dict(sorted(sectores.items())),
+        "sin_sector": sin_sector,
+        "nota": (
+            "Cada empresa se puntúa contra las de su sector que tienen datos en esa fecha, "
+            "con la misma función que la lista del día; un sector con menos de "
+            f"{MIN_SECTOR_SIZE} se queda fuera esa fecha. Los pares son los del backtest, "
+            "no el sector entero del índice: con pocas por sector la puntuación es más "
+            "ruidosa que la de la lista. El sector es el de hoy (archivo del universo): "
+            "una empresa que cambió de sector cuenta en el de ahora, igual que el universo "
+            "son los miembros de hoy."
+        ),
+    }
+
+
+def marca_del_metodo(
+    exigir_tendencia: bool = True,
+    favorable_min: float = FAVORABLE_MIN,
+    clase: str = "accion",
+    ratio_objetivo: float = RATIO_OBJETIVO,
+) -> dict:
+    """Con qué se midió, guardado con cada resultado: sin esto, un backtest
+    guardado no puede decir si mide las reglas de ahora (`vigencia`). Desde la
+    revisión 4 la entrada lleva la banda del motor (los guardados sin
+    `banda_tendencia_pct` entraban con «precio > media»), y desde M10 la versión
+    del método (los guardados sin ella puntuaban con el z-score global).
+
+    Los números del stop y del objetivo van con sus valores (`stop`): son
+    umbrales del motor (`decision`), y si alguien los mueve, lo medido con los
+    de antes deja de calibrar solo, sin depender de acordarse de subir
+    `VERSION_METODO` (decisión de Victor, 30 nov)."""
+    return {
+        "version_metodo": VERSION_METODO,
+        "filtro_tendencia": exigir_tendencia,
+        "banda_tendencia_pct": BANDA_TENDENCIA_ENTRAR_PCT if exigir_tendencia else None,
+        "umbral": favorable_min,
+        "stop": {
+            "topes_pct": list(TOPES_STOP.get(clase, TOPES_STOP["accion"])),
+            "volatilidades": STOP_VOLATILIDADES,
+            "sesiones_mes": SESIONES_MES,
+            "cierres_vol": CIERRES_VOL,
+            "ratio_objetivo": ratio_objetivo,
+        },
+    }
+
+
+# Cómo se dice cada número del stop cuando cambia.
+_PARTES_DEL_STOP = {
+    "topes_pct": "los topes del stop",
+    "volatilidades": "las desviaciones del stop",
+    "sesiones_mes": "las sesiones de un mes",
+    "cierres_vol": "los cierres de la volatilidad",
+    "ratio_objetivo": "el objetivo (veces el stop)",
+}
 
 
 def _resumen(
@@ -326,8 +476,6 @@ def _resumen(
     referencia: list[float],
     descartes: dict,
     coste_lado: float,
-    exigir_tendencia: bool,
-    favorable_min: float,
 ) -> dict:
     n = len(operaciones)
     if n == 0:
@@ -338,13 +486,6 @@ def _resumen(
             "descartes": descartes,
             "coste_por_lado_pct": round(coste_lado, 2),
             "coste_total_por_operacion_pct": round(2 * coste_lado, 2),
-            # La configuración describe la ejecución, no el resultado: sin ella
-            # no se sabe qué se probó cuando no salió ninguna operación.
-            "filtro_tendencia": exigir_tendencia,
-            # Desde la revisión 4 la entrada lleva la banda del motor; los
-            # guardados sin esta clave entraban con «precio > media».
-            "banda_tendencia_pct": BANDA_TENDENCIA_ENTRAR_PCT if exigir_tendencia else None,
-            "umbral": favorable_min,
             "nota": (
                 "Ninguna operación cumplió las condiciones en el periodo. Sin "
                 "operaciones no hay nada que validar."
@@ -400,9 +541,6 @@ def _resumen(
         "coste_por_lado_pct": round(coste_lado, 2),
         "coste_total_por_operacion_pct": round(2 * coste_lado, 2),
         "desglose_costes": desglose_de_costes(coste_lado > COMISION_PCT + HORQUILLA_PCT + DESLIZAMIENTO_PCT),
-        "filtro_tendencia": exigir_tendencia,
-        "banda_tendencia_pct": BANDA_TENDENCIA_ENTRAR_PCT if exigir_tendencia else None,
-        "umbral": favorable_min,
         "descartes": descartes,
         "operaciones": operaciones[-200:],
         # Una media resume mal: dos sistemas con el mismo +2 % son cosas
@@ -642,4 +780,172 @@ def ventanas_rodantes(operaciones: list[dict], n_ventanas: int = 4) -> dict:
         )
         if ventanas
         else "Sin ventanas evaluables.",
+    }
+
+
+# --- ¿Mide un backtest guardado las reglas de ahora? -------------------------
+#
+# Lo guardado no se borra ni se reescribe (no destructivo): se juzga al leerlo.
+# `signals._stored_rule_backtest` pasa cada uno por `leer_guardado`, y uno medido
+# con otro método llega a la decisión SIN sus cifras (`fiable`, esperanza,
+# ventaja, distribución): no puede dar «calibrada», «refutada» ni escenarios por
+# descuido de quien lo lea. Lo que se dijo entonces viaja aparte, en `medido`.
+
+
+def _pct(puntos: float) -> str:
+    return fmt_pct(puntos, 2, en_puntos=True, ceros=False)
+
+
+def vigencia(guardado: dict, guardado_en=None) -> dict:
+    """¿Midió este backtest las reglas que la app ejecuta hoy? Y si no, en qué
+    se diferenciaba, en palabras.
+
+    -> {"vigente": bool, "diferencias": [str]}
+
+    Criterio (decisión de Victor, 30 nov): vale solo el que declara la
+    `version_metodo` de ahora, entra con la banda y el umbral del motor y midió
+    el stop y el objetivo con sus números de ahora (`marca_del_metodo`). Los
+    guardados antes de este cambio no llevan versión: todos puntuaban con el
+    z-score global (M10), los que no llevan `banda_tendencia_pct` entraban con
+    «precio > media» (revisión 4), y la volatilidad del stop no dejó huella —solo
+    la fecha, y solo para decir que uno anterior al cambio usó la vieja—. Antes
+    seguían dando «calibrada».
+    """
+    diferencias: list[str] = []
+    version = guardado.get("version_metodo")
+    if version is None:
+        diferencias.append(
+            "puntuaba cada empresa contra todo el universo, no dentro de su sector como la lista del día"
+        )
+    elif version != VERSION_METODO:
+        diferencias.append(
+            f"se midió con la versión {version} del método, y la de ahora es la {VERSION_METODO}"
+        )
+
+    banda = guardado.get("banda_tendencia_pct")
+    if guardado.get("filtro_tendencia") is False:
+        diferencias.append("entraba sin el filtro de la media de 200 sesiones")
+    elif banda is None:
+        diferencias.append(
+            "entraba con «precio por encima de la media de 200 sesiones», sin la banda del motor, "
+            f"la media + {_pct(BANDA_TENDENCIA_ENTRAR_PCT)}"
+        )
+    elif banda != BANDA_TENDENCIA_ENTRAR_PCT:
+        diferencias.append(
+            f"entraba con la media + {_pct(banda)}, y la banda del motor es + {_pct(BANDA_TENDENCIA_ENTRAR_PCT)}"
+        )
+
+    if version is not None:
+        clase = guardado.get("clase", "accion")
+        ahora = marca_del_metodo(clase=clase)["stop"]
+        antes = guardado.get("stop")
+        if not isinstance(antes, dict):
+            diferencias.append("no anotó con qué números medía el stop y el objetivo")
+        elif antes != ahora:
+            cambios = [_PARTES_DEL_STOP.get(k, k) for k in ahora if antes.get(k) != ahora[k]]
+            diferencias.append("medía el stop con otros números: " + ", ".join(cambios))
+
+    umbral = guardado.get("umbral")
+    if umbral is not None and umbral != FAVORABLE_MIN:
+        diferencias.append(
+            f"compraba desde una puntuación de {fmt_num(umbral, signo=True)}, y la de ahora es "
+            f"{fmt_num(FAVORABLE_MIN, signo=True)}"
+        )
+
+    if version is None:
+        # Solo la fecha dice algo de la volatilidad, y solo hacia atrás.
+        if pit.disponible_en(VOLATILIDAD_DEL_MOTOR_DESDE, guardado_en) is False:
+            diferencias.append("medía el stop con su propia volatilidad, no con la del motor")
+        else:
+            diferencias.append(
+                "no anotó con qué volatilidad medía el stop, y la del motor entró el "
+                f"{fmt_fecha(VOLATILIDAD_DEL_MOTOR_DESDE.date())}"
+            )
+    return {"vigente": not diferencias, "diferencias": diferencias}
+
+
+def leer_guardado(guardado: dict, guardado_en=None) -> dict:
+    """Un backtest guardado tal como puede usarlo la decisión.
+
+    Vigente: el resultado entero, con `vigente: True` y su fecha. Medido con
+    otro método: SIN las cifras que calibran (ni `fiable`, ni esperanza, ni
+    ventaja, ni distribución), con `vigente: False`, las `diferencias` y lo que
+    dijo entonces en `medido`. Así `decision._confianza` lo lee «sin calibrar» y
+    `_escenarios` no saca percentiles de unas reglas que ya no son estas.
+    """
+    # Con zona: SQLite la pierde al guardar (un instante sin zona es UTC).
+    cuando = pit.marca(guardado_en)
+    fecha = cuando[0].isoformat() if cuando is not None else None
+    v = vigencia(guardado, guardado_en)
+    if v["vigente"]:
+        return {**guardado, "vigente": True, "guardado_en": fecha}
+    return {
+        "vigente": False,
+        "clase": guardado.get("clase", "accion"),
+        "guardado_en": fecha,
+        "particion": guardado.get("particion"),
+        "diferencias": v["diferencias"],
+        # Lo que dijo con aquellas reglas: no prueba nada de las de ahora, pero
+        # una refutación es motivo para volver a ejecutarlo antes de fiarse.
+        "medido": {
+            "confianza": _confianza(guardado),
+            "n_operaciones": guardado.get("n_operaciones"),
+            "fiable": guardado.get("fiable"),
+            "esperanza_pct": guardado.get("esperanza_pct"),
+            "ventaja_pct": guardado.get("ventaja_pct"),
+        },
+    }
+
+
+def estado_de_las_reglas(reglas: dict | None, clase: str = "accion") -> dict:
+    """Qué se puede decir hoy de las reglas, por qué y cómo cambiarlo.
+
+    `reglas` es lo que devuelve `signals._stored_rule_backtest` (ya pasado por
+    `leer_guardado`). Una sola redacción para el pie de la lista del día, el
+    panel de Señales y la confianza de la ficha; la etiqueta es la de las filas
+    (`decision._confianza`), que es la que manda.
+    """
+    confianza = _confianza(reglas)
+    medido = (reglas or {}).get("medido") or {}
+    frase: str
+    if confianza == "calibrada":
+        frase = ("En el backtest de reglas superaron a comprar a ciegas; haber "
+                 "funcionado antes no garantiza que funcionen ahora.")
+    elif confianza == "refutada":
+        frase = ("El backtest de reglas dice que perdían dinero o ganaban menos que "
+                 "comprar a ciegas: lo que ves es lo que dictan las reglas, no una "
+                 "recomendación.")
+    elif reglas and reglas.get("vigente") is False:
+        entonces = ""
+        if medido.get("confianza") in ("calibrada", "refutada"):
+            entonces = (f" Con aquellas reglas salió «{etiqueta(medido['confianza'])}», "
+                        "que no dice nada de las de ahora.")
+        cuando = f", del {fmt_fecha(reglas['guardado_en'])}," if reglas.get("guardado_en") else ""
+        frase = (
+            f"Las reglas están sin calibrar. El último backtest guardado{cuando} se midió con "
+            "la regla anterior: " + "; ".join(reglas.get("diferencias") or []) + "." + entonces
+            + " Vuelve a ejecutar el backtest de reglas (scripts/run_rule_backtest.py)."
+        )
+    elif reglas and not reglas.get("fiable"):
+        frase = ("Las reglas son razonables pero aún no están validadas contra "
+                 "histórico: el último backtest tiene muy pocas operaciones para "
+                 "concluir nada.")
+    elif reglas:
+        frase = ("Las reglas son razonables pero aún no están validadas contra "
+                 "histórico: el backtest no tiene con qué compararlas (comprar a ciegas).")
+    else:
+        frase = ("Las reglas son razonables pero aún no están validadas contra "
+                 "histórico — ejecuta el backtest en Señales para saber si han funcionado.")
+    return {
+        "clase": clase,
+        "confianza": confianza,
+        # None: no hay ningún backtest guardado de esta clase.
+        "vigente": None if reglas is None else reglas.get("vigente"),
+        "frase": frase,
+        "diferencias": (reglas or {}).get("diferencias") or [],
+        "guardado_en": (reglas or {}).get("guardado_en"),
+        "n_operaciones": (reglas or {}).get("n_operaciones"),
+        "medido": medido or None,
+        "version_metodo": VERSION_METODO,
+        "como_ejecutar": COMO_EJECUTAR.get(clase, COMO_EJECUTAR["accion"]),
     }

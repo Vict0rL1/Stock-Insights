@@ -4,6 +4,7 @@ import { Histograma } from '../components/Sparkline'
 import { api } from '../api/client'
 import type {
   BacktestResponse,
+  EstadoReglas,
   QuantSignal,
   RuleBacktestResponse,
   ScanResponse,
@@ -644,6 +645,19 @@ function RuleBacktestPanel({ result }: { result: RuleBacktestResponse }) {
         </p>
       )}
 
+      {result.puntuacion && (
+        <p className="mt-2 text-xs text-slate-600">
+          <strong>Puntuación por sector, como la lista del día</strong>
+          {result.mercado ? ` (sectores de ${result.mercado.name})` : ''}:{' '}
+          {Object.entries(result.puntuacion.sectores)
+            .map(([sector, n]) => `${sector} ${n}`)
+            .join(' · ')}
+          {result.puntuacion.sin_sector.length > 0 &&
+            `. Sin sector en ese mercado, no se ${plural(result.puntuacion.sin_sector.length, 'puntúa', 'puntúan')}: ${result.puntuacion.sin_sector.join(', ')}`}
+          . {result.puntuacion.nota}
+        </p>
+      )}
+
       {/* Que el filtro de tendencia aporte o no es comprobable, y por eso se
           comprueba: mantener una regla por intuición es lo contrario de esto. */}
       {result.comparativa_sin_filtro_tendencia.n_operaciones > 0 && (
@@ -664,11 +678,88 @@ function RuleBacktestPanel({ result }: { result: RuleBacktestResponse }) {
   )
 }
 
+/** ¿Están validadas las reglas? El backtest de reglas guardado que vale hoy
+ *  (`/api/signals/rule-backtest/estado`), con el porqué cuando no calibra y la
+ *  orden que lo vuelve a ejecutar. Un backtest medido con la regla anterior
+ *  seguía dando «calibrada»; ahora queda «sin calibrar» y aquí se dice por qué
+ *  (decisión de Victor, 30 nov). */
+function EstadoDeLasReglas() {
+  const estado = useDato(() => api.estadoReglas('accion'), 'reglas:accion')
+  return (
+    <section aria-labelledby="estado-reglas" className="rounded-xl border border-slate-200 bg-white p-4">
+      <h2 id="estado-reglas" className="text-sm font-semibold text-slate-800">
+        ¿Están validadas las reglas de compra y venta?
+      </h2>
+      <div className="mt-2">
+        <BloqueDatos carga={estado} que="el estado del backtest de reglas">
+          {(e) => <ContenidoEstadoReglas estado={e} />}
+        </BloqueDatos>
+      </div>
+    </section>
+  )
+}
+
+const TONO_ESTADO: Record<EstadoReglas['confianza'], string> = {
+  calibrada: 'bg-emerald-50 text-emerald-900',
+  refutada: 'bg-red-50 text-red-800',
+  sin_calibrar: 'bg-slate-100 text-slate-700',
+}
+
+function ContenidoEstadoReglas({ estado }: { estado: EstadoReglas }) {
+  const deOtraRegla = estado.vigente === false
+  return (
+    <>
+      <p
+        className={`rounded-lg px-3 py-2 text-sm leading-relaxed ${
+          deOtraRegla ? 'bg-amber-50 text-amber-900' : TONO_ESTADO[estado.confianza]
+        }`}
+      >
+        <strong>Ahora: {etiqueta(estado.confianza)}.</strong> {estado.frase}
+      </p>
+      {deOtraRegla && estado.diferencias.length > 0 && (
+        <div className="mt-2 text-xs text-slate-600">
+          <p>
+            El backtest guardado el {fmtFecha(estado.guardado_en)} se midió con otras reglas que
+            las que la app ejecuta hoy:
+          </p>
+          <ul className="mt-1 space-y-0.5">
+            {estado.diferencias.map((d) => (
+              <li key={d}>· {d}</li>
+            ))}
+          </ul>
+          <p className="mt-1">
+            No se borra: sigue guardado, pero ya no calibra ni refuta nada hasta que lo vuelvas a
+            ejecutar.
+          </p>
+        </div>
+      )}
+      <div className="mt-3 text-xs leading-relaxed text-slate-600">
+        <p>
+          <strong>{estado.vigente === null ? 'Cómo ejecutarlo' : 'Cómo volver a ejecutarlo'}:</strong>{' '}
+          desde la línea de comandos, sobre un universo amplio (README, «¿Y funcionan? El backtest de
+          reglas»):
+        </p>
+        <pre className="mt-1 whitespace-pre-wrap break-all rounded bg-slate-900 px-3 py-2 text-[11px] text-slate-100">
+          <code>{estado.como_ejecutar}</code>
+        </pre>
+        <p className="mt-1">
+          Al terminar, la lista del día y la ficha lo leen solas. Cada empresa se puntúa dentro de su
+          sector, como en la lista del día, así que el botón «Validar reglas» de «Universo propio»
+          (hasta {MAX_UNIVERSO} empresas) solo sirve para probar: necesita al menos 3 de un mismo
+          sector y da muy pocas operaciones.
+        </p>
+      </div>
+    </>
+  )
+}
+
 /** El tope del backend (`MAX_UNIVERSE` en `routers/signals.py`). */
 const MAX_UNIVERSO = 15
 
 function ManualMode() {
-  const [universe, setUniverse] = useState('AAPL, MSFT, GOOGL, JNJ, KO, XOM, JPM, PG')
+  // Tres de cada sector: el backtest de reglas puntúa dentro de cada sector
+  // (M10), y con uno o dos por sector no puntuaba ninguna.
+  const [universe, setUniverse] = useState('AAPL, MSFT, NVDA, JNJ, PFE, MRK, JPM, BAC, WFC, XOM, CVX, COP')
   const [useNews, setUseNews] = useState(false)
   const [result, setResult] = useState<SignalResponse | null>(null)
   const [backtest, setBacktest] = useState<BacktestResponse | null>(null)
@@ -807,6 +898,8 @@ export function SignalsPage() {
         una frecuencia histórica con intervalo de confianza, no una predicción sobre esa
         empresa en concreto.
       </div>
+
+      <EstadoDeLasReglas />
 
       <nav className="flex gap-1 border-b border-slate-200">
         {(

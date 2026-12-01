@@ -16,6 +16,8 @@ from __future__ import annotations
 import math
 from statistics import NormalDist
 
+from app.analysis.markets import MIN_SECTOR_SIZE
+
 # Familias de factores y su peso por defecto en el compuesto. Suman 1.
 # Sentimiento pesa menos porque NO es backtesteable (ver backtest.py) y
 # porque su horizonte natural es mucho más corto que 6-12 meses.
@@ -178,6 +180,39 @@ def composite_score(
         "coverage": total_weight / sum(weights.values()),
         "contributions": contributions,
         "families": families,
+    }
+
+
+def puntuar_sector(
+    raw_por_simbolo: dict[str, dict], weights: dict[str, float] | None = None
+) -> dict:
+    """El compuesto de cada empresa frente a las demás de su sector.
+
+    z-score de cada factor sobre el conjunto que se pasa, media por familia y
+    compuesto ponderado. Es LA puntuación de la lista del día, que llama aquí con
+    cada sector del mercado (`signals._score_symbols`), y la del backtest de
+    reglas, que llama con cada sector en cada fecha (`rule_backtest._snapshot`).
+    Antes el backtest puntuaba con un z-score de todo su universo y la lista
+    dentro de cada sector: el veredicto que se calibraba no era el que enseñaba
+    la app (M10, decisión de Victor, 30 nov). Una sola función para las dos: una
+    copia acabaría separándose.
+
+    `utilizable` es la otra mitad de la regla: un sector con menos de
+    `MIN_SECTOR_SIZE` empresas con factores no produce z-scores con sentido y se
+    descarta entero, en la lista y en el backtest.
+    -> {"utilizable": bool, "compuestos": {símbolo: composite_score(...)}}
+    """
+    nombres = {f for raw in raw_por_simbolo.values() for f in raw}
+    factor_z = {
+        f: zscores({s: raw.get(f) for s, raw in raw_por_simbolo.items()}) for f in nombres
+    }
+    familias = family_scores(factor_z)
+    return {
+        "utilizable": len(raw_por_simbolo) >= MIN_SECTOR_SIZE,
+        "compuestos": {
+            s: composite_score({f: familias[f].get(s) for f in familias}, weights or DEFAULT_WEIGHTS)
+            for s in raw_por_simbolo
+        },
     }
 
 

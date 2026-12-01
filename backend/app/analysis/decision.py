@@ -927,9 +927,10 @@ def _escenarios(reglas: dict | None) -> dict | None:
     dos cosas distintas: casi la mitad de las operaciones no llegan a ninguno
     de los dos y vencen por plazo en algún punto intermedio. Estos percentiles
     salen del histórico simulado, así que describen lo que pasó — no un
-    supuesto sobre lo que pasará.
+    supuesto sobre lo que pasará. Los de un backtest medido con otras reglas
+    (`vigente: False`) describen aquellas, no estas.
     """
-    if not reglas or not reglas.get("fiable"):
+    if not reglas or not reglas.get("fiable") or reglas.get("vigente") is False:
         return None
     dist = reglas.get("distribucion") or {}
     escenarios = dist.get("escenarios")
@@ -965,8 +966,12 @@ def _confianza(reglas: dict | None = None) -> str:
     validadas contra el histórico» de unas reglas que nadie había probado: el
     modelo puede ordenar bien y las reglas perder igualmente. Y una esperanza o
     una ventaja desconocidas no se dan por buenas: no se pudo comprobar.
+
+    Un backtest medido con otras reglas (`vigente: False`, de
+    `rule_backtest.leer_guardado`) no dice nada de estas: «sin calibrar» aunque
+    trajera sus cifras (decisión de Victor, 30 nov).
     """
-    if not reglas or not reglas.get("fiable"):
+    if not reglas or not reglas.get("fiable") or reglas.get("vigente") is False:
         return "sin_calibrar"
     esperanza = reglas.get("esperanza_pct")
     ventaja = reglas.get("ventaja_pct")
