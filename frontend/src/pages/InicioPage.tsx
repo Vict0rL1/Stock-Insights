@@ -18,7 +18,7 @@ import { alcanceDeLaRegla, atencionDeCartera, decidida, deLaLista, porQueSoloSuS
 import { PreguntaIA } from '../components/ia/PreguntaIA'
 import { useListaDiaria, type ListaDiaria } from '../hooks/useListaDiaria'
 import { avisoDeLaFila, carteraRepasada, SIN_TESIS, tesisInvalidadas, type AvisoDePosicion, type TesisDeCartera } from '../lib/avisos'
-import { etiqueta } from '../lib/etiquetas'
+import { etiqueta, nombreDeSector } from '../lib/etiquetas'
 import { fmtDinero, fmtFecha, fmtNum, fmtPct, fmtPrecio, plural, signoLeido } from '../lib/formato'
 import { RUTAS, rutaCartera, rutaEmpresa, rutaExplorar } from '../lib/rutas'
 import { listaDeSimbolos } from '../lib/simbolos'
@@ -552,7 +552,7 @@ function TarjetaIdea({
           <div className="font-semibold text-slate-900">
             {idea.symbol} <span className="font-normal text-slate-500">{idea.context.name}</span>
           </div>
-          <div className="text-xs text-slate-400">{idea.context.sector_name}</div>
+          <div className="text-xs text-slate-400">{nombreDeSector(idea.context.sector_name)}</div>
         </div>
         {idea.price && (
           <div className="shrink-0 text-right">

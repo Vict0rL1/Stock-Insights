@@ -8,7 +8,7 @@ import type {
   MultipleStats,
   UmbralInforme,
 } from '../../api/types'
-import { etiqueta } from '../../lib/etiquetas'
+import { etiqueta, nombreDeSector } from '../../lib/etiquetas'
 import { fmtCompacto, fmtFecha, fmtFrente, fmtNum, fmtPct, plural } from '../../lib/formato'
 import { useLlmStatus } from '../../lib/llm'
 import { ausenteSi404, mensajeDeError, useDato } from '../../lib/useDato'
@@ -247,7 +247,7 @@ function Informe({
         <dl className="mt-2 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
           <div>
             <dt className="text-xs text-slate-400">Sector</dt>
-            <dd>{business.sector ?? '—'}</dd>
+            <dd>{nombreDeSector(business.sector) ?? '—'}</dd>
           </div>
           <div>
             <dt className="text-xs text-slate-400">Capitalización</dt>

@@ -36,3 +36,43 @@ el término no es el de esta tabla o si su definición usa algo de la columna «
 | Ganancia o pérdida | P&L | | «realizado» (posiciones cerradas) y «no realizado» (abiertas). |
 | Precio fuera de lo esperable | precio viejo | | Rescatado de caché porque todas las fuentes fallaron; siempre con su antigüedad. |
 | Dato que falta | sin datos / desconocido | | Ausente ≠ cero: nunca se rellena con 0. |
+
+## Sectores
+
+Los nombres de sector llegan de las fuentes en inglés: los once sectores GICS en los universos de
+acciones (`backend/app/data/universe_*.csv`) y los de Yahoo en el perfil de yfinance y en el desglose de
+un ETF. Se guardan y se sirven tal cual —son la clave con que se agrupa en los topes por sector y en la
+exposición, y la que congelan las instantáneas— y se escriben en español al mostrarlos, con una sola
+tabla: `SECTORES` en `backend/app/etiquetas.py` (`nombre_de_sector`; en el frontend, `nombreDeSector`,
+sobre su copia exportada). Decisión de Victor, 30 nov. `backend/tests/test_glosario.py` comprueba que
+estas dos tablas y la del código dicen lo mismo, y que cada sector de los universos está aquí.
+
+Un sector que no está en la tabla (la industria que da Finnhub en el perfil, como «Banking») sale como lo
+trae la fuente: es un dato, no un código.
+
+| Sector GICS | Término | Nota |
+|---|---|---|
+| Communication Services | servicios de comunicación | |
+| Consumer Discretionary | consumo discrecional | |
+| Consumer Staples | consumo básico | |
+| Energy | energía | |
+| Financials | financiero | Como el universo «Financiero». |
+| Health Care | salud | |
+| Industrials | industria | |
+| Information Technology | tecnología de la información | |
+| Materials | materiales | |
+| Real Estate | inmobiliario | |
+| Utilities | servicios públicos | |
+| Cripto | cripto | El universo de cripto ya lo nombra en español. |
+
+Los de Yahoo que no coinciden con un nombre GICS (los que coinciden se escriben igual). El desglose de
+un ETF trae los mismos como claves (`healthcare`, `financial_services`…), con el mismo término.
+
+| Sector de Yahoo | Término | Nota |
+|---|---|---|
+| Technology | tecnología | Otra clasificación que GICS: no se iguala a «tecnología de la información». |
+| Healthcare | salud | |
+| Financial Services | servicios financieros | |
+| Consumer Cyclical | consumo cíclico | |
+| Consumer Defensive | consumo defensivo | |
+| Basic Materials | materiales básicos | |

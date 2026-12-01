@@ -35,6 +35,7 @@ import {
 // fallo: se resuelve a `null` y la pantalla lo dice como ausencia. Cualquier
 // otro error sigue siendo un error, con su motivo y «Reintentar» (ítem 2.1).
 import { nullSi404, useDato, type CargaConReintento } from '../lib/useDato'
+import { nombreDeSector } from '../lib/etiquetas'
 
 // La traducción de las once pestañas de antes a las de ahora, para quien
 // redirige las rutas viejas (vive en `lib/pestanasFicha.ts`).
@@ -360,7 +361,7 @@ export function TickerPage() {
                     <span className="ml-2 text-sm font-normal text-slate-500">
                       {symbol}
                       {profile?.exchange ? ` · ${profile.exchange}` : ''}
-                      {profile?.sector ? ` · ${profile.sector}` : ''}
+                      {profile?.sector ? ` · ${nombreDeSector(profile.sector) ?? ''}` : ''}
                       {perfil.estado === 'listo' && profile === null ? ' · sin perfil en las fuentes configuradas' : ''}
                     </span>
                   </h1>

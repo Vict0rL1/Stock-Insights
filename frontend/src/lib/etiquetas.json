@@ -1,12 +1,30 @@
 {
  "_doc": "Generado por `python -m app.etiquetas` desde backend/app/etiquetas.py. No editar a mano.",
  "etiquetas": {
+  "Basic Materials": "materiales básicos",
   "COMPRAR_CON_EFECTIVO": "comprar con efectivo",
+  "Communication Services": "servicios de comunicación",
+  "Consumer Cyclical": "consumo cíclico",
+  "Consumer Defensive": "consumo defensivo",
+  "Consumer Discretionary": "consumo discrecional",
+  "Consumer Staples": "consumo básico",
+  "Cripto": "cripto",
   "EPS": "BPA",
+  "Energy": "energía",
+  "Financial Services": "servicios financieros",
+  "Financials": "financiero",
+  "Health Care": "salud",
+  "Healthcare": "salud",
   "INDETERMINADO": "indeterminado",
+  "Industrials": "industria",
+  "Information Technology": "tecnología de la información",
+  "Materials": "materiales",
   "NO_ACCION": "no hacer nada",
   "NO_TRADE": "no operar",
   "REVISAR_PARA_FINANCIAR": "revisar para financiar",
+  "Real Estate": "inmobiliario",
+  "Technology": "tecnología",
+  "Utilities": "servicios públicos",
   "a_favor": "a favor",
   "absoluta": "absoluta",
   "absoluto": "absoluto",
@@ -354,6 +372,67 @@
    "deuda neta (parcial)",
    false,
    "deuda neta (parcial)"
+  ]
+ ],
+ "sectores": {
+  "Basic Materials": "materiales básicos",
+  "Communication Services": "servicios de comunicación",
+  "Consumer Cyclical": "consumo cíclico",
+  "Consumer Defensive": "consumo defensivo",
+  "Consumer Discretionary": "consumo discrecional",
+  "Consumer Staples": "consumo básico",
+  "Cripto": "cripto",
+  "Energy": "energía",
+  "Financial Services": "servicios financieros",
+  "Financials": "financiero",
+  "Health Care": "salud",
+  "Healthcare": "salud",
+  "Industrials": "industria",
+  "Information Technology": "tecnología de la información",
+  "Materials": "materiales",
+  "Real Estate": "inmobiliario",
+  "Technology": "tecnología",
+  "Utilities": "servicios públicos",
+  "basic_materials": "materiales básicos",
+  "communication_services": "servicios de comunicación",
+  "consumer_cyclical": "consumo cíclico",
+  "consumer_defensive": "consumo defensivo",
+  "energy": "energía",
+  "financial_services": "servicios financieros",
+  "healthcare": "salud",
+  "industrials": "industria",
+  "realestate": "inmobiliario",
+  "technology": "tecnología",
+  "utilities": "servicios públicos"
+ },
+ "casos_sector": [
+  [
+   "Health Care",
+   "Salud"
+  ],
+  [
+   "Information Technology",
+   "Tecnología de la información"
+  ],
+  [
+   "Financial Services",
+   "Servicios financieros"
+  ],
+  [
+   "realestate",
+   "Inmobiliario"
+  ],
+  [
+   "Cripto",
+   "Cripto"
+  ],
+  [
+   "Banking",
+   "Banking"
+  ],
+  [
+   "Sin sector",
+   "Sin sector"
   ]
  ]
 }

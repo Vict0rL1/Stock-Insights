@@ -1,4 +1,5 @@
 import type { Estres, RiskBudget } from '../../api/types'
+import { nombreDeSector } from '../../lib/etiquetas'
 import { fmtFecha, fmtFrente, fmtNum, fmtPct, plural, signoLeido } from '../../lib/formato'
 
 /** Las posiciones que el estrés no ve, por nombre y con la parte del dinero que
@@ -178,7 +179,8 @@ export function RiesgoAbiertoPanel({ risk, sinPosiciones = false }: { risk: Risk
           <ul className="mt-1 space-y-0.5 text-xs">
             {Object.entries(risk.por_grupo).sort((a, b) => b[1] - a[1]).map(([grupo, valor]) => (
               <li key={grupo} className="flex justify-between gap-3">
-                <span className="text-slate-600">{grupo}</span>
+                {/* El grupo es el sector tal como llega (decisión de Victor, 30 nov). */}
+                <span className="text-slate-600">{nombreDeSector(grupo)}</span>
                 <span className={`tabular-nums ${valor > risk.tope_grupo_pct ? 'text-red-600' : 'text-slate-700'}`}>
                   {fmtFrente(valor / 100, risk.tope_grupo_pct / 100, { pct: true })}
                 </span>

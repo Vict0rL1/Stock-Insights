@@ -226,8 +226,11 @@ def _posicion(s, symbol, cantidad=10, coste=100.0, abierta=None, cerrada=None, m
     inst = Instrument(symbol=symbol, name=symbol, sector="Tech", currency=moneda)
     s.add(inst)
     s.flush()
+    # Anotada el día de su compra: con el reloj real quedaba anotada después de
+    # AHORA y la reconstrucción no la vería (decisión de Victor, 30 nov).
+    abierta = abierta or AHORA - timedelta(days=60)
     s.add(Position(instrument_id=inst.id, quantity=cantidad, cost_basis=coste,
-                   opened_at=abierta or AHORA - timedelta(days=60), closed_at=cerrada,
+                   opened_at=abierta, registrado_en=abierta, closed_at=cerrada,
                    realized_pnl=0.0 if cerrada else None))
     s.commit()
 
@@ -601,7 +604,8 @@ def test_un_punto_fuera_de_banda_no_convierte_la_serie_de_la_candidata(session_f
         inst = Instrument(symbol="AAA", name="AAA", sector="Tech", currency="USD")
         s.add(inst)
         s.flush()
-        s.add(Position(instrument_id=inst.id, quantity=10, cost_basis=90.0, opened_at=AHORA - timedelta(days=60)))
+        s.add(Position(instrument_id=inst.id, quantity=10, cost_basis=90.0, opened_at=AHORA - timedelta(days=60),
+                       registrado_en=AHORA - timedelta(days=60)))
         # El efectivo en CAD trae la serie del CAD al contexto de la cartera.
         s.add(CashBalance(moneda="CAD", importe=130.0, as_of=ANOTADO, registrado_en=ANOTADO))
         s.commit()

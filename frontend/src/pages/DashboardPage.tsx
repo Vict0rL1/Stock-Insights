@@ -131,8 +131,11 @@ export function DashboardPage() {
                     const signo = pct === null ? 0 : signoLeido(fmtPct(pct, 2, { enPuntos: true }))
                     return (
                       <li key={s.symbol} className="flex items-center gap-2 text-sm">
+                        {/* Con su nombre entero al pasar por encima: «Tecnología de la
+                            información» no cabe en la columna (decisión de Victor, 30 nov). */}
                         <Link
                           to={rutaEmpresa(s.symbol)}
+                          title={s.label}
                           className="w-44 shrink-0 truncate text-slate-600 hover:underline"
                         >
                           {s.label}

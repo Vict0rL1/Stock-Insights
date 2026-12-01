@@ -172,8 +172,13 @@ def _instrumento(session, symbol: str, sector: str, moneda: str = "USD") -> Inst
 
 
 def _posicion(session, inst: Instrument, cantidad: float, coste: float, stop: float | None, dias: int = 200) -> None:
+    # Anotada el día de su compra, como el efectivo de abajo: sin `registrado_en`
+    # el lote quedaba anotado con el reloj real, después de AHORA, y el análisis
+    # de AHORA no lo vería (decisión de Victor, 30 nov). Con el reloj congelado
+    # del golden daba AHORA, también anterior: el golden no cambia.
+    abierta = AHORA - timedelta(days=dias)
     session.add(Position(instrument_id=inst.id, quantity=cantidad, cost_basis=coste, stop=stop,
-                         opened_at=AHORA - timedelta(days=dias)))
+                         opened_at=abierta, registrado_en=abierta))
 
 
 def _vacia(session, sv: ServicioFalso) -> None:

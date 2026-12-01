@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.analisis_empresa import tesis_vigente
+from app.analisis_empresa import puntos_de_la_tesis, tesis_vigente
 from app.analysis.fundamentals import aviso_roic, derive_ratio_series, growth_summary
 from app.analysis.thesis_watch import (
     CRECIMIENTOS,
@@ -176,6 +176,14 @@ def delete_thesis(thesis_id: int, session: Session = Depends(get_session)):
         select(Scenario).where(Scenario.thesis_id == thesis_id)
     ).scalars().all():
         session.delete(scenario)
+    # Sus puntos se quitan con ella, con la misma fecha y el mismo rastro que
+    # quitándolos uno a uno. Antes se quedaban huérfanos y vigentes: SQLite
+    # reutiliza el id de la última fila borrada, y la tesis siguiente heredaba
+    # en la vigilancia los puntos de la borrada (encontrado al aplicar la
+    # decisión de Victor del 30 nov).
+    ahora = datetime.now(timezone.utc)
+    for punto in puntos_de_la_tesis(session, thesis_id):
+        punto.borrado_en = ahora
     session.delete(thesis)
     session.commit()
     return {"deleted": thesis_id}
@@ -462,7 +470,8 @@ def confirmar_unidad(trigger_id: int, body: UnidadConfirmada, session: Session =
     había, para que se sepa de dónde sale (decisión de Victor, 30 nov).
     """
     record = session.get(ThesisTrigger, trigger_id)
-    if record is None:
+    # Uno quitado ya no se vigila: no hay unidad que confirmar.
+    if record is None or record.borrado_en is not None:
         raise HTTPException(status_code=404, detail="Disparador no encontrado")
     config = dict(record.config or {})
     dudosa = lecturas_de_unidad(config) if record.kind == "metrica" else None
@@ -487,10 +496,17 @@ def confirmar_unidad(trigger_id: int, body: UnidadConfirmada, session: Session =
 
 @router.delete("/triggers/{trigger_id}")
 def delete_trigger(trigger_id: int, session: Session = Depends(get_session)):
+    """Quita un punto de invalidación: deja de vigilarse desde ahora.
+
+    No borra la fila: la marca con la fecha de la baja (`borrado_en`, migración
+    0013). Borrarla sacaba el punto también de las reconstrucciones de cuando
+    existía; así, el análisis de una fecha anterior lo sigue viendo
+    (`analisis_empresa.puntos_de_la_tesis`; decisión de Victor, 30 nov).
+    """
     record = session.get(ThesisTrigger, trigger_id)
-    if record is None:
+    if record is None or record.borrado_en is not None:
         raise HTTPException(status_code=404, detail="Disparador no encontrado")
-    session.delete(record)
+    record.borrado_en = datetime.now(timezone.utc)
     session.commit()
     return {"deleted": trigger_id}
 
@@ -520,9 +536,8 @@ def vigilancia(
             vigentes[instrument.id] = vigente.id if vigente else None
     for thesis, instrument in filas:
         vigente = vigentes.get(instrument.id) == thesis.id
-        disparadores = session.execute(
-            select(ThesisTrigger).where(ThesisTrigger.thesis_id == thesis.id)
-        ).scalars().all()
+        # Los de hoy: los quitados guardan su rastro, pero ya no se vigilan.
+        disparadores = puntos_de_la_tesis(session, thesis.id)
         if not disparadores:
             salida.append(
                 {
@@ -674,9 +689,7 @@ def registrar_decision(
 
     vigilancia_actual = {"disparadores": [], "total": 0}
     if tesis is not None:
-        disparadores = session.execute(
-            select(ThesisTrigger).where(ThesisTrigger.thesis_id == tesis.id)
-        ).scalars().all()
+        disparadores = puntos_de_la_tesis(session, tesis.id)
         if disparadores:
             datos = _datos_para_vigilar(
                 service, symbol,

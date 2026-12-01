@@ -222,7 +222,7 @@ describe('las tarjetas de ideas', () => {
     // «grupo FTV+KO» y no es «KOF»; el de correlación solo recorta a FTV.
     const recortes_ideas: RecorteDelTamano[] = [
       { texto: 'DXCM: 10,9 % → 10,0 % (tope por posición).', limite: 'posición', ideas: ['DXCM'], todas: false },
-      { texto: '«Consumer Staples»: sin margen para ideas nuevas (tope por sector). Afecta a HSY.', limite: 'sector', ideas: ['HSY'], todas: false },
+      { texto: '«Consumo básico»: sin margen para ideas nuevas (tope por sector). Afecta a HSY.', limite: 'sector', ideas: ['HSY'], todas: false },
       { texto: '«grupo FTV+KO»: sin margen (tope por correlación). Afecta a FTV.', limite: 'correlación', ideas: ['FTV'], todas: false },
       { texto: 'Ideas nuevas al 0 %: la cartera que YA tienes estima un 22,2 % de volatilidad.', limite: 'volatilidad', ideas: ['DXCM', 'HSY', 'FTV', 'KOF'], todas: true },
     ]

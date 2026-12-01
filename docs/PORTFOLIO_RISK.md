@@ -265,7 +265,11 @@ describe («el riesgo real es mayor que el medido, no igual»).
 **Clústeres** (`clusters_de_riesgo`), modulares y con criterios objetivos:
 sector, industria, moneda, correlación medida ≥ 0,70 (enlace simple,
 `sizing.agrupar_por_correlacion`) y beta ≥ 1,3. Cada uno con su peso y su
-contribución. No es un modelo de factores y no lo finge.
+contribución. No es un modelo de factores y no lo finge. El de sector sirve en `etiqueta` el
+nombre de la fuente («Health Care»), como `sector` en cada posición, en la exposición y en el
+riesgo abierto por grupo: la pantalla lo escribe en español con la tabla de `etiquetas.SECTORES`,
+y los textos del backend (la nota de la exposición, los avisos del riesgo abierto, los recortes
+del tamaño) ya lo traen escrito así (decisión de Victor, 30 nov).
 
 `riesgo_de_anadir` simula la idea nueva al peso que propone el motor (reescalando
 el resto): volatilidad antes y después, su contribución y su correlación.
@@ -296,7 +300,11 @@ desconocido). Cuenta lo que ya se sabía en la fecha de la decisión: un saldo f
 la última fila, y con el mismo `as_of` la anotación posterior corrige a la anterior. Un
 `as_of` de solo día es el saldo de ese día UTC, no su medianoche: el de hoy (o el de mañana en
 UTC, que es el hoy de quien está al este) vale ahora y el de un día pasado, su último instante; uno con hora unos minutos adelantado (reloj de quien llama) se
-guarda como ahora. El POST responde `vigente` y, si un saldo más reciente sigue mandando, una
+guarda como ahora. Las posiciones, con la misma idea (decisión de Victor, 30 nov; migración
+0012): un lote cuenta si estaba comprado (`opened_at`) **y anotado** (`registrado_en`) en la
+fecha de la decisión (`contexto_cartera.lote_abierto_en`); uno anotado antes de la columna entra
+por su fecha de compra, como antes, y la reconstrucción lo dice (`lotes_sin_registro`). El POST
+del efectivo responde `vigente` y, si un saldo más reciente sigue mandando, una
 `nota` que lo dice. La pantalla de efectivo usa la misma regla. Otra moneda se convierte con
 el último tipo que ya se conocía en la fecha de la decisión (`punto_en_el_tiempo`: el del
 mismo día no, FRED lo publica después), nunca con uno posterior; sin ninguno, el

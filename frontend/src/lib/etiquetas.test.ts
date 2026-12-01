@@ -4,9 +4,25 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import datos from './etiquetas.json'
-import { etiqueta } from './etiquetas'
+import { etiqueta, nombreDeSector } from './etiquetas'
 
 afterEach(() => vi.restoreAllMocks())
+
+describe('sectores (decisión de Victor, 30 nov)', () => {
+  for (const [nombre, esperado] of datos.casos_sector as [string, string][])
+    it(`${nombre} → ${esperado}`, () => {
+      const aviso = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      expect(nombreDeSector(nombre)).toBe(esperado)
+      // Un sector que no está en la tabla es un dato, no un código: sin aviso.
+      expect(aviso).not.toHaveBeenCalled()
+    })
+
+  it('lo ausente sigue ausente, para que cada sitio diga a su manera que falta', () => {
+    expect(nombreDeSector(null)).toBeNull()
+    expect(nombreDeSector(undefined)).toBeNull()
+    expect(nombreDeSector('')).toBeNull()
+  })
+})
 
 describe('etiquetas', () => {
   for (const [codigo, mayuscula, esperado] of datos.casos as [string, boolean, string][])

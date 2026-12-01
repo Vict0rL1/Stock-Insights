@@ -4955,7 +4955,7 @@
     "risk_budget": {
      "avisos": [
       "Tienes un 16,7 % de la cartera en riesgo a la vez, por encima del 6 % que se suele considerar el tope. Si todo se gira en tu contra, eso es lo que pierdes.",
-      "«Consumer Staples» concentra un 16,7 % de riesgo. Las posiciones de un mismo grupo caen juntas, así que cuentan como una sola apuesta grande, no como varias pequeñas (tope sugerido: 3 %)."
+      "«Consumo básico» concentra un 16,7 % de riesgo. Las posiciones de un mismo grupo caen juntas, así que cuentan como una sola apuesta grande, no como varias pequeñas (tope sugerido: 3 %)."
      ],
      "margen_pct": 0.0,
      "nota": "El riesgo abierto es lo que perderías si TODAS tus posiciones tocaran su stop. Se agrupa por sector —y cripto en bloque, porque las grandes se correlacionan casi por completo— ya que lo que se mueve junto no diversifica. Los topes son convención de gestión de riesgo, no un resultado medido en esta app; la aritmética sí es exacta.",

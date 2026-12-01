@@ -240,6 +240,14 @@ class Position(Base):
     # de siempre (`decision.stop_guardado`). False: fijado (medido, tecleado o con
     # «Fijar stop»). NULL: guardado antes de la columna; se deduce del valor.
     stop_provisional: Mapped[bool | None] = mapped_column(Boolean)
+    # Desde la migración 0012 (decisión de Victor, 30 nov): cuándo se ANOTÓ el
+    # lote en la app, que no es `opened_at` (la fecha de compra, que escribe el
+    # usuario y puede ser de hace un mes). Sin esto, un lote anotado hoy con
+    # fecha atrasada entraba en las reconstrucciones de ayer, cuando la app aún
+    # no sabía nada de él (`contexto_cartera.lote_abierto_en`). Lo pone el
+    # código, nunca el usuario. NULL: anotado antes de la columna; se trata como
+    # antes (solo por su fecha de compra) y la reconstrucción lo dice.
+    registrado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Alert(Base):
@@ -323,6 +331,13 @@ class ThesisTrigger(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     # Cuándo saltó por última vez, para no repetir el mismo aviso cada carga.
     last_fired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Desde la migración 0013 (decisión de Victor, 30 nov): cuándo se quitó. Un
+    # punto quitado ya no se borra: borrar la fila lo sacaba también de las
+    # reconstrucciones de cuando existía, y el análisis del 12 de una tesis que
+    # entonces tenía un punto de «demanda» salía sin él. NULL: sigue vigente. Hoy
+    # no cuenta en ningún sitio; en el pasado, entre `created_at` y esto
+    # (`analisis_empresa.puntos_de_la_tesis`).
+    borrado_en: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Decision(Base):

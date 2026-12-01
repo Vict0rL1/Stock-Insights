@@ -9,7 +9,7 @@ empresa.
 
 | Pieza | Archivo | Qué hace |
 |---|---|---|
-| Regla común anti-anticipación | `backend/app/punto_en_el_tiempo.py` | `disponible_en(publicado, decision, obtenido_en)` → True / False / None; lo descargado durante el propio cálculo cuenta hasta `MARGEN_DE_DESCARGA` después: la cotización y la puntuación de pares (`descargado_a_tiempo`, fechadas al descargarlas) y el desempate por `obtenido_en` (la barra o el filing de hoy). Lo que trae una respuesta descargada (un titular, una observación de FRED), con `en_la_mano` (sin fecha, solo si la respuesta se descargó a tiempo), y una ventana que acaba en la decisión, con `en_ventana` (30 nov). El análisis, la congelación (`anomalias_temporales`) y el replay usan la misma regla |
+| Regla común anti-anticipación | `backend/app/punto_en_el_tiempo.py` | `disponible_en(publicado, decision, obtenido_en)` → True / False / None; lo descargado durante el propio cálculo cuenta hasta `MARGEN_DE_DESCARGA` después: la cotización y la puntuación de pares (`descargado_a_tiempo`, fechadas al descargarlas) y el desempate por `obtenido_en` (la barra o el filing de hoy). Lo que trae una respuesta descargada (un titular, una observación de FRED), con `en_la_mano` (sin fecha, solo si la respuesta se descargó a tiempo), y una ventana que acaba en la decisión, con `en_ventana` (30 nov). Lo que se puede quitar (un punto de tesis), con `existia_en` (creado ya y sin quitar todavía). El análisis, la congelación (`anomalias_temporales`) y el replay usan la misma regla |
 | Análisis de empresa | `backend/app/analisis_empresa.py` | Reúne precio, EDGAR con linaje, DCF inverso, tesis, noticias, señal, posición, decisión, riesgo, calidad, expectativas, confianza y coste de oportunidad |
 | Traza de reglas | `backend/app/analysis/decision.py` | Cada decisión trae `reglas` (resultado, valor, umbral, papel) y `cambiaria` |
 | Congelar y reproducir | `backend/app/snapshots.py` | `congelar_analisis`, `anterior_comparable`, `reproducir` |
@@ -107,6 +107,26 @@ posteriores, que eran los dos sitios que aún leían el reloj de la máquina:
 En vivo nada cambia: la petición de noticias es la misma (sin `hasta`, la misma
 entrada de caché) y el tipo, la misma observación. El golden, que congela el reloj,
 sale igual.
+
+Y desde la decisión 20 de Victor (30 nov), lo que dependía de lo que tú anotas o quitas:
+
+- **Lotes anotados después** (migración 0012). Un lote cuenta en `ahora` si estaba
+  comprado (`opened_at`, que escribes tú) **y anotado** (`registrado_en`, que pone la app)
+  y sin cerrar: `contexto_cartera.lote_abierto_en`, la misma regla para la posición que
+  decide y para la cartera del riesgo y del coste de oportunidad. Antes bastaba la fecha de
+  compra, y un lote anotado hoy con fecha de hace un mes entraba en la reconstrucción de
+  ayer. Los anotados antes de la columna (NULL) entran como antes, por su fecha de compra,
+  y la reconstrucción lo dice en la posición: `lotes_sin_registro` y `aviso_registro`
+  (solo al reconstruir; sin la clave, la posición es la de siempre).
+- **Puntos de tesis quitados** (migración 0013). Quitar uno lo marca con su fecha
+  (`borrado_en`) en vez de borrar la fila; la tesis, las expectativas y el registro leen sus
+  puntos con `analisis_empresa.puntos_de_la_tesis`: los creados ya y sin quitar todavía en
+  `ahora` (`punto_en_el_tiempo.existia_en`). Antes un punto quitado desaparecía también de
+  las reconstrucciones de cuando existía. Los quitados antes de la 0013 no dejaron rastro.
+
+Queda sin rastro lo que se sigue borrando o editando en su sitio: una posición borrada, una
+tesis borrada (sus puntos sí quedan marcados) y el stop subido con «Fijar stop», que una
+reconstrucción lee con el valor de hoy.
 
 ## El replay
 

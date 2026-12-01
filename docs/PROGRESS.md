@@ -186,6 +186,7 @@ git push origin 'refs/tags/fase-*:refs/tags/fase-*'   # cuando se pueda; despué
 - **Los sectores de las acciones salen en inglés** («Health Care», «Information Technology»): son los
   nombres GICS del universo, un dato y no un código, así que 1.8 no los tocó; los de un ETF (claves de
   yfinance) ya salen en español. Decidir en 2.x (glosario) si se traducen y con qué nombres.
+  **Resuelto (decisión 21 de Victor, 30 nov)**: ver «Sesión de decisiones».
 
 ## Revisión del 9-oct-2026 (tras la mudanza)
 
@@ -556,6 +557,7 @@ después, las expectativas del evento siguiente). Ahora todo pasa por la fecha d
 Los dobles de los tests creaban los puntos con el reloj real y analizaban el 12 de septiembre:
 se les da la fecha de su tesis. **Queda, para Victor:** un punto **borrado** después no se
 puede reconstruir (no queda rastro de la baja); guardarla pide una migración (`borrado_en`).
+*Resuelto (decisión 20 de Victor, 30 nov): migración 0013.*
 
 **A6.** (1) El filtro de `Host` cerraba el DNS rebinding, pero no las peticiones simples de otra
 web: con `Host: 127.0.0.1:8000`, el de verdad, un `<img>` hacia `/api/empresa/AAPL/analisis`
@@ -587,6 +589,7 @@ no guardan cuándo se anotaron (`opened_at` lo escribe el usuario), así que uno
 fecha atrasada entra en una reconstrucción anterior. Arreglarlo pide una columna
 `registrado_en` en `positions` (migración) y decidir qué hacer con las filas viejas, sin fecha
 de registro: exigirla como al efectivo las sacaría también del análisis de hoy. Golden idéntico.
+*Resuelto (decisión 20 de Victor, 30 nov): migración 0012; las filas viejas, como hasta ahora y dicho.*
 
 ### Tercera revisión (de los hermanos de A1–A6, workflow, 27 oct)
 
@@ -875,7 +878,7 @@ cada uno en su worktree, con tests que fallan sin el arreglo; golden idéntico.
   *Aplicado el 30 nov (decisiones 4 y 5).*
 - Que el tamaño sirva a qué ideas afecta cada recorte, de forma estructurada (hoy la tarjeta lo deduce
   del texto); cambia los golden `sizing` y `hoy`.
-- Bajas sin tocar: sectores y categorías en inglés, dos volatilidades con nombre parecido, empates en
+- Bajas sin tocar: sectores (*hechos el 1 dic, decisión 21*) y categorías en inglés, dos volatilidades con nombre parecido, empates en
   «más pegadas / más sueltas», colores repetidos en la leyenda del gráfico, rotulación de ETFs
   (solapamiento, AUM/Patrimonio) y textos internos como «versión de los umbrales d252a79».
 
@@ -1144,8 +1147,44 @@ pequeños; un cambio de golden aprobado aquí se regenera en su PR con este vist
     /api/theses/triggers/{id}/unidad` y su botón en Tesis y vigilancia; caso
     `puntos_viejos_en_veces` en el golden `tesis` (y `TOPE_LEGADO` pasa de exento a cubierto).
 20. Aprobada la migración 0009; nuevas, aditivas: `registrado_en` en los lotes y el rastro de los
-    puntos de tesis borrados.
-21. Sectores en español.
+    puntos de tesis borrados. — **Hecho**: 0009 sin tocar. **0012** (`positions.registrado_en`,
+    puesta por el código al anotar; las filas viejas, NULL): una reconstrucción solo cuenta los
+    lotes comprados y anotados en su `ahora` (`contexto_cartera.lote_abierto_en`, una regla para
+    decidir y para la cartera del contexto, antes dos copias); los de antes de la columna entran
+    por su fecha de compra y la posición reconstruida lo dice (`lotes_sin_registro`,
+    `aviso_registro`). **0013** (`thesis_triggers.borrado_en`): quitar un punto lo marca, no lo
+    borra; todo el que lee puntos pasa por `analisis_empresa.puntos_de_la_tesis` (hoy, los no
+    quitados; en `ahora`, `punto_en_el_tiempo.existia_en`). Encontrado de paso: borrar una tesis
+    dejaba sus puntos huérfanos y vigentes, y la siguiente tesis heredaba el id (SQLite lo
+    reutiliza) y los puntos; ahora se quitan con ella. Las dos migraciones solo se deshacen sin
+    nada que perder (como 0004 y 0008).
+21. Sectores en español. — **Hecho**: una tabla, `etiquetas.SECTORES` (los once GICS, los de Yahoo
+    del perfil y las claves de ETF que ya estaban), con los términos de la sección «Sectores» de
+    `docs/GLOSARIO.md` y un test que compara las dos; `nombre_de_sector` / `nombreDeSector` al
+    escribirlos. El dato servido no cambia; sí los textos del backend que nombran un sector y los
+    rótulos del tablero de mercado, que tenían su propia traducción.
+
+**Aplicadas el 1 dic (20 y 21), en un worktree y sin commit.** Golden: los 11 componentes,
+«igual» (el golden congela el reloj en `AHORA` y los lotes del paquete de extremos se anotan
+entonces; los sectores solo están como clave, `sectores[].key` en `hoy` y `posiciones[].sector`
+en `riesgo_cartera`, que no cambian). Fixtures del frontend: cambian `empresa_completa` y
+`empresa_deuda_parcial`, solo el aviso del riesgo abierto («Consumer Staples» → «Consumo
+básico»). Contratos: en una reconstrucción, `lotes_sin_registro` y `aviso_registro` en la posición
+del análisis (`posiciones_para_decidir`) y en las del contexto de cartera; `DELETE
+/api/theses/triggers/{id}` marca en vez de borrar (misma respuesta) y responde 404 a uno ya
+quitado, como `PATCH …/unidad`; `DELETE /api/theses/{id}` quita sus puntos; `label` de
+`/api/market/sectors` con los términos del glosario («Utilities» → «Servicios públicos»,
+«Tecnología» → «Tecnología de la información», «Industriales» → «Industria», «Comunicaciones» →
+«Servicios de comunicación»); los textos con un sector (`recortes` del tamaño, `avisos` del riesgo
+abierto, `nota` de la exposición por sector, `aviso_sectores` y `motivo` del Multifactor), en
+español; `etiquetas.json` exporta `sectores` y `casos_sector`; dentro, `pit.existia_en`,
+`contexto_cartera.lote_abierto_en` y `sin_registro`, `analisis_empresa.puntos_de_la_tesis`,
+`etiquetas.SECTORES` y `nombre_de_sector`. Tests en `tests/test_decisiones_30_nov_registro.py`,
+`tests/test_decisiones_30_nov_sectores.py`, `test_etiquetas`, `test_glosario` y en el frontend
+(`etiquetas.test.ts`, `MiCarteraPage.test.tsx`): todos fallan sin su cambio. Fuera: los prompts de
+la IA siguen pasando el sector de la fuente; la industria de Finnhub del perfil (el sector de una
+posición) no está en la tabla y sale tal cual; una posición o una tesis borrada y el stop subido con
+«Fijar stop» siguen sin rastro para las reconstrucciones.
 
 **Aplicadas el 30 nov (3, 4, 5, 6, 9 y 19), en un worktree y sin commit.** Golden: solo cambian
 `tesis` (los casos `un_ejercicio` y `con_nan`, cuyo punto de noticias no tiene titulares en la

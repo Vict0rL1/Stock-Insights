@@ -27,7 +27,7 @@ from app.analysis import calidad_beneficios as cb
 from app.analysis import cambios, confianza, coste_de_oportunidad as co, decision, signal
 from app.analysis import expectativas as ex
 from app.analysis import health
-from app.analysis.markets import MARKETS
+from app.analysis.markets import MARKETS, load_market
 from app.llm.signal_llm import EVENT_WEIGHTS
 from app.routers.theses import ACCIONES_REGISTRADAS
 
@@ -117,6 +117,8 @@ def test_cada_enum_del_backend_tiene_etiqueta():
         "componentes de la Z de Altman": set(health.altman_z({}, None)["components"]),
         "eventos de noticias que clasifica la IA": set(EVENT_WEIGHTS),
         "sectores de un ETF": SECTORES_ETF_YFINANCE,
+        # Los de las acciones salían en inglés, «Health Care» (decisión de Victor, 30 nov).
+        "sectores de los universos": {s for m in MARKETS for s in load_market(m)["sectors"]},
         "acciones que anota la persona en su diario": set(ACCIONES_REGISTRADAS),
         # «intacta → sin_comprobar» salía en crudo en «Qué cambió» (revisión de M1).
         "estados de la tesis": set(co.ATRACTIVO_TESIS) | set(co.PRIORIDAD_TESIS),
@@ -174,6 +176,30 @@ def test_una_sigla_no_se_convierte_en_palabra(sigla, esperado):
     prompt lo sugiere): salía «Bpa». «EPS» se escribe «BPA» (glosario)."""
     assert et.etiqueta(sigla, mayuscula=True) == esperado
     assert et.etiqueta(sigla) == esperado
+
+
+@pytest.mark.parametrize("nombre,esperado", [
+    ("Health Care", "Salud"), ("Information Technology", "Tecnología de la información"),
+    ("Utilities", "Servicios públicos"), ("Financial Services", "Servicios financieros"),
+    ("healthcare", "Salud"), ("Cripto", "Cripto"),
+    # Lo que no está en la tabla es un dato de la fuente: tal cual, no «banking».
+    ("Banking", "Banking"), ("Sin sector", "Sin sector"), (None, None), ("", None),
+])
+def test_el_nombre_de_un_sector_es_el_de_la_tabla(nombre, esperado, caplog):
+    """Decisión de Victor, 30 nov: los sectores de las acciones salían en inglés."""
+    with caplog.at_level(logging.WARNING, logger="app.dato"):
+        assert et.nombre_de_sector(nombre) == esperado
+    assert not caplog.text, "un sector que no está en la tabla es un dato, no un código sin etiqueta"
+
+
+def test_un_sector_se_llama_igual_como_nombre_y_como_clave_de_etf():
+    """Una sola tabla: el mismo sector de Yahoo, como nombre del perfil y como
+    clave del desglose de un ETF, se escribe igual."""
+    pares = {"Technology": "technology", "Healthcare": "healthcare", "Financial Services": "financial_services",
+             "Consumer Cyclical": "consumer_cyclical", "Consumer Defensive": "consumer_defensive",
+             "Basic Materials": "basic_materials", "Communication Services": "communication_services",
+             "Real Estate": "realestate", "Utilities": "utilities", "Industrials": "industrials", "Energy": "energy"}
+    assert {n: et.SECTORES[n] for n in pares} == {n: et.SECTORES[c] for n, c in pares.items()}
 
 
 def test_las_acciones_dicen_lo_mismo_que_el_motor():

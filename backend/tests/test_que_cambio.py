@@ -106,8 +106,10 @@ def test_comprar_a_mantener_explica_que_ahora_tienes_posicion(session_factory, s
             inst = Instrument(symbol="AAPL")
             s.add(inst)
             s.commit()
+        # Comprada y anotada entre los dos análisis (con el reloj real, anotada
+        # después del segundo; decisión de Victor, 30 nov).
         s.add(Position(instrument_id=inst.id, quantity=10, cost_basis=100.0, stop=90.0,
-                       opened_at=AHORA + timedelta(hours=1)))
+                       opened_at=AHORA + timedelta(hours=1), registrado_en=AHORA + timedelta(hours=1)))
         s.commit()
         r = analizar_y_congelar("AAPL", servicio, s, ahora=AHORA + timedelta(hours=2), con_pares=False)
     d = r["cambios"]["decision"]
@@ -399,7 +401,9 @@ def test_con_posicion_el_historial_sirve_solo_el_umbral_de_vender(session_factor
         inst = Instrument(symbol="AAPL", name="Apple", sector="Tech", currency="USD")
         s.add(inst)
         s.flush()
-        s.add(Position(instrument_id=inst.id, quantity=10, cost_basis=100.0, opened_at=AHORA - timedelta(days=60)))
+        # Anotada el día de su compra (con el reloj real, después de AHORA).
+        s.add(Position(instrument_id=inst.id, quantity=10, cost_basis=100.0, opened_at=AHORA - timedelta(days=60),
+                       registrado_en=AHORA - timedelta(days=60)))
         s.commit()
         analizar_y_congelar("AAPL", servicio, s, ahora=AHORA, con_pares=False)
         snap = s.query(DecisionSnapshot).one()

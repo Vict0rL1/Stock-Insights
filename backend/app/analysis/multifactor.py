@@ -45,6 +45,7 @@ import math
 from app.analysis.factors import zscores
 from app.analysis.fundamentals import aviso_roic
 from app.analysis.valuation_history import percentile_rank
+from app.etiquetas import nombre_de_sector
 from app.formato import fmt_num
 
 # --- Las seis familias -------------------------------------------------------
@@ -593,9 +594,12 @@ def rankear(
         "correlacion_familias": correlacion_entre_familias(familias),
         "sectores": tamanos,
         "sectores_sin_muestra": sectores_pequenos,
+        # `sectores` y `sectores_sin_muestra` sirven el nombre de la fuente (la
+        # pantalla lo traduce); el aviso, que es texto, en español (decisión de
+        # Victor, 30 nov).
         "aviso_sectores": (
             f"Sectores con menos de {MIN_POR_SECTOR} empresas en este universo "
-            f"({', '.join(sectores_pequenos)}): sus empresas no se puntúan. "
+            f"({', '.join(nombre_de_sector(s) for s in sectores_pequenos)}): sus empresas no se puntúan. "
             "Puntuar contra dos comparables sería ruido con formato de número."
             if sectores_pequenos
             else None
@@ -623,7 +627,7 @@ def rankear(
 def _motivo(fila: dict, tamanos: dict[str, int]) -> str:
     if tamanos.get(fila["sector"], 0) < MIN_POR_SECTOR:
         return (
-            f"Su sector ({fila['sector']}) tiene menos de {MIN_POR_SECTOR} "
+            f"Su sector ({nombre_de_sector(fila['sector'])}) tiene menos de {MIN_POR_SECTOR} "
             "empresas en este universo."
         )
     return "Sin ninguna familia con datos suficientes."

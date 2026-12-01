@@ -6,7 +6,7 @@ import { CurvaDeCartera, Sparkline } from '../Sparkline'
 import { MarcoTabla } from '../MarcoTabla'
 import { api } from '../../api/client'
 import type { DivisasDeCartera, HistorialDeCartera, Portfolio, PortfolioPosition } from '../../api/types'
-import { etiqueta } from '../../lib/etiquetas'
+import { etiqueta, nombreDeSector } from '../../lib/etiquetas'
 import { decimalesPrecio, fmtAntiguedad, fmtDinero, fmtFecha, fmtNum, fmtPct, fmtPrecio, plural, signoLeido } from '../../lib/formato'
 import { leerNumero, textoDeCampo } from '../../lib/entrada'
 import { useDato, type CargaConReintento } from '../../lib/useDato'
@@ -625,7 +625,7 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
                                   <td className="px-2 py-1.5">
                                     <Sparkline valores={p.spark} width={64} height={20} />
                                   </td>
-                                  <td className="px-2 py-1.5 text-xs text-slate-500">{p.sector}</td>
+                                  <td className="px-2 py-1.5 text-xs text-slate-500">{nombreDeSector(p.sector)}</td>
                                   <td className="px-2 py-1.5 tabular-nums">{fmtNum(p.quantity, 0)}</td>
                                   <td className="px-2 py-1.5 tabular-nums">{fmtPrecio(p.cost_basis, monedaDe(p.currency))}</td>
                                   <td className="px-2 py-1.5 tabular-nums">

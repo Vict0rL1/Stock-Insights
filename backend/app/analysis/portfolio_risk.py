@@ -27,6 +27,7 @@ from __future__ import annotations
 from datetime import date
 
 import numpy as np
+from app.etiquetas import nombre_de_sector
 from app.formato import fmt_fecha, fmt_num, fmt_pct, plural
 
 # Ventanas de crisis, pico a valle del S&P 500. Fechas fijas y públicas: no se
@@ -375,13 +376,16 @@ def exposicion(posiciones: list[dict], clave: str, etiqueta_vacia: str) -> dict:
     )
     desconocido = next((f["peso_pct"] for f in filas if f["etiqueta"] == etiqueta_vacia), 0.0)
     mayor = filas[0] if filas else None
+    # Cada fila sirve el sector como lo trae la fuente (lo traduce la pantalla);
+    # la nota, que ya es texto, lo escribe en español (decisión de Victor, 30 nov).
+    nombre = (nombre_de_sector(mayor["etiqueta"]) if clave == "sector" else mayor["etiqueta"]) if mayor else None
     return {
         "filas": filas,
         "desconocido_pct": desconocido,
         "concentracion_mayor_pct": mayor["peso_pct"] if mayor else None,
         "nota": (
             (
-                f"«{mayor['etiqueta']}» concentra el {fmt_pct(mayor['peso_pct'], 0, en_puntos=True)} de la "
+                f"«{nombre}» concentra el {fmt_pct(mayor['peso_pct'], 0, en_puntos=True)} de la "
                 "cartera."
                 if mayor and mayor["etiqueta"] != etiqueta_vacia
                 else ""

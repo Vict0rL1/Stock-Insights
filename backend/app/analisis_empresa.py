@@ -393,6 +393,23 @@ def tesis_vigente(session: Session, instrument_id: int, ahora: datetime) -> Thes
     return candidatas[0] if candidatas else None
 
 
+def puntos_de_la_tesis(session: Session, tesis_id: int, ahora: datetime | None = None) -> list[ThesisTrigger]:
+    """Los puntos de vigilancia de una tesis que existían en `ahora`: creados
+    ya y sin quitar todavía (`punto_en_el_tiempo.existia_en`). Sin `ahora`, los
+    de hoy: los que no se han quitado.
+
+    Quitar un punto ya no borra la fila (migración 0013): lo marca con su fecha
+    (`borrado_en`). Borrarlo lo sacaba también de las reconstrucciones de
+    cuando existía (decisión de Victor, 30 nov). Por eso todo el que lee los
+    puntos pasa por aquí: uno que leyera la tabla a pelo resucitaría en la
+    vigilancia de hoy los puntos quitados.
+    """
+    consulta = select(ThesisTrigger).where(ThesisTrigger.thesis_id == tesis_id).order_by(ThesisTrigger.id)
+    if ahora is None:
+        return list(session.execute(consulta.where(ThesisTrigger.borrado_en.is_(None))).scalars())
+    return [d for d in session.execute(consulta).scalars() if pit.existia_en(d.created_at, d.borrado_en, ahora)]
+
+
 def seccion_tesis(
     session: Session, instrument: Instrument | None, fund: dict, noticias: list[dict] | None,
     ahora: datetime, noticias_incompletas: str | None = None, noticias_obtenidas_en=None,
@@ -414,13 +431,12 @@ def seccion_tesis(
         # guardó en ningún sitio. No se enseña el de hoy como si fuera aquel.
         return {"estado": DESCONOCIDO, "id": tesis.id,
                 "motivo": "la tesis se modificó después de este momento; su contenido de entonces no se conserva"}
-    # Solo los puntos que ya existían: añadir uno no toca `updated_at`, y uno del
+    # Solo los puntos que existían: añadir uno no toca `updated_at`, y uno del
     # 15 de octubre con la palabra «demanda» cruzaba en la reconstrucción del 12
-    # una tesis que entonces no tenía puntos (revisión de A4, la misma clase).
-    disparadores = [
-        d for d in session.execute(select(ThesisTrigger).where(ThesisTrigger.thesis_id == tesis.id)).scalars()
-        if pit.disponible_en(d.created_at, ahora) is True
-    ]
+    # una tesis que entonces no tenía puntos (revisión de A4, la misma clase); y
+    # uno quitado después sigue contando antes de quitarlo (decisión de Victor,
+    # 30 nov).
+    disparadores = puntos_de_la_tesis(session, tesis.id, ahora)
     periodos = fund.get("_periodos") or []
     vigilancia = thesis_watch.vigilar(
         [
