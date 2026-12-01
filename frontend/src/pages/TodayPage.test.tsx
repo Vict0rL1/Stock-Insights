@@ -4,7 +4,7 @@
  * para ese día (`hoy_sin_candidatas.json`), que trae un aviso de la cartera y
  * por eso enseña el panel.
  */
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import hoyCompleto from '../test/fixtures/hoy_completo.json'
@@ -66,5 +66,31 @@ describe('Hoy en móvil', () => {
     expect(filas.length).toBeGreaterThan(0)
     const puesto = Array.from(filas[0].querySelectorAll('span')).find((s) => /^#\d+$/.test(s.textContent ?? ''))
     expect(puesto?.className).toMatch(/(^|\s)sm:hidden(\s|$)/)
+  })
+})
+
+
+describe('el plan de una idea, sin precio objetivo (decisión de Victor, 30 nov)', () => {
+  it('enseña la zona de compra y el stop, pero no el «Objetivo» ni su %', async () => {
+    // El motor lo sigue calculando para el backtest; en pantalla se leía como un
+    // precio objetivo, que la app no da.
+    const completas = (hoyCompleto as { rutas: Record<string, { status: number; json: unknown }> }).rutas
+    vi.stubGlobal('fetch', vi.fn(async (e: RequestInfo | URL) => {
+      const url = typeof e === 'string' ? e : e instanceof URL ? e.pathname + e.search : e.url
+      const r = completas[url]
+      return new Response(JSON.stringify(r ? r.json : {}), { status: r ? r.status : 404 })
+    }))
+    const { container } = render(<MemoryRouter><TodayPage /></MemoryRouter>)
+    fireEvent.click(await screen.findByRole('button', { name: /^Todas las que califican/ }))
+    const fila = await waitFor(() => {
+      const b = container.querySelector('li button[aria-expanded]')
+      expect(b).not.toBeNull()
+      return b as HTMLElement
+    })
+    fireEvent.click(fila)
+    expect(await screen.findByText('Zona de compra')).toBeInTheDocument()
+    expect(screen.getByText('Stop')).toBeInTheDocument()
+    expect(screen.queryByText('Objetivo')).toBeNull()
+    expect(container.textContent).not.toMatch(/Tomar beneficios/)
   })
 })

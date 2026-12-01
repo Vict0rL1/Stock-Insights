@@ -53,6 +53,7 @@ function servirInforme(cambiar: (informe: Record<string, unknown> & InformeR12) 
 
 type InformeR12 = {
   verdict: { alcance?: string }
+  debt: { altman_z: Record<string, unknown> }
   margins: { ejercicio?: string | null }
   risks: unknown[]
   riesgos_sin_comprobar?: string[]
@@ -164,5 +165,20 @@ describe('informe a fondo, revisión 12 (visual)', () => {
       'La lista puede estar incompleta. Fuentes que no respondieron: calendario de resultados.',
       {}, { timeout: 3000 },
     )).toBeInTheDocument()
+  })
+})
+
+
+describe('informe a fondo: el Altman Z de una financiera (M16; decisión de Victor, 30 nov)', () => {
+  it('la casilla dice «no aplica a financieras», no un guion', async () => {
+    servirInforme((informe) => {
+      informe.debt.altman_z = {
+        score: null, zone: null, aplica: false, components: {}, note: '', umbrales: [1.81, 2.99],
+        motivo: 'no aplica a financieras (bancos, aseguradoras, gestoras…)',
+      }
+    })
+    render(<MemoryRouter><DeepDiveSection symbol="ACME" /></MemoryRouter>)
+    const celda = await screen.findByText('no aplica a financieras', {}, { timeout: 3000 })
+    expect(celda.closest('dd')).toHaveAttribute('title', 'no aplica a financieras (bancos, aseguradoras, gestoras…)')
   })
 })

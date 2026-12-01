@@ -532,12 +532,13 @@ def decide(
             f"Cotiza sobre su media de 200 sesiones ({fmt_precio(sma200)}): la tendencia "
             "acompaña, no estás comprando algo que sigue cayendo."
         )
+        # Sin «Tomar beneficios en X»: el objetivo (`levels.objetivo`) se queda
+        # para el backtest de reglas, que sale por él, pero en pantalla se leía
+        # como un precio objetivo, que la app no da (decisión de Victor, 30 nov).
         disparadores = [
             f"Comprar entre {fmt_precio(niveles['entrada_desde'])} y {fmt_precio(niveles['entrada_hasta'])}",
             f"Salir si cierra en o por debajo de {fmt_precio(niveles['stop'])} "
             f"({fmt_pct(-niveles['stop_pct'], en_puntos=True)})",
-            f"Tomar beneficios en {fmt_precio(niveles['objetivo'])} "
-            f"({fmt_pct(niveles['objetivo_pct'], signo=True, en_puntos=True)})",
         ]
     elif por_id["puntuacion_favorable"]["resultado"] == CUMPLE:
         accion = "vigilar"

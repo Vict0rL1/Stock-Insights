@@ -1,12 +1,13 @@
 import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
-import type { Portfolio, RepasoDeCartera } from '../api/types'
+import type { Portfolio, RepasoDeCartera, VigilanciaResponse } from '../api/types'
 import { AvisoDeAccion } from '../components/AvisoDeAccion'
 import { ErrorDeCarga } from '../components/EstadoDato'
 import { alcanceDeLaRegla, atencionDeCartera, deLaLista } from '../components/cartera/atencion'
 import { Posiciones } from '../components/cartera/Posiciones'
 import { Riesgo } from '../components/cartera/Riesgo'
 import { TesisYVigilancia } from '../components/cartera/TesisYVigilancia'
+import { tesisInvalidadas } from '../lib/avisos'
 import { fmtAntiguedad, plural } from '../lib/formato'
 import { rutaEmpresa } from '../lib/rutas'
 import { useDato, type CargaConReintento } from '../lib/useDato'
@@ -37,7 +38,13 @@ export function pestanaDe(valor: string | null): Pestana {
  *  también, una sola vez, si la cartera está cargando o no cargó: sin datos no
  *  se cuenta «0 necesitan atención», se dice que no se sabe. Sin repaso, igual:
  *  ningún stop se ha comprobado. */
-function ResumenDeCartera({ cartera }: { cartera: CargaConReintento<Portfolio> }) {
+function ResumenDeCartera({
+  cartera,
+  vigilancia,
+}: {
+  cartera: CargaConReintento<Portfolio>
+  vigilancia: CargaConReintento<VigilanciaResponse>
+}) {
   if (cartera.estado === 'cargando') {
     return (
       <p role="status" className="text-sm text-slate-400">
@@ -55,7 +62,9 @@ function ResumenDeCartera({ cartera }: { cartera: CargaConReintento<Portfolio> }
       </div>
     )
   }
-  const a = atencionDeCartera(cartera.datos)
+  // Con la tesis invalidada de cada posición: «Revisar» con su motivo (decisión
+  // de Victor, 30 nov). Si la vigilancia aún no ha llegado o falló, se dice abajo.
+  const a = atencionDeCartera(cartera.datos, tesisInvalidadas(vigilancia.datos))
   if (a.abiertas === 0) {
     return <p className="text-sm text-slate-600">No tienes posiciones abiertas.</p>
   }
@@ -106,6 +115,11 @@ function ResumenDeCartera({ cartera }: { cartera: CargaConReintento<Portfolio> }
         </ul>
       )}
       <NotaDeLaLista lista={lista} deLaLista={avisos.some(deLaLista)} alcance={alcanceDeLaRegla(a)} />
+      {vigilancia.estado === 'error' && (
+        <p className="mt-1 text-xs text-amber-800">
+          Tus tesis no se han podido comprobar ({vigilancia.error}): no se sabe si alguna está invalidada.
+        </p>
+      )}
     </div>
   )
 }
@@ -160,6 +174,8 @@ export function MiCarteraPage() {
   // Una carga para la línea de arriba, Posiciones y Riesgo: anotar una compra
   // o una venta refresca también el recuento de lo que necesita atención.
   const cartera = useDato(() => api.portfolio(), 'cartera')
+  // Una vez para la página: la línea de arriba y la pestaña de tesis.
+  const vigilancia = useDato(() => api.vigilancia(), 'vigilancia')
 
   return (
     <div className="space-y-4">
@@ -168,7 +184,7 @@ export function MiCarteraPage() {
         <p className="text-xs text-slate-500">Lo que tienes, cuánto arriesgas y por qué lo compraste.</p>
       </div>
 
-      <ResumenDeCartera cartera={cartera} />
+      <ResumenDeCartera cartera={cartera} vigilancia={vigilancia} />
 
       {/* Enlaces y no botones: cada pestaña es una dirección. En una fila
           también a 390 px: las tres etiquetas caben sin partirse. */}
@@ -191,7 +207,7 @@ export function MiCarteraPage() {
 
       {pestana === 'posiciones' && <Posiciones cartera={cartera} />}
       {pestana === 'riesgo' && <Riesgo cartera={cartera} />}
-      {pestana === 'tesis' && <TesisYVigilancia />}
+      {pestana === 'tesis' && <TesisYVigilancia vigilancia={vigilancia} />}
     </div>
   )
 }

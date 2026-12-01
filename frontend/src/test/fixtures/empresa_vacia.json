@@ -71,6 +71,7 @@
     },
     "debt": {
      "altman_z": {
+      "aplica": true,
       "components": {
        "x1_working_capital_over_assets": null,
        "x2_retained_earnings_over_assets": null,
@@ -274,9 +275,10 @@
      "years_covered": 10
     },
     "verdict": {
-     "alcance": "Lectura del ejercicio anual 2025 y de la valoración frente a su propia historia. No entran los trimestres publicados después ni el DCF precargado de más abajo.",
+     "alcance": "Lectura del ejercicio anual 2025 y de la valoración frente a su propia historia; la fuente no trae trimestres, así que no se sabe si hay alguno publicado después. El DCF precargado de más abajo no entra en ella: es un rango con supuestos, no un dato.",
      "disclaimer": "Lectura conjunta de los datos, no una recomendación de compra o venta. Qué hacer depende de tu cartera, horizonte y tolerancia al riesgo, que el modelo no conoce. Un informe favorable sobre una empresa excelente sigue pudiendo ser una mala compra al precio equivocado.",
      "negatives": [],
+     "no_aplica": [],
      "positives": [],
      "quant_label": null,
      "quant_score": null,
@@ -288,7 +290,12 @@
       "Altman Z"
      ],
      "stance": "mixta",
+     "stance_motivo": null,
+     "stance_por_recuento": "mixta",
      "summary": "Datos insuficientes para una lectura conjunta. Sin comprobar por falta de datos: valoración frente a su historia, crecimiento de los ingresos, margen operativo, cobertura de intereses y Altman Z.",
+     "trimestre": {
+      "estado": "sin_trimestres"
+     },
      "what_would_change_it": [
       "Dos trimestres seguidos de caída del margen operativo.",
       "Que el crecimiento de ingresos se vuelva negativo de forma sostenida.",
@@ -4125,6 +4132,16 @@
     "detail": "sin cotización de VACIA"
    },
    "status": 404
+  },
+  "/api/theses/vigilancia": {
+   "json": {
+    "aviso_sin_disparadores": null,
+    "nota": "Ningún punto de invalidación cruzado en las tesis vigiladas.",
+    "sin_disparadores": [],
+    "tesis": [],
+    "total_saltan": 0
+   },
+   "status": 200
   },
   "/api/valuation/VACIA": {
    "json": {

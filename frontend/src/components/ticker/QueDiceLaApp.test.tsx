@@ -142,3 +142,22 @@ describe('la ficha de una idea dice lo mismo que su tarjeta (H4)', () => {
     expect(texto).not.toContain('vender algo antes')
   })
 })
+
+
+describe('la ficha de una posición con su tesis invalidada (decisión de Victor, 30 nov)', () => {
+  it('«Revisar» con el motivo de la tesis, como en Inicio, Mi cartera y Explorar', () => {
+    const { aviso, texto } = pintar(respuesta((r) => {
+      r.analisis.symbol = 'KO'
+      r.analisis.decision = { ...r.analisis.decision, ...MANTENER_CON_70 } as Decision
+      r.analisis.tesis = {
+        estado: 'puntos_cruzados', id: 3, titulo: 'Marca y dividendo',
+        disparadores: [{ id: 1, descripcion: 'margen operativo < 18 %', salta: true, medible: true, detalle: null }],
+      }
+      r.repaso = repasoDe([posicionDelRepaso({ symbol: 'KO', precio: 104, stop: 70 })])
+    }))
+    expect(aviso).toBe('revisar_tesis')
+    // (Los términos del glosario llevan su definición dentro del texto.)
+    expect(texto).toMatch(/«Marca y dividendo» tiene un punto de invalidación cruzado: margen operativo.*< 18 %\. Reléela antes de decidir/)
+    expect(texto).not.toContain('Mantener')
+  })
+})

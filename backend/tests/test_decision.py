@@ -342,3 +342,19 @@ def test_sin_muestra_suficiente_no_se_inventan_escenarios():
     reglas = _reglas_con({"n": 12, "escenarios": {"bajista": -5, "base": 1, "alcista": 9}})
     assert decide(señal(0.8), precio(), reglas=reglas)["escenarios"] is None
     assert decide(señal(0.8), precio())["escenarios"] is None
+
+
+def test_el_objetivo_se_queda_en_el_motor_y_no_sale_como_precio_objetivo():
+    """Decisión de Victor (30 nov): «Objetivo» fuera de la pantalla. El motor lo
+    sigue calculando (el doble del stop) para el backtest de reglas, que sale por
+    él, pero «Tomar beneficios en 134,58 (+29,4 %)» en «Cuándo actuar» se leía
+    como un precio objetivo, que la app no da."""
+    from app.formato import fmt_precio
+
+    d = decide(señal(0.8), precio(last=100, sma200=90))
+    assert d["action"] == "comprar"
+    assert d["levels"]["objetivo"] > 100 and d["levels"]["ratio"] == 2.0
+    texto = " ".join(d["triggers"])
+    assert "beneficios" not in texto and "objetivo" not in texto.lower()
+    assert fmt_precio(d["levels"]["objetivo"]) not in texto
+    assert any("Salir si" in t for t in d["triggers"])

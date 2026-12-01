@@ -17,7 +17,7 @@ import { ProgresoAnalisis } from '../components/ProgresoAnalisis'
 import { alcanceDeLaRegla, atencionDeCartera, decidida, deLaLista, porQueSoloSuStop, type AtencionDeCartera } from '../components/cartera/atencion'
 import { PreguntaIA } from '../components/ia/PreguntaIA'
 import { useListaDiaria, type ListaDiaria } from '../hooks/useListaDiaria'
-import { avisoDeLaFila, carteraRepasada, type AvisoDePosicion } from '../lib/avisos'
+import { avisoDeLaFila, carteraRepasada, SIN_TESIS, tesisInvalidadas, type AvisoDePosicion, type TesisDeCartera } from '../lib/avisos'
 import { etiqueta } from '../lib/etiquetas'
 import { fmtDinero, fmtFecha, fmtNum, fmtPct, fmtPrecio, plural, signoLeido } from '../lib/formato'
 import { RUTAS, rutaCartera, rutaEmpresa, rutaExplorar } from '../lib/rutas'
@@ -153,9 +153,11 @@ function atencionDePosicion(x: AvisoDePosicion): Atencion {
         : `Tu regla dice vender ${symbol}`
       : aviso.tipo === 'reducir'
         ? `Tu regla dice reducir ${symbol}`
-        : sinStop
-          ? `${symbol} no tiene límite de pérdida`
-          : `${symbol}: sin comprobar`
+        : aviso.tipo === 'revisar_tesis'
+          ? `Tu tesis de ${symbol} está invalidada`
+          : sinStop
+            ? `${symbol} no tiene límite de pérdida`
+            : `${symbol}: sin comprobar`
   return {
     tono: aviso.tono === 'rojo' ? 'rojo' : aviso.tono === 'naranja' ? 'naranja' : 'ambar',
     de: 'posicion',
@@ -164,14 +166,17 @@ function atencionDePosicion(x: AvisoDePosicion): Atencion {
     // La frase del aviso de Explorar, con sus pasos («Es un precio viejo…», «La
     // cotización de ahora está por encima…»): lo mismo, dicho igual.
     texto: [aviso.frase, ...aviso.pasos].join(' '),
-    to: sinStop ? rutaCartera() : rutaEmpresa(symbol),
+    to: sinStop ? rutaCartera() : aviso.tipo === 'revisar_tesis' ? rutaCartera('tesis') : rutaEmpresa(symbol),
   }
 }
 
-function atencionesDeTesis(tesis: VigilanciaResponse): Atencion[] {
+function atencionesDeTesis(tesis: VigilanciaResponse, yaDichas: Set<number>): Atencion[] {
   const salida: Atencion[] = []
   for (const t of tesis.tesis) {
     const v = t.vigilancia
+    // La de una posición ya sale como su aviso («Revisar», con el mismo motivo):
+    // dos tarjetas de lo mismo, una ámbar de posición y otra de tesis, no.
+    if (yaDichas.has(t.thesis_id)) continue
     if (v.saltan > 0) {
       // El texto del punto lo escribió el usuario: sin su punto final, para no doblarlo.
       const cruzados = v.disparadores.filter((d) => d.medible && d.salta).map((d) => d.descripcion.trim().replace(/\.$/, ''))
@@ -208,6 +213,11 @@ export function atencionesDeInicio(
   tesis: VigilanciaResponse | null,
 ): Atencion[] {
   const lista: Atencion[] = cartera.repasada ? cartera.avisos.map(atencionDePosicion) : []
+  const yaDichas = new Set(
+    cartera.repasada
+      ? cartera.avisos.filter((x) => x.tesis !== null).map((x) => (x.tesis as NonNullable<typeof x.tesis>).thesisId)
+      : [],
+  )
   for (const a of alertas ?? []) {
     if (!a.active) continue
     if (a.triggered === true) {
@@ -216,7 +226,7 @@ export function atencionesDeInicio(
       lista.push({ tono: 'ambar', de: 'alerta', clave: `alerta-${a.id}`, titulo: `Tu alerta de ${a.symbol}: sin comprobar`, texto: a.motivo, to: rutaCartera() })
     }
   }
-  if (tesis) lista.push(...atencionesDeTesis(tesis))
+  if (tesis) lista.push(...atencionesDeTesis(tesis, yaDichas))
   // Estable: dentro de cada tono, el orden de Explorar (y el de las alertas).
   return lista.sort((x, y) => ORDEN_DEL_TONO[x.tono] - ORDEN_DEL_TONO[y.tono] || ORDEN_DE_QUE[x.de] - ORDEN_DE_QUE[y.de])
 }
@@ -258,7 +268,9 @@ function Atenciones({
       </div>
     )
   }
-  const a = atencionDeCartera(cartera.datos)
+  // Con la tesis invalidada de cada posición, de la misma respuesta que las
+  // tarjetas de tesis (decisión de Victor, 30 nov).
+  const a = atencionDeCartera(cartera.datos, tesisInvalidadas(tesis.datos))
   const lista = atencionesDeInicio(
     a,
     alertas.estado === 'listo' ? alertas.datos.alerts : null,
@@ -366,7 +378,7 @@ export function valorDeLaCartera(c: Portfolio): string {
  *  el mismo de su fila allí): contaba los LOTES («2 posiciones abiertas») y
  *  pintaba KO dos veces, «Por debajo de su límite» y «En orden» a la vez
  *  (revisión 14). */
-function TuCartera({ cartera }: { cartera: CargaConReintento<Portfolio> }) {
+function TuCartera({ cartera, tesis = SIN_TESIS }: { cartera: CargaConReintento<Portfolio>; tesis?: TesisDeCartera }) {
   return (
     <BloqueDatos carga={cartera} que="tu cartera">
       {(c) => {
@@ -384,7 +396,7 @@ function TuCartera({ cartera }: { cartera: CargaConReintento<Portfolio> }) {
             </div>
           )
         }
-        const a = atencionDeCartera(c)
+        const a = atencionDeCartera(c, tesis)
         const enlace = (symbol: string) => (
           <Link to={rutaEmpresa(symbol)} className="inline-flex min-h-11 items-center font-semibold text-slate-900 hover:underline">
             {symbol}
@@ -518,10 +530,21 @@ type Idea = NonNullable<TodayResponse['shortlist']>['ideas'][number]
  *  puede ser de antes de anotar la compra (la lista de hace menos de un minuto no
  *  se vuelve a pedir, y la de ahora tarda), y la tarjeta decía «Comprar… 7,8 %»
  *  de HSY con «Tu cartera» diciendo «Mantener» (revisión 15, costuras H3). */
-function TarjetaIdea({ idea, datos, repaso }: { idea: Idea; datos: TodayResponse; repaso: RepasoDeCartera | undefined }) {
+function TarjetaIdea({
+  idea,
+  datos,
+  repaso,
+  tesis,
+}: {
+  idea: Idea
+  datos: TodayResponse
+  repaso: RepasoDeCartera | undefined
+  tesis: TesisDeCartera
+}) {
   const variacion = idea.price ? fmtPct(idea.price.change_pct, 2, { signo: true, enPuntos: true }) : ''
   const tono = { '1': 'text-emerald-600', '0': 'text-slate-500', '-1': 'text-red-600' }[signoLeido(variacion)]
-  const aviso = avisoDeLaFila(idea, { shortlist: datos.shortlist, cartera: carteraRepasada(repaso) ? repaso : datos.cartera })
+  // Con su tesis, si ya la tienes y está invalidada: una posición, no una idea.
+  const aviso = avisoDeLaFila(idea, { shortlist: datos.shortlist, cartera: carteraRepasada(repaso) ? repaso : datos.cartera }, tesis)
   return (
     <li className="flex flex-col gap-3 rounded-xl bg-slate-100 p-4">
       <div className="flex items-start justify-between gap-2">
@@ -571,7 +594,7 @@ function SinIdeas({ datos }: { datos: TodayResponse }) {
   return <p className="text-sm text-slate-600">Hoy ninguna empresa cumple todas las condiciones de compra. No comprar también es una decisión.</p>
 }
 
-function IdeasAcciones({ lista, repaso }: { lista: ListaDiaria; repaso: RepasoDeCartera | undefined }) {
+function IdeasAcciones({ lista, repaso, tesis }: { lista: ListaDiaria; repaso: RepasoDeCartera | undefined; tesis: TesisDeCartera }) {
   // La misma lista que Explorar, compartida (`useListaDiaria`): abrir Inicio y
   // luego Explorar no repite la puntuación. Con una lista guardada de horas
   // atrás se enseña al momento con su antigüedad y la nueva la sustituye.
@@ -594,7 +617,7 @@ function IdeasAcciones({ lista, repaso }: { lista: ListaDiaria; repaso: RepasoDe
       ) : (
         <ul className="grid gap-3 lg:grid-cols-3">
           {ideas.map((i) => (
-            <TarjetaIdea key={i.symbol} idea={i} datos={d} repaso={repaso} />
+            <TarjetaIdea key={i.symbol} idea={i} datos={d} repaso={repaso} tesis={tesis} />
           ))}
         </ul>
       )}
@@ -662,7 +685,15 @@ function IdeasEtfs() {
   )
 }
 
-function Ideas({ lista, repaso }: { lista: ListaDiaria; repaso: RepasoDeCartera | undefined }) {
+function Ideas({
+  lista,
+  repaso,
+  tesis = SIN_TESIS,
+}: {
+  lista: ListaDiaria
+  repaso: RepasoDeCartera | undefined
+  tesis?: TesisDeCartera
+}) {
   const [tipo, setTipo] = useState<'acciones' | 'etfs'>('acciones')
   return (
     <section aria-labelledby="ideas-t" className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
@@ -689,7 +720,7 @@ function Ideas({ lista, repaso }: { lista: ListaDiaria; repaso: RepasoDeCartera 
           ))}
         </div>
       </div>
-      {tipo === 'acciones' ? <IdeasAcciones lista={lista} repaso={repaso} /> : <IdeasEtfs />}
+      {tipo === 'acciones' ? <IdeasAcciones lista={lista} repaso={repaso} tesis={tesis} /> : <IdeasEtfs />}
     </section>
   )
 }
@@ -760,6 +791,7 @@ export function InicioPage() {
   const cartera = useDato(() => api.portfolio(), 'inicio-cartera')
   const alertas = useDato(() => api.alerts(), 'inicio-alertas')
   const tesis = useDato(() => api.vigilancia(), 'inicio-tesis')
+  const tesisDeCartera = tesisInvalidadas(tesis.datos)
   const indices = useDato(() => api.marketOverview().then((d) => d.indices), 'inicio-indices')
   const sectores = useDato(() => api.marketSectors().then((d) => d.sectors), 'inicio-sectores')
   const calendario = useDato(() => api.calendar(), 'inicio-calendario')
@@ -805,11 +837,11 @@ export function InicioPage() {
 
       <Atenciones cartera={cartera} alertas={alertas} tesis={tesis} />
 
-      <Ideas lista={lista} repaso={cartera.estado === 'listo' ? cartera.datos.repaso : undefined} />
+      <Ideas lista={lista} repaso={cartera.estado === 'listo' ? cartera.datos.repaso : undefined} tesis={tesisDeCartera} />
 
       <div className="grid gap-5 lg:grid-cols-2">
         <Tarjeta titulo="Tu cartera" id="cartera-t" enlace={{ to: rutaCartera(), texto: 'Ver mi cartera' }}>
-          <TuCartera cartera={cartera} />
+          <TuCartera cartera={cartera} tesis={tesisDeCartera} />
         </Tarjeta>
         <Tarjeta titulo="El mercado hoy" id="mercado-t" enlace={{ to: RUTAS.mercado, texto: 'Ver más' }}>
           <Mercado indices={indices} sectores={sectores} />

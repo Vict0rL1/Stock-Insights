@@ -64,6 +64,13 @@ const TRAZOS: Record<TipoAviso, ReactNode> = {
       <path d="M8 12.2v.3" />
     </>
   ),
+  // Exclamación: tu tesis tiene un punto cruzado; toca releerla (no es una venta).
+  revisar_tesis: (
+    <>
+      <path d="M8 3v6.5" />
+      <path d="M8 12.2v.3" />
+    </>
+  ),
   sin_datos: (
     <>
       <circle cx="8" cy="8" r="5.5" />

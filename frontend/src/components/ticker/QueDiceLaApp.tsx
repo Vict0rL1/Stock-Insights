@@ -12,7 +12,7 @@
 import { useId } from 'react'
 import { Link } from 'react-router-dom'
 import type { AnalisisEmpresa, AnalisisEmpresaResponse, RepasoDeCartera } from '../../api/types'
-import { avisoDe, carteraRepasada, tamanoDelCosteDeOportunidad } from '../../lib/avisos'
+import { avisoDe, carteraRepasada, tamanoDelCosteDeOportunidad, tesisDelAnalisis } from '../../lib/avisos'
 import { etiqueta } from '../../lib/etiquetas'
 import { fmtPrecio } from '../../lib/formato'
 import { rutaCartera } from '../../lib/rutas'
@@ -44,7 +44,12 @@ import { FactoresDeConfianza, NIVEL } from './QueCambioSection'
 export function avisoDeLaFicha(a: AnalisisEmpresa, repaso: RepasoDeCartera | undefined, moneda: string | null) {
   const d = a.decision
   const stop = carteraRepasada(repaso) ? (repaso.posiciones.find((p) => p.symbol === a.symbol) ?? null) : null
-  const aviso = avisoDe({ decision: d, stop, tamano: tamanoDelCosteDeOportunidad(a.coste_oportunidad), moneda })
+  // Con su tesis invalidada, «Revisar» como en Inicio, Mi cartera y Explorar
+  // (decisión de Victor, 30 nov): la del propio análisis, la misma tesis vigente
+  // y la misma regla (`thesis_watch.estado_de_la_tesis`).
+  const tesis = tesisDelAnalisis(a.tesis)
+  const aviso = avisoDe({ decision: d, stop, tamano: tamanoDelCosteDeOportunidad(a.coste_oportunidad), moneda, tesis })
+  if (aviso.tipo === 'revisar_tesis') return { aviso, frase: [aviso.frase, ...aviso.pasos].join(' ') }
   if (stop === null || stop.estado === 'por_encima' || d.action === 'vender') {
     return { aviso, frase: fraseDeLaApp(d, { moneda }) }
   }

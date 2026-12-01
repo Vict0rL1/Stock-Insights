@@ -54,11 +54,22 @@ class DeepDiveService:
                 raise DataNotFoundError("edgar: no registrada en la SEC")
             if symbol == "CAIDO":
                 raise AllProvidersFailedError("financials", {"edgar": "HTTP 503"})
+            if symbol == "TRIM":
+                # Un trimestre publicado después del último ejercicio (2023), con
+                # ingresos por debajo del mismo trimestre de 2023.
+                return {**common, "symbol": symbol, "periods": _periods(), "quarters": [
+                    {"end_date": "2023-06-30", "periodo": "2023-Q2", "revenue": 500.0, "operating_income": 110.0,
+                     "filed_at": "2023-08-01"},
+                    {"end_date": "2024-06-30", "periodo": "2024-Q2", "revenue": 450.0, "operating_income": 99.0,
+                     "filed_at": "2024-08-01"},
+                ]}
             return {**common, "symbol": symbol, "periods": _periods()}
         if data_type == "profile":
             return {
                 **common, "symbol": symbol, "name": f"{symbol} Corp",
-                "sector": "Technology", "market_cap": 8000.0, "country": "US",
+                "sector": "Financial Services" if symbol == "BANCO" else "Technology",
+                "industry": "Banks - Diversified" if symbol == "BANCO" else None,
+                "market_cap": 8000.0, "country": "US",
             }
         if data_type == "quote":
             return {**common, "symbol": symbol, "price": 45.0, "freshness": "live"}
@@ -290,3 +301,29 @@ def test_narrativa_requiere_llm(client):
     resp = client.post("/api/deep-dive/AAPL/narrative", json={"business": {}})
     assert resp.status_code == 503
     assert "ANTHROPIC_API_KEY" in resp.json()["detail"]
+
+
+# --- Decisiones de Victor (30 nov): Altman Z en financieras y el último trimestre ---
+
+
+def test_el_altman_z_de_un_banco_no_aplica_ni_en_el_informe_ni_en_salud(client):
+    """M16: el aviso solo estaba en Salud y la lectura conjunta lo contaba igual."""
+    informe = client.get("/api/deep-dive/BANCO").json()
+    assert informe["debt"]["altman_z"]["aplica"] is False
+    assert informe["verdict"]["no_aplica"][0]["comprobacion"] == "Altman Z"
+    assert "Altman Z" not in informe["verdict"]["sin_comprobar"]
+    salud = client.get("/api/stocks/BANCO/health").json()
+    assert salud["altman_z"]["aplica"] is False and salud["altman_z"]["zone"] is None
+    assert salud["altman_z"]["motivo"].startswith("no aplica a financieras")
+    # Una tecnológica, como siempre.
+    assert client.get("/api/stocks/AAPL/health").json()["altman_z"]["aplica"] is True
+    assert client.get("/api/deep-dive/AAPL").json()["verdict"]["no_aplica"] == []
+
+
+def test_el_informe_lee_el_trimestre_publicado_despues_del_ejercicio(client):
+    v = client.get("/api/deep-dive/TRIM").json()["verdict"]
+    assert v["trimestre"]["estado"] == "posterior" and v["trimestre"]["periodo"] == "2024-Q2"
+    assert any(n.startswith("ingresos del trimestre 2024-Q2 por debajo") for n in v["negatives"])
+    assert "del trimestre 2024-Q2 (publicado después" in v["alcance"]
+    sin = client.get("/api/deep-dive/AAPL").json()["verdict"]
+    assert sin["trimestre"] == {"estado": "sin_trimestres"}

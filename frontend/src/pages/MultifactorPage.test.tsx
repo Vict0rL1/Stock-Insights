@@ -47,6 +47,7 @@ const RESULTADO = {
   nota_coste: '',
   nota: '',
   advertencia: 'Un ranking de factores no es una recomendación.',
+  aviso_roic: 'ROIC calculado con un impuesto supuesto del 21\u00a0% (resultado operativo × 0,79), no con el tipo efectivo de la empresa.',
 }
 
 function servir(meta: { status: number; json: unknown }) {
@@ -90,5 +91,16 @@ describe('screener multifactor', () => {
     const celdas = within(filas[1]).getAllByRole('cell')
     expect(celdas[0]).toHaveTextContent('—')
     expect(celdas[3]).toHaveTextContent('—')
+  })
+})
+
+
+describe('el ROIC de la familia calidad (M16; decisión de Victor, 30 nov)', () => {
+  it('dice que sale con un impuesto supuesto', async () => {
+    servir({ status: 200, json: META })
+    render(<MemoryRouter><MultifactorPage /></MemoryRouter>)
+    expect(await screen.findByRole('option', { name: 'S&P 500' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Ejecutar' }))
+    expect(await screen.findByText(/^Calidad: ROIC calculado con un impuesto supuesto del 21/)).toBeInTheDocument()
   })
 })

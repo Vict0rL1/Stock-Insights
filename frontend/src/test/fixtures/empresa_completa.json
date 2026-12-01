@@ -163,6 +163,7 @@
     },
     "debt": {
      "altman_z": {
+      "aplica": true,
       "components": {
        "x1_working_capital_over_assets": null,
        "x2_retained_earnings_over_assets": null,
@@ -376,9 +377,12 @@
      "years_covered": 10
     },
     "verdict": {
-     "alcance": "Lectura del ejercicio anual 2025 y de la valoración frente a su propia historia. No entran los trimestres publicados después ni el DCF precargado de más abajo.",
+     "alcance": "Lectura del ejercicio anual 2025, del trimestre 2026-Q2 (publicado después; solo puede restar) y de la valoración frente a su propia historia. El DCF precargado de más abajo no entra en ella: es un rango con supuestos, no un dato.",
      "disclaimer": "Lectura conjunta de los datos, no una recomendación de compra o venta. Qué hacer depende de tu cartera, horizonte y tolerancia al riesgo, que el modelo no conoce. Un informe favorable sobre una empresa excelente sigue pudiendo ser una mala compra al precio equivocado.",
-     "negatives": [],
+     "negatives": [
+      "margen operativo del trimestre 2026-Q2 del 12,0 %, que ya no supera el 15 % que la lectura anual cuenta a favor"
+     ],
+     "no_aplica": [],
      "positives": [
       "ingresos creciendo al 10,0 % anual",
       "margen operativo anual del 21,0 % (ejercicio 2025)"
@@ -391,8 +395,18 @@
       "cobertura de intereses",
       "Altman Z"
      ],
-     "stance": "constructiva",
-     "summary": "Los datos apuntan en dirección favorable. A favor: ingresos creciendo al 10,0 % anual; margen operativo anual del 21,0 % (ejercicio 2025). En contra: nada entre lo que se pudo comprobar. Sin comprobar por falta de datos: valoración frente a su historia, tendencia del margen operativo, cobertura de intereses y Altman Z.",
+     "stance": "mixta",
+     "stance_motivo": null,
+     "stance_por_recuento": "mixta",
+     "summary": "Los datos dan una lectura mixta. A favor: ingresos creciendo al 10,0 % anual; margen operativo anual del 21,0 % (ejercicio 2025). En contra: margen operativo del trimestre 2026-Q2 del 12,0 %, que ya no supera el 15 % que la lectura anual cuenta a favor. Sin comprobar por falta de datos: valoración frente a su historia, tendencia del margen operativo, cobertura de intereses y Altman Z.",
+     "trimestre": {
+      "estado": "posterior",
+      "operating_margin": 0.11999999999999998,
+      "periodo": "2026-Q2",
+      "periodo_fin": "2026-06-30",
+      "publicado": "2026-07-30",
+      "revenue_yoy": 0.11111111111111116
+     },
      "what_would_change_it": [
       "Dos trimestres seguidos de caída del margen operativo.",
       "Que el crecimiento de ingresos se vuelva negativo de forma sostenida.",
@@ -790,7 +804,7 @@
       "debiles": 5,
       "factores": [
        {
-        "detalle": "1 dato desconocido: puntuación",
+        "detalle": "2 datos desconocidos: puntuación, puntos de la tesis",
         "estado": "debil",
         "factor": "Datos desconocidos en el análisis",
         "id": "completitud"
@@ -855,7 +869,7 @@
       "nivel": "baja",
       "nota": "Mide la calidad de la evidencia que respalda la decisión, no la probabilidad de acertar.",
       "razones": [
-       "1 dato desconocido: puntuación",
+       "2 datos desconocidos: puntuación, puntos de la tesis",
        "finnhub y yfinance difieren un 11,5 %",
        "2 ejercicios y 260 sesiones de precio",
        "el crecimiento implícito va de 19,7 % a 42,5 % entre un WACC del 7 % y del 12 %",
@@ -880,8 +894,8 @@
          {
           "criterio": "tesis",
           "nota": "estado de la tesis",
-          "puntos": 1,
-          "valor": "intacta"
+          "puntos": 0,
+          "valor": "sin_comprobar"
          },
          {
           "criterio": "valoracion",
@@ -896,13 +910,13 @@
           "valor": "baja"
          }
         ],
-        "puntos": -1
+        "puntos": -2
        },
        "confianza": "baja",
        "escenarios": null,
        "riesgo_por_peso": 0.0,
        "symbol": "ACME",
-       "tesis": "intacta",
+       "tesis": "sin_comprobar",
        "valoracion": "cara"
       },
       "efectivo": {
@@ -1080,6 +1094,11 @@
        "dato": "puntuación",
        "motivo": "La empresa no está en ninguna lista diaria calculada y no se pudo puntuar contra sus pares. Sin puntuación, el motor no decide.",
        "seccion": "senal"
+      },
+      {
+       "dato": "puntos de la tesis",
+       "motivo": "algún punto de invalidación no se pudo medir",
+       "seccion": "tesis"
       }
      ],
      "fundamentales": {
@@ -1613,26 +1632,25 @@
         "valor": 0.21
        },
        {
-        "aviso": "Esto BUSCA PALABRAS, no entiende. Da falsos positivos (la palabra puede referirse a otra empresa del titular) y se pierde lo que venga dicho de otra forma («revisión voluntaria» no contiene «recall»). Es una red de arrastre gruesa, no vigilancia.",
         "config": {
          "palabras": [
           "recall"
          ]
         },
         "descripcion": "recall",
-        "detalle": "Ninguno de los 0 titulares de los últimos 14 días contiene esas palabras.",
+        "detalle": "La fuente de noticias respondió, pero sin ningún titular de los últimos 14 días: no se ha leído nada en que buscar esas palabras, y eso no es comprobar que no aparecen. El disparador queda sin comprobar en vez de darse por bueno.",
         "id": 2,
         "kind": "noticia",
-        "medible": true,
+        "medible": false,
         "salta": false,
         "umbral": null,
         "valor": null
        }
       ],
-      "estado": "intacta",
+      "estado": "sin_comprobar",
       "id": 1,
       "invalidacion": null,
-      "resumen": "Ninguno de los 2 puntos de invalidación se ha cruzado.",
+      "resumen": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
       "titulo": "El margen aguanta"
      },
      "valoracion": {
@@ -1854,8 +1872,8 @@
       "confirmados": [],
       "deteriorados": [],
       "estado": {
-       "ahora": "intacta",
-       "antes": "intacta"
+       "ahora": "sin_comprobar",
+       "antes": "sin_comprobar"
       },
       "invalidaciones": [
        {
@@ -2415,7 +2433,7 @@
       "debiles": 5,
       "factores": [
        {
-        "detalle": "1 dato desconocido: puntuación",
+        "detalle": "2 datos desconocidos: puntuación, puntos de la tesis",
         "estado": "debil",
         "factor": "Datos desconocidos en el análisis",
         "id": "completitud"
@@ -2480,7 +2498,7 @@
       "nivel": "baja",
       "nota": "Mide la calidad de la evidencia que respalda la decisión, no la probabilidad de acertar.",
       "razones": [
-       "1 dato desconocido: puntuación",
+       "2 datos desconocidos: puntuación, puntos de la tesis",
        "finnhub y yfinance difieren un 11,5 %",
        "2 ejercicios y 260 sesiones de precio",
        "el crecimiento implícito va de 19,7 % a 42,5 % entre un WACC del 7 % y del 12 %",
@@ -2505,8 +2523,8 @@
          {
           "criterio": "tesis",
           "nota": "estado de la tesis",
-          "puntos": 1,
-          "valor": "intacta"
+          "puntos": 0,
+          "valor": "sin_comprobar"
          },
          {
           "criterio": "valoracion",
@@ -2521,13 +2539,13 @@
           "valor": "baja"
          }
         ],
-        "puntos": -1
+        "puntos": -2
        },
        "confianza": "baja",
        "escenarios": null,
        "riesgo_por_peso": 0.0,
        "symbol": "ACME",
-       "tesis": "intacta",
+       "tesis": "sin_comprobar",
        "valoracion": "cara"
       },
       "efectivo": {
@@ -2705,6 +2723,11 @@
        "dato": "puntuación",
        "motivo": "La empresa no está en ninguna lista diaria calculada y no se pudo puntuar contra sus pares. Sin puntuación, el motor no decide.",
        "seccion": "senal"
+      },
+      {
+       "dato": "puntos de la tesis",
+       "motivo": "algún punto de invalidación no se pudo medir",
+       "seccion": "tesis"
       }
      ],
      "fundamentales": {
@@ -3238,26 +3261,25 @@
         "valor": 0.21
        },
        {
-        "aviso": "Esto BUSCA PALABRAS, no entiende. Da falsos positivos (la palabra puede referirse a otra empresa del titular) y se pierde lo que venga dicho de otra forma («revisión voluntaria» no contiene «recall»). Es una red de arrastre gruesa, no vigilancia.",
         "config": {
          "palabras": [
           "recall"
          ]
         },
         "descripcion": "recall",
-        "detalle": "Ninguno de los 0 titulares de los últimos 14 días contiene esas palabras.",
+        "detalle": "La fuente de noticias respondió, pero sin ningún titular de los últimos 14 días: no se ha leído nada en que buscar esas palabras, y eso no es comprobar que no aparecen. El disparador queda sin comprobar en vez de darse por bueno.",
         "id": 2,
         "kind": "noticia",
-        "medible": true,
+        "medible": false,
         "salta": false,
         "umbral": null,
         "valor": null
        }
       ],
-      "estado": "intacta",
+      "estado": "sin_comprobar",
       "id": 1,
       "invalidacion": null,
-      "resumen": "Ninguno de los 2 puntos de invalidación se ha cruzado.",
+      "resumen": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
       "titulo": "El margen aguanta"
      },
      "valoracion": {
@@ -3372,8 +3394,8 @@
       "confirmados": [],
       "deteriorados": [],
       "estado": {
-       "ahora": "intacta",
-       "antes": "intacta"
+       "ahora": "sin_comprobar",
+       "antes": "sin_comprobar"
       },
       "invalidaciones": [],
       "misma_tesis": true,
@@ -6476,6 +6498,11 @@
       "dato": "puntuación",
       "motivo": "La empresa no está en ninguna lista diaria calculada y no se pudo puntuar contra sus pares. Sin puntuación, el motor no decide.",
       "seccion": "senal"
+     },
+     {
+      "dato": "puntos de la tesis",
+      "motivo": "algún punto de invalidación no se pudo medir",
+      "seccion": "tesis"
      }
     ],
     "fecha": "2026-07-14",
@@ -6898,7 +6925,7 @@
       "debiles": 5,
       "factores": [
        {
-        "detalle": "1 dato desconocido: puntuación",
+        "detalle": "2 datos desconocidos: puntuación, puntos de la tesis",
         "estado": "debil",
         "factor": "Datos desconocidos en el análisis",
         "id": "completitud"
@@ -6963,7 +6990,7 @@
       "nivel": "baja",
       "nota": "Mide la calidad de la evidencia que respalda la decisión, no la probabilidad de acertar.",
       "razones": [
-       "1 dato desconocido: puntuación",
+       "2 datos desconocidos: puntuación, puntos de la tesis",
        "último trimestre (2025-Q4) publicado hace 154 días",
        "2 ejercicios y 201 sesiones de precio",
        "el crecimiento implícito va de 22,7 % a 46,3 % entre un WACC del 7 % y del 12 %",
@@ -6988,8 +7015,8 @@
          {
           "criterio": "tesis",
           "nota": "estado de la tesis",
-          "puntos": 1,
-          "valor": "intacta"
+          "puntos": 0,
+          "valor": "sin_comprobar"
          },
          {
           "criterio": "valoracion",
@@ -7004,13 +7031,13 @@
           "valor": "baja"
          }
         ],
-        "puntos": -1
+        "puntos": -2
        },
        "confianza": "baja",
        "escenarios": null,
        "riesgo_por_peso": -0.0,
        "symbol": "ACME",
-       "tesis": "intacta",
+       "tesis": "sin_comprobar",
        "valoracion": "cara"
       },
       "efectivo": {
@@ -7545,26 +7572,25 @@
         "valor": 0.21
        },
        {
-        "aviso": "Esto BUSCA PALABRAS, no entiende. Da falsos positivos (la palabra puede referirse a otra empresa del titular) y se pierde lo que venga dicho de otra forma («revisión voluntaria» no contiene «recall»). Es una red de arrastre gruesa, no vigilancia.",
         "config": {
          "palabras": [
           "recall"
          ]
         },
         "descripcion": "recall",
-        "detalle": "Ninguno de los 0 titulares de los últimos 14 días contiene esas palabras.",
+        "detalle": "La fuente de noticias respondió, pero sin ningún titular de los últimos 14 días: no se ha leído nada en que buscar esas palabras, y eso no es comprobar que no aparecen. El disparador queda sin comprobar en vez de darse por bueno.",
         "id": 2,
         "kind": "noticia",
-        "medible": true,
+        "medible": false,
         "salta": false,
         "umbral": null,
         "valor": null
        }
       ],
-      "estado": "intacta",
+      "estado": "sin_comprobar",
       "id": 1,
       "invalidacion": null,
-      "resumen": "Ninguno de los 2 puntos de invalidación se ha cruzado.",
+      "resumen": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
       "titulo": "El margen aguanta"
      },
      "valoracion": {
@@ -7677,6 +7703,11 @@
       "dato": "puntuación",
       "motivo": "La empresa no está en ninguna lista diaria calculada y no se pudo puntuar contra sus pares. Sin puntuación, el motor no decide.",
       "seccion": "senal"
+     },
+     {
+      "dato": "puntos de la tesis",
+      "motivo": "algún punto de invalidación no se pudo medir",
+      "seccion": "tesis"
      }
     ],
     "fecha": "2026-09-12",
@@ -8099,7 +8130,7 @@
       "debiles": 5,
       "factores": [
        {
-        "detalle": "1 dato desconocido: puntuación",
+        "detalle": "2 datos desconocidos: puntuación, puntos de la tesis",
         "estado": "debil",
         "factor": "Datos desconocidos en el análisis",
         "id": "completitud"
@@ -8164,7 +8195,7 @@
       "nivel": "baja",
       "nota": "Mide la calidad de la evidencia que respalda la decisión, no la probabilidad de acertar.",
       "razones": [
-       "1 dato desconocido: puntuación",
+       "2 datos desconocidos: puntuación, puntos de la tesis",
        "finnhub y yfinance difieren un 11,5 %",
        "2 ejercicios y 260 sesiones de precio",
        "el crecimiento implícito va de 19,7 % a 42,5 % entre un WACC del 7 % y del 12 %",
@@ -8189,8 +8220,8 @@
          {
           "criterio": "tesis",
           "nota": "estado de la tesis",
-          "puntos": 1,
-          "valor": "intacta"
+          "puntos": 0,
+          "valor": "sin_comprobar"
          },
          {
           "criterio": "valoracion",
@@ -8205,13 +8236,13 @@
           "valor": "baja"
          }
         ],
-        "puntos": -1
+        "puntos": -2
        },
        "confianza": "baja",
        "escenarios": null,
        "riesgo_por_peso": 0.0,
        "symbol": "ACME",
-       "tesis": "intacta",
+       "tesis": "sin_comprobar",
        "valoracion": "cara"
       },
       "efectivo": {
@@ -8797,26 +8828,25 @@
         "valor": 0.21
        },
        {
-        "aviso": "Esto BUSCA PALABRAS, no entiende. Da falsos positivos (la palabra puede referirse a otra empresa del titular) y se pierde lo que venga dicho de otra forma («revisión voluntaria» no contiene «recall»). Es una red de arrastre gruesa, no vigilancia.",
         "config": {
          "palabras": [
           "recall"
          ]
         },
         "descripcion": "recall",
-        "detalle": "Ninguno de los 0 titulares de los últimos 14 días contiene esas palabras.",
+        "detalle": "La fuente de noticias respondió, pero sin ningún titular de los últimos 14 días: no se ha leído nada en que buscar esas palabras, y eso no es comprobar que no aparecen. El disparador queda sin comprobar en vez de darse por bueno.",
         "id": 2,
         "kind": "noticia",
-        "medible": true,
+        "medible": false,
         "salta": false,
         "umbral": null,
         "valor": null
        }
       ],
-      "estado": "intacta",
+      "estado": "sin_comprobar",
       "id": 1,
       "invalidacion": null,
-      "resumen": "Ninguno de los 2 puntos de invalidación se ha cruzado.",
+      "resumen": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
       "titulo": "El margen aguanta"
      },
      "valoracion": {
@@ -13755,6 +13785,72 @@
     "price": 92.0,
     "source": "finnhub",
     "symbol": "ACME"
+   },
+   "status": 200
+  },
+  "/api/theses/vigilancia": {
+   "json": {
+    "aviso_sin_disparadores": null,
+    "nota": "Ningún punto de invalidación cruzado en las tesis vigiladas.",
+    "sin_disparadores": [],
+    "tesis": [
+     {
+      "days_elapsed": 60,
+      "estado": "sin_comprobar",
+      "invalidation_criteria": null,
+      "symbol": "ACME",
+      "thesis_id": 1,
+      "title": "El margen aguanta",
+      "vigente": true,
+      "vigilancia": {
+       "disparadores": [
+        {
+         "activo": true,
+         "config": {
+          "metrica": "operating_margin",
+          "op": "lt",
+          "umbral": 0.18
+         },
+         "created_at": "2026-07-14T14:35:00",
+         "descripcion": "margen operativo < 18%",
+         "detalle": "Margen operativo = 21,0 %; el punto salta si cae por debajo de 18,0 %. Todavía no lo cruza.",
+         "ejercicio": "2025",
+         "id": 1,
+         "kind": "metrica",
+         "last_fired_at": null,
+         "medible": true,
+         "salta": false,
+         "thesis_id": 1,
+         "umbral": 0.18,
+         "valor": 0.21
+        },
+        {
+         "activo": true,
+         "config": {
+          "palabras": [
+           "recall"
+          ]
+         },
+         "created_at": "2026-07-14T14:35:00",
+         "descripcion": "recall",
+         "id": 2,
+         "kind": "noticia",
+         "last_fired_at": null,
+         "medible": false,
+         "motivo": "La fuente de noticias respondió, pero sin ningún titular de los últimos 14 días: no se ha leído nada en que buscar esas palabras, y eso no es comprobar que no aparecen. El disparador queda sin comprobar en vez de darse por bueno.",
+         "salta": false,
+         "thesis_id": 1,
+         "titulares_revisados": 0
+        }
+       ],
+       "nota": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
+       "saltan": 0,
+       "sin_medir": 1,
+       "total": 2
+      }
+     }
+    ],
+    "total_saltan": 0
    },
    "status": 200
   },

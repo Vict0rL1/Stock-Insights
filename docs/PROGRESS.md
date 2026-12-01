@@ -867,11 +867,12 @@ cada uno en su worktree, con tests que fallan sin el arreglo; golden idéntico.
 - Golden `tesis` y `analisis`: con cero titulares en la ventana de 14 días, el punto de noticias debería
   quedar «sin comprobar» (observación alta 050). Hoy cuenta como comprobado, como decidía un test escrito
   a propósito («una descarga buena sin titulares sí es una comprobación»). El arreglo está hecho y no se
-  ha integrado porque cambia esos golden.
+  ha integrado porque cambia esos golden. *Aplicado el 30 nov (decisión 3).*
 - Golden `dcf_ficha`: añadir `moneda` a los valores de partida del DCF para rotular FCF y deuda; sin él,
   los rótulos van sin moneda (no se supone).
 - Reglas: si la postura del informe a fondo debe bajar con comprobaciones sin dato, si el DCF entra en
   ella, si el informe debe leer el último trimestre, y si una tesis invalidada debe cambiar la acción.
+  *Aplicado el 30 nov (decisiones 4 y 5).*
 - Que el tamaño sirva a qué ideas afecta cada recorte, de forma estructurada (hoy la tarjeta lo deduce
   del texto); cambia los golden `sizing` y `hoy`.
 - Bajas sin tocar: sectores y categorías en inglés, dos volatilidades con nombre parecido, empates en
@@ -1066,11 +1067,16 @@ pequeños; un cambio de golden aprobado aquí se regenera en su PR con este vist
    Explorar, los correos) en `tests/test_decisiones_30_nov.py`; la fila de Mi cartera escribe el cierre.
 2. Varios lotes con alguno sin stop guardado: se mantiene el stop recalculado en el agregado.
 3. Tesis sin titulares en 14 días: el punto de noticias queda «sin comprobar» (golden `tesis` y
-   `analisis`).
+   `analisis`). **Hecho**: motivo propio («la fuente respondió, pero sin ningún titular…»), distinto
+   de la descarga fallida; el test escrito para lo contrario, cambiado.
 4. Postura del informe a fondo: con comprobaciones clave sin dato no puede ser «constructiva»; el DCF
-   no entra; sí lee el último trimestre.
-5. Tesis invalidada: la posición pasa a «Revisar» (el motor de reglas no cambia).
-6. «Objetivo» fuera de la pantalla de Explorar (el motor lo conserva para el backtest).
+   no entra; sí lee el último trimestre. **Hecho**: `stance_motivo` y `stance_por_recuento`; el
+   trimestre posterior al ejercicio solo resta (`trimestre_posterior`); el alcance lo dice todo.
+5. Tesis invalidada: la posición pasa a «Revisar» (el motor de reglas no cambia). **Hecho**: aviso
+   `revisar_tesis`, con una sola fuente (`/api/theses/vigilancia` sirve `estado` y `vigente` con la
+   regla de la ficha) en Inicio, Mi cartera, Explorar y la ficha.
+6. «Objetivo» fuera de la pantalla de Explorar (el motor lo conserva para el backtest). **Hecho**:
+   también el disparador «Tomar beneficios en…» de «Cuándo actuar».
 7. Stop por clase de una posición sin histórico: provisional, recalculado cuando haya histórico.
    — **Hecho**: `decision.stop_guardado` lo lee como no fijado (se recalcula con `stop_del_lote`) y
    `stop_provisional` lo marca en la fila, el repaso, la traza del motor, la creación y los correos;
@@ -1081,7 +1087,8 @@ pequeños; un cambio de golden aprobado aquí se regenera en su PR con este vist
    caducada): decisiones de las posiciones y lista corta con su tamaño; el repaso de `/api/portfolio`
    y la IA leen las mismas decisiones. `lista_desfasada` y la huella, retiradas (contrato y frontend).
 9. M16: Altman Z no se aplica a financieras; el ROIC con impuesto supuesto lleva su aviso en todas
-   partes.
+   partes. **Hecho**: `aplica: false` y `no_aplica` en el informe y en Salud; `aviso_roic` en
+   Multifactor y el aviso en los puntos de tesis de ROIC.
 10. Backtests guardados con la regla o la volatilidad viejas: invalidados («sin calibrar») hasta
     volver a ejecutarlos; el backtest puntúa por sector, como la lista del día (M10).
 
@@ -1098,10 +1105,25 @@ pequeños; un cambio de golden aprobado aquí se regenera en su PR con este vist
 17. Recortes del tamaño estructurados y la banda en `thresholds` (golden `sizing` y `hoy`).
 18. Moneda en los valores de partida del DCF (golden `dcf_ficha`).
 19. Puntos viejos de tesis en «veces»: aprobados los topes de `TOPE_LEGADO` (10, 10, 30), confirmar
-    la unidad sin borrar el punto y un caso en el golden.
+    la unidad sin borrar el punto y un caso en el golden. **Hecho**: `PATCH
+    /api/theses/triggers/{id}/unidad` y su botón en Tesis y vigilancia; caso
+    `puntos_viejos_en_veces` en el golden `tesis` (y `TOPE_LEGADO` pasa de exento a cubierto).
 20. Aprobada la migración 0009; nuevas, aditivas: `registrado_en` en los lotes y el rastro de los
     puntos de tesis borrados.
 21. Sectores en español.
+
+**Aplicadas el 30 nov (3, 4, 5, 6, 9 y 19), en un worktree y sin commit.** Golden: solo cambian
+`tesis` (los casos `un_ejercicio` y `con_nan`, cuyo punto de noticias no tiene titulares en la
+ventana, y el caso nuevo `puntos_viejos_en_veces`) y `analisis` (los seis casos con tesis y sin
+titulares en la ventana: la tesis pasa de `intacta` a `sin_comprobar`, y con ella `faltan`, el
+factor de completitud de la confianza y el atractivo del coste de oportunidad); los demás nueve
+componentes, «igual». Contratos nuevos: `estado` y `vigente` en cada tesis de
+`/api/theses/vigilancia`; `lecturas` en el resultado de un punto viejo en «veces»; `PATCH
+/api/theses/triggers/{id}/unidad`; en el veredicto del informe, `stance_por_recuento`,
+`stance_motivo`, `no_aplica` y `trimestre`; `aplica` y `motivo` en la Z de Altman (informe y
+Salud); `aviso_roic` en Multifactor; `aviso` del ROIC en el catálogo de métricas vigilables. Fuera: el informe a fondo no usa el ROIC (no hay aviso que
+poner); la confirmación de unidad solo vale para puntos de métrica en «veces» con la duda (409 si
+no); y la tesis de una idea que no tienes no cambia su aviso.
 
 **Tareas de Victor:** 22, `./start.sh validar` con claves (de ahí sale M11: las canadienses que EDGAR
 no lea dirán «sin datos comparables»); 23, volver a ejecutar el backtest tras el 10; 24, activar los

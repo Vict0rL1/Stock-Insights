@@ -7656,6 +7656,16 @@
     "unavailable": []
    },
    "status": 200
+  },
+  "/api/theses/vigilancia": {
+   "json": {
+    "aviso_sin_disparadores": null,
+    "nota": "Ningún punto de invalidación cruzado en las tesis vigiladas.",
+    "sin_disparadores": [],
+    "tesis": [],
+    "total_saltan": 0
+   },
+   "status": 200
   }
  }
 }

@@ -464,3 +464,144 @@ def test_el_catalogo_dice_en_que_unidad_se_escribe_cada_metrica(client):
     assert unidad["operating_margin"] == "pct" and unidad["roe"] == "pct" and unidad["revenue_cagr"] == "pct"
     assert unidad["current_ratio"] == "veces" and unidad["debt_to_equity"] == "veces"
     assert unidad["interest_coverage"] == "veces"
+    # M16 (decisión de Victor, 30 nov): el ROIC dice su impuesto supuesto al elegirlo.
+    avisos = {x["clave"]: x.get("aviso") for x in m["metricas"]}
+    assert avisos["roic"].startswith("ROIC calculado con un impuesto supuesto")
+    assert avisos["roe"] is None
+
+
+# --- El estado de cada tesis, con la regla de la ficha (decisión de Victor, 30 nov) ---
+
+
+def test_vigilancia_sirve_el_estado_de_cada_tesis_y_cual_es_la_vigente(client, session_factory):
+    """Inicio, Mi cartera y Explorar ponen en «Revisar» la posición cuya tesis
+    vigente tiene puntos cruzados. El estado sale de la MISMA regla que la ficha
+    (`thesis_watch.estado_de_la_tesis`), no de una cuenta en la pantalla, y la
+    vigente es la que elige la ficha (`analisis_empresa.tesis_vigente`)."""
+    from datetime import datetime, timedelta, timezone
+
+    from app import analisis_empresa
+    from app.db.models import Instrument, Thesis
+
+    c, _ = client()
+    vieja = _crear_tesis(c)
+    c.post(f"/api/theses/{vieja}/triggers", json={
+        "kind": "metrica", "descripcion": "margen < 18 %",
+        "config": {"metrica": "operating_margin", "op": "lt", "umbral": 0.18},
+    })
+    nueva = _crear_tesis(c)
+    c.post(f"/api/theses/{nueva}/triggers", json={
+        "kind": "metrica", "descripcion": "margen < 10 %",
+        "config": {"metrica": "operating_margin", "op": "lt", "umbral": 0.10},
+    })
+    _crear_tesis(c, symbol="MSFT")
+    with session_factory() as s:
+        # La primera se escribió antes: la vigente de AAPL es la segunda.
+        t = s.get(Thesis, vieja)
+        t.updated_at = datetime.now(timezone.utc) - timedelta(days=30)
+        s.commit()
+
+    tesis = {t["thesis_id"]: t for t in c.get("/api/theses/vigilancia").json()["tesis"]}
+    assert tesis[vieja]["estado"] == "puntos_cruzados" and tesis[vieja]["vigente"] is False
+    assert tesis[nueva]["estado"] == "intacta" and tesis[nueva]["vigente"] is True
+    msft = next(t for t in tesis.values() if t["symbol"] == "MSFT")
+    assert msft["estado"] == "sin_puntos" and msft["vigente"] is True
+    # La ficha elige la misma, con la misma regla.
+    with session_factory() as s:
+        inst = s.query(Instrument).filter_by(symbol="AAPL").one()
+        assert analisis_empresa.tesis_vigente(s, inst.id, datetime.now(timezone.utc)).id == nueva
+        sec = analisis_empresa.seccion_tesis(s, inst, {"_periodos": _periodos()}, [], datetime.now(timezone.utc))
+        assert sec["id"] == nueva and sec["estado"] == tesis[nueva]["estado"]
+
+
+# --- Puntos viejos en «veces»: confirmar la unidad sin borrarlos (decisión de Victor, 30 nov) ---
+
+
+def _punto_viejo(session_factory, tid: int, umbral: float = 0.02, metrica: str = "current_ratio"):
+    """Un punto creado con el formulario viejo: sin `unidad`, hace 90 días."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.db.models import ThesisTrigger
+
+    with session_factory() as s:
+        t = ThesisTrigger(thesis_id=tid, kind="metrica", descripcion="liquidez justa",
+                          config={"metrica": metrica, "op": "lt", "umbral": umbral},
+                          created_at=datetime.now(timezone.utc) - timedelta(days=90))
+        s.add(t)
+        s.commit()
+        return t.id, t.created_at
+
+
+def test_un_punto_viejo_se_confirma_sin_borrarlo_y_conserva_su_fecha(client, session_factory):
+    """Antes la única salida de la duda era quitarlo y crearlo de nuevo, y el nuevo
+    nacía con la fecha de hoy: las reconstrucciones de antes ya no lo veían. El
+    PATCH corrige EL MISMO punto (id, `created_at` y la tesis intactos)."""
+    from datetime import datetime, timedelta, timezone
+
+    from app import analisis_empresa
+    from app.db.models import Instrument, Thesis, ThesisTrigger
+
+    c, _ = client()
+    tid = _crear_tesis(c)
+    with session_factory() as s:
+        # La tesis es de hace 100 días, para que una reconstrucción de hace 30 la vea.
+        tesis = s.get(Thesis, tid)
+        tesis.created_at = tesis.updated_at = datetime.now(timezone.utc) - timedelta(days=100)
+        s.commit()
+    with session_factory() as s:
+        actualizada = s.get(Thesis, tid).updated_at
+    pid, creado = _punto_viejo(session_factory, tid)
+
+    # Ratio corriente 1,875: con 0,02 no saltaría y con 2 (lo escrito), sí.
+    d = c.get("/api/theses/vigilancia").json()["tesis"][0]["vigilancia"]["disparadores"][0]
+    assert d["medible"] is False
+    assert d["lecturas"] == {"guardado": 0.02, "escrito": 2.0}
+    assert "hasta que confirmes cuál escribiste" in d["motivo"]
+
+    r = c.patch(f"/api/theses/triggers/{pid}/unidad", json={"lectura": "escrito"})
+    assert r.status_code == 200, r.text
+    assert r.json()["id"] == pid
+    assert r.json()["config"]["umbral"] == 2.0 and r.json()["config"]["unidad"] == "veces"
+    assert r.json()["config"]["umbral_sin_unidad"] == 0.02
+
+    d = c.get("/api/theses/vigilancia").json()["tesis"][0]["vigilancia"]["disparadores"][0]
+    assert d["medible"] is True and d["salta"] is True and "lecturas" not in d
+    with session_factory() as s:
+        punto = s.get(ThesisTrigger, pid)
+        assert punto.created_at.replace(tzinfo=timezone.utc) == creado.replace(tzinfo=timezone.utc)
+        assert s.get(Thesis, tid).updated_at == actualizada
+        # Y una reconstrucción de hace 30 días sigue viéndolo, ya con su unidad.
+        inst = s.query(Instrument).filter_by(symbol="AAPL").one()
+        sec = analisis_empresa.seccion_tesis(s, inst, {"_periodos": _periodos()}, [{"headline": "x"}],
+                                             datetime.now(timezone.utc) - timedelta(days=30))
+        assert [x["id"] for x in sec["disparadores"]] == [pid]
+        assert sec["disparadores"][0]["medible"] is True and sec["estado"] == "puntos_cruzados"
+
+
+def test_confirmar_lo_guardado_deja_el_umbral_como_estaba(client, session_factory):
+    c, _ = client()
+    tid = _crear_tesis(c)
+    pid, _ = _punto_viejo(session_factory, tid)
+    r = c.patch(f"/api/theses/triggers/{pid}/unidad", json={"lectura": "guardado"})
+    assert r.status_code == 200, r.text
+    assert r.json()["config"]["umbral"] == 0.02 and r.json()["config"]["unidad"] == "veces"
+    d = c.get("/api/theses/vigilancia").json()["tesis"][0]["vigilancia"]["disparadores"][0]
+    assert d["medible"] is True and d["salta"] is False
+
+
+def test_un_punto_sin_esa_duda_no_se_confirma(client, session_factory):
+    """Uno nuevo (con `unidad`), uno en % o uno cuyo ×100 no cabe en la métrica
+    se leen tal cual: no hay nada que confirmar (409), y uno que no existe, 404."""
+    c, _ = client()
+    tid = _crear_tesis(c)
+    nuevo = c.post(f"/api/theses/{tid}/triggers", json={
+        "kind": "metrica", "descripcion": "x", "config": {"metrica": "current_ratio", "op": "lt", "umbral": 0.02},
+    }).json()["id"]
+    assert c.patch(f"/api/theses/triggers/{nuevo}/unidad", json={"lectura": "escrito"}).status_code == 409
+    fuera_del_tope, _ = _punto_viejo(session_factory, tid, umbral=0.5, metrica="debt_to_equity")  # 50 veces, no
+    assert c.patch(f"/api/theses/triggers/{fuera_del_tope}/unidad", json={"lectura": "escrito"}).status_code == 409
+    margen, _ = _punto_viejo(session_factory, tid, umbral=0.18, metrica="operating_margin")
+    assert c.patch(f"/api/theses/triggers/{margen}/unidad", json={"lectura": "escrito"}).status_code == 409
+    assert c.patch("/api/theses/triggers/9999/unidad", json={"lectura": "escrito"}).status_code == 404
+    pid, _ = _punto_viejo(session_factory, tid)
+    assert c.patch(f"/api/theses/triggers/{pid}/unidad", json={"lectura": "otra"}).status_code == 422

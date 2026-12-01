@@ -13,7 +13,7 @@ import type {
   VigilanciaTesis,
 } from '../../api/types'
 import { etiqueta } from '../../lib/etiquetas'
-import { fmtAntiguedad, fmtFrente, fmtNum, fmtPct, fmtPrecio, signoLeido } from '../../lib/formato'
+import { fmtAntiguedad, fmtCifras, fmtFrente, fmtNum, fmtPct, fmtPrecio, signoLeido } from '../../lib/formato'
 import { mensajeDeError, useDato, type CargaConReintento } from '../../lib/useDato'
 
 const ACCIONES = ['comprar', 'reforzar', 'mantener', 'reducir', 'vender', 'descartar']
@@ -36,7 +36,51 @@ const TONO_ACCION: Record<string, string> = {
  *  Tres estados, y el tercero importa tanto como los otros: cruzado, no
  *  cruzado, y NO SE PUDO MEDIR. Pintar el tercero como el segundo convertiría
  *  un fallo de datos en tranquilidad. */
-function Disparador({ d, accion, unidad }: { d: DisparadorVigilado; accion?: ReactNode; unidad?: UnidadMetrica }) {
+export type Lectura = 'guardado' | 'escrito'
+
+/** Un punto viejo en «veces» (sin unidad guardada) se lee de las dos formas y,
+ *  si discrepan, queda sin comprobar. La salida era quitarlo y crearlo de nuevo,
+ *  y el nuevo nacía hoy: las reconstrucciones de antes ya no lo veían. Aquí se
+ *  confirma cuál escribiste y el punto se conserva con su fecha (decisión de
+ *  Victor, 30 nov; `PATCH /api/theses/triggers/{id}/unidad`). */
+function ConfirmarUnidad({ lecturas, confirmar }: { lecturas: NonNullable<DisparadorVigilado['lecturas']>; confirmar: (l: Lectura) => void }) {
+  const opciones: [Lectura, number][] = [
+    ['guardado', lecturas.guardado],
+    ['escrito', lecturas.escrito],
+  ]
+  return (
+    <div className="mt-2 rounded-md border border-amber-200 bg-white p-2">
+      <p className="text-[11px] leading-relaxed text-slate-700">
+        ¿Qué umbral escribiste? El formulario viejo guardaba los ratios divididos entre 100. Confirmarlo quita la duda
+        y conserva el punto con su fecha.
+      </p>
+      <div className="mt-1 flex flex-wrap gap-2">
+        {opciones.map(([lectura, valor]) => (
+          <button
+            key={lectura}
+            type="button"
+            onClick={() => confirmar(lectura)}
+            className="min-h-11 rounded-lg border border-amber-300 px-3 text-xs font-medium text-amber-900 hover:bg-amber-50"
+          >
+            Escribí {fmtCifras(valor)} veces
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function Disparador({
+  d,
+  accion,
+  unidad,
+  confirmar,
+}: {
+  d: DisparadorVigilado
+  accion?: ReactNode
+  unidad?: UnidadMetrica
+  confirmar?: (l: Lectura) => void
+}) {
   // La serie, en la unidad de la métrica (un margen en %, un ratio en veces) y
   // de su lado del umbral: con decimales fijos, un ratio corriente de 0,996 que
   // cruzaba «< 1» se escribía «1,00» debajo del detalle que decía 0,996 (revisión 6).
@@ -119,6 +163,7 @@ function Disparador({ d, accion, unidad }: { d: DisparadorVigilado; accion?: Rea
       {d.aviso && (
         <p className="mt-2 text-[11px] leading-relaxed text-amber-800">{d.aviso}</p>
       )}
+      {d.lecturas && confirmar && <ConfirmarUnidad lecturas={d.lecturas} confirmar={confirmar} />}
       {accion && <div className="mt-1 flex justify-end">{accion}</div>}
     </li>
   )
@@ -128,11 +173,13 @@ function TarjetaTesis({
   t,
   onBorrar,
   onAñadir,
+  onConfirmar,
   unidadDe,
 }: {
   t: VigilanciaTesis
   onBorrar: (id: number) => void
   onAñadir: (thesisId: number) => void
+  onConfirmar: (id: number, lectura: Lectura) => void
   unidadDe: (clave: unknown) => UnidadMetrica | undefined
 }) {
   const v = t.vigilancia
@@ -171,6 +218,7 @@ function TarjetaTesis({
               key={d.id}
               d={d}
               unidad={unidadDe(d.config.metrica)}
+              confirmar={(lectura) => onConfirmar(d.id, lectura)}
               accion={
                 <button
                   onClick={() => onBorrar(d.id)}
@@ -215,6 +263,8 @@ function FormularioDisparador({
   // «ratio corriente < 1» se guardaba como 0,01: el punto no saltaba nunca
   // (revisión del 2.12). Sin catálogo con unidad, se mantiene el % de siempre.
   const enPct = (opciones.find((m) => m.clave === metrica)?.unidad ?? 'pct') === 'pct'
+  // El ROIC sale con un impuesto supuesto: se dice al elegirlo (M16).
+  const avisoDeLaMetrica = kind === 'metrica' ? metricas?.metricas.find((m) => m.clave === metrica)?.aviso : undefined
 
   const enviar = async () => {
     setError(null)
@@ -328,6 +378,7 @@ function FormularioDisparador({
             className="w-20 rounded-lg border border-sky-300 bg-white px-2 py-1.5 text-sm tabular-nums"
           />
           <span className="text-sm text-sky-800">{enPct ? '%' : 'veces'}</span>
+          {avisoDeLaMetrica && <p className="w-full text-[11px] leading-relaxed text-amber-800">{avisoDeLaMetrica}</p>}
         </div>
       )}
 
@@ -487,6 +538,18 @@ export function PuntosDeVigilancia({
     }
   }
 
+  const confirmarUnidad = async (id: number, lectura: Lectura) => {
+    setFallo(null)
+    try {
+      await api.confirmarUnidad(id, lectura)
+      alCambiar()
+    } catch (e) {
+      // Un 409 es que ya no tenía la duda (confirmado en otra pestaña): se refresca.
+      if (e instanceof ApiError && e.status === 409) alCambiar()
+      else setFallo(`No se pudo confirmar la unidad del punto de invalidación: ${mensajeDeError(e)}`)
+    }
+  }
+
   return (
     <section className="space-y-4">
       <div>
@@ -528,7 +591,14 @@ export function PuntosDeVigilancia({
           ) : (
             <div className="space-y-4">
               {v.tesis.map((t) => (
-                <TarjetaTesis key={t.thesis_id} t={t} onAñadir={setAñadiendoA} onBorrar={quitar} unidadDe={unidadDe} />
+                <TarjetaTesis
+                  key={t.thesis_id}
+                  t={t}
+                  onAñadir={setAñadiendoA}
+                  onBorrar={quitar}
+                  onConfirmar={confirmarUnidad}
+                  unidadDe={unidadDe}
+                />
               ))}
             </div>
           )

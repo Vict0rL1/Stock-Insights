@@ -247,3 +247,85 @@ describe('Vigilancia (revisión 13)', () => {
   })
 })
 
+describe('un punto viejo en «veces» se confirma sin borrarlo (decisión de Victor, 30 nov)', () => {
+  const conDuda = () => {
+    const vigilancia = structuredClone(VIGILANCIA)
+    vigilancia.tesis[0].vigilancia.disparadores[0] = {
+      ...vigilancia.tesis[0].vigilancia.disparadores[0],
+      descripcion: 'Liquidez justa',
+      config: { metrica: 'current_ratio', op: 'lt', umbral: 0.02 },
+      medible: false, detalle: undefined,
+      motivo: 'Punto guardado sin unidad: el umbral guardado, 0,02, puede ser 2 escrito por ti. Queda sin comprobar hasta que confirmes cuál escribiste.',
+      lecturas: { guardado: 0.02, escrito: 2 },
+    }
+    return vigilancia
+  }
+
+  it('pregunta qué escribiste, manda la lectura elegida por PATCH y recarga sin quitarlo', async () => {
+    const cuerpos: unknown[] = []
+    const rutas: Record<string, Respuesta> = {
+      ...BASE,
+      '/api/theses/vigilancia': { status: 200, json: conDuda() },
+      'PATCH /api/theses/triggers/11/unidad': { status: 200, json: {} },
+    }
+    const pedidas = servir(rutas)
+    const fetchOriginal = globalThis.fetch
+    vi.stubGlobal('fetch', vi.fn((e: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'PATCH') cuerpos.push(JSON.parse(String(init.body)))
+      return fetchOriginal(e, init)
+    }))
+    pintar()
+    // Sin el punto final del umbral: «0,02 veces», no «0,020».
+    fireEvent.click(await screen.findByRole('button', { name: 'Escribí 2 veces' }))
+    expect(screen.getByRole('button', { name: 'Escribí 0,02 veces' })).toBeInTheDocument()
+    await waitFor(() => expect(cuerpos).toEqual([{ lectura: 'escrito' }]))
+    await waitFor(() => expect(pedidas.filter((p) => p === 'GET /api/theses/vigilancia')).toHaveLength(2))
+    expect(pedidas).not.toContain('DELETE /api/theses/triggers/11')
+  })
+
+  it('un punto sin esa duda no enseña el botón', async () => {
+    servir(BASE)
+    pintar()
+    expect(await screen.findByText('Si el margen baja del 18 %')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Escribí/ })).toBeNull()
+  })
+
+  it('si la confirmación falla, lo dice con su motivo', async () => {
+    servir({
+      ...BASE,
+      '/api/theses/vigilancia': { status: 200, json: conDuda() },
+      'PATCH /api/theses/triggers/11/unidad': { status: 500, json: { detail: 'la base de datos está bloqueada' } },
+    })
+    pintar()
+    fireEvent.click(await screen.findByRole('button', { name: 'Escribí 0,02 veces' }))
+    expect(
+      await screen.findByText('No se pudo confirmar la unidad del punto de invalidación: la base de datos está bloqueada'),
+    ).toBeInTheDocument()
+  })
+})
+
+
+
+describe('el ROIC dice su impuesto supuesto al elegirlo (M16; decisión de Victor, 30 nov)', () => {
+  it('el formulario enseña el aviso de la métrica elegida', async () => {
+    servir({
+      ...BASE,
+      '/api/theses/vigilancia/metricas': {
+        status: 200,
+        json: {
+          metricas: [
+            { clave: 'operating_margin', etiqueta: 'Margen operativo', alto_mejor: true, unidad: 'pct' },
+            { clave: 'roic', etiqueta: 'ROIC', alto_mejor: true, unidad: 'pct', aviso: 'ROIC calculado con un impuesto supuesto del 21\u00a0%.' },
+          ],
+          crecimientos: [], operadores: [], nota: '',
+        },
+      },
+    })
+    pintar()
+    fireEvent.click(await screen.findByRole('button', { name: '+ punto de invalidación' }))
+    const selector = await screen.findByDisplayValue('Margen operativo')
+    expect(screen.queryByText(/impuesto supuesto/)).toBeNull()
+    fireEvent.change(selector, { target: { value: 'roic' } })
+    expect(screen.getByText(/^ROIC calculado con un impuesto supuesto del 21/)).toBeInTheDocument()
+  })
+})

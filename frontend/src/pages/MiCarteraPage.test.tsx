@@ -387,3 +387,46 @@ describe('la línea y la fila, del mismo cálculo; la regla, solo de lo que ha m
     expect(texto(resumen().parentElement!)).toContain('De KO (no está en la lista del día) solo se ha mirado su límite de pérdida.')
   })
 })
+
+
+describe('una posición con su tesis invalidada (decisión de Victor, 30 nov)', () => {
+  it('la línea de arriba la cuenta y la pone en «Revisar» con su motivo', async () => {
+    const vigilancia = {
+  tesis: [
+    {
+      thesis_id: 3, symbol: 'KO', title: 'Marca y dividendo', invalidation_criteria: null,
+      estado: 'puntos_cruzados', vigente: true,
+      vigilancia: {
+        disparadores: [{ id: 1, thesis_id: 3, kind: 'metrica', descripcion: 'Margen operativo por debajo del 18 %', config: {},
+          activo: true, created_at: '2026-09-01T00:00:00Z', last_fired_at: null, salta: true, medible: true }],
+        saltan: 1, sin_medir: 0, total: 1, nota: '',
+      },
+    },
+  ],
+  total_saltan: 1, sin_disparadores: [], nota: '', aviso_sin_disparadores: null,
+}
+    const rutas = rutasBase((c, r) => {
+      c.repaso = repasoDe([posicionDelRepaso({ symbol: 'KO', en_lista: true })], {
+        senales: [senalDePosicion('KO', { action: 'mantener', label: 'Mantener' })],
+      })
+      r['/api/theses/vigilancia'] = { status: 200, json: vigilancia }
+    })
+    servir(rutas)
+    pintar()
+    expect((await screen.findByText(/1 necesita atención/)).textContent).toMatch(/1 necesita atención$/)
+    expect(screen.getByText('Revisar')).toBeInTheDocument()
+    expect(screen.getByText(/Tu tesis «Marca y dividendo» tiene un punto de invalidación cruzado/)).toBeInTheDocument()
+  })
+
+  it('si las tesis no cargan, lo dice: no se sabe si alguna está invalidada', async () => {
+    const rutas = rutasBase((c, r) => {
+      c.repaso = repasoDe([posicionDelRepaso({ symbol: 'KO', en_lista: true })], {
+        senales: [senalDePosicion('KO', { action: 'mantener', label: 'Mantener' })],
+      })
+      r['/api/theses/vigilancia'] = { status: 503, json: { detail: 'EDGAR no respondió' } }
+    })
+    servir(rutas)
+    pintar()
+    expect(await screen.findByText(/Tus tesis no se han podido comprobar \(EDGAR no respondió\)/)).toBeInTheDocument()
+  })
+})

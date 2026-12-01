@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { DecisionExplicada } from '../components/DecisionExplicada'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
@@ -23,7 +23,10 @@ import {
   carteraRepasada,
   notasDelStop,
   recortesDe,
+  SIN_TESIS,
+  tesisInvalidadas,
   type Aviso,
+  type TesisDeCartera,
 } from '../lib/avisos'
 import { etiqueta } from '../lib/etiquetas'
 import {
@@ -55,6 +58,13 @@ const TACTIL = 'min-h-11 sm:min-h-0'
  *  no con `flex`, que le quitaría el triángulo de plegado; el margen negativo se
  *  come el relleno del `details`, que así no crece. */
 const SUMARIO_TACTIL = '-my-3 py-3.5 sm:my-0 sm:py-0'
+
+/** Las tesis invalidadas de tus posiciones (`tesisInvalidadas`, de
+ *  `/api/theses/vigilancia`, la misma fuente que Inicio y Mi cartera): cada aviso
+ *  de una posición de esta pantalla las lee de aquí y pasa a «Revisar» con su
+ *  motivo (decisión de Victor, 30 nov). En un contexto para no pasarlas a mano
+ *  por cada fila, tarjeta y lista. */
+const TesisDeCarteraCtx = createContext<TesisDeCartera>(SIN_TESIS)
 
 /** El compuesto vive de facto en [-2, 2]; se mapea a 0-100 % para la barra. */
 function scoreToPct(score: number): number {
@@ -200,17 +210,9 @@ function DecisionPlan({ decision, symbol }: { decision: Decision; symbol?: strin
               </span>
             </div>
           </div>
-          <div>
-            <div className="text-[10px] uppercase tracking-wide text-slate-400">
-              Objetivo
-            </div>
-            <div className="text-sm tabular-nums text-emerald-700">
-              {fmtPrecio(levels.objetivo)}{' '}
-              <span className="text-xs text-slate-400">
-                {fmtFrente(levels.objetivo_pct == null ? null : levels.objetivo_pct / 100, 0, { pct: true, signo: true })}
-              </span>
-            </div>
-          </div>
+          {/* Sin «Objetivo»: el motor lo calcula (el doble del stop) para el
+              backtest de reglas, que sale por él, pero aquí se leía como un precio
+              objetivo con su %, que la app no da (decisión de Victor, 30 nov). */}
           {levels.peso_bruto_pct !== null && (
             <div>
               <div className="text-[10px] uppercase tracking-wide text-slate-400">
@@ -227,10 +229,10 @@ function DecisionPlan({ decision, symbol }: { decision: Decision; symbol?: strin
         </div>
       )}
 
-      {/* Un stop y un objetivo dicen dónde SALDRÍAS, no qué sueles ganar: casi
-          la mitad de las operaciones no llegan a ninguno de los dos y vencen
-          por plazo en un punto intermedio. Estos tres números salen del
-          histórico simulado, así que describen lo que pasó. */}
+      {/* Las salidas de la regla (el stop y, en el backtest, el objetivo) dicen
+          dónde SALDRÍAS, no qué sueles ganar: casi la mitad de las operaciones
+          no llegan a ninguna y vencen por plazo en un punto intermedio. Estos tres
+          números salen del histórico simulado, así que describen lo que pasó. */}
       {decision.escenarios && (
         <div className="rounded-lg bg-slate-100 p-3">
           <div className="text-[10px] uppercase tracking-wide text-slate-400">
@@ -318,11 +320,13 @@ type Recuentos = {
   vender: number
   /** Posiciones cuyo stop no se pudo comprobar (sin precio, sin stop). */
   sinComprobar: number
+  /** Posiciones en «Revisar» por su tesis invalidada (decisión de Victor, 30 nov). */
+  revisarTesis: number
   /** false = la respuesta no trae el repaso o falló: no se sabe si hay algo urgente. */
   repasada: boolean
 }
 
-export function recuentos(data: TodayResponse | null): Recuentos {
+export function recuentos(data: TodayResponse | null, tesis: TesisDeCartera = SIN_TESIS): Recuentos {
   const s = data?.signals ?? []
   const repaso = data?.cartera
   const repasada = carteraRepasada(repaso)
@@ -333,7 +337,7 @@ export function recuentos(data: TodayResponse | null): Recuentos {
   // con una venta por puntuación decía «Para vender 2» junto a un panel con una.
   // La lista puede venir de la caché (hasta 6 h): con el repaso, que es de ahora,
   // una venta suya solo cuenta si la posición sigue abierta.
-  const avisos = avisosDeCartera(s, repaso)
+  const avisos = avisosDeCartera(s, repaso, tesis)
   return {
     comprar: s.filter((x) => x.decision.action === 'comprar').length,
     vigilar: s.filter((x) => x.decision.action === 'vigilar').length,
@@ -343,6 +347,7 @@ export function recuentos(data: TodayResponse | null): Recuentos {
     pendientes: posiciones.filter((p) => p.pendiente).length,
     vender: avisos.filter((a) => a.aviso.tipo === 'vender').length,
     sinComprobar: avisos.filter((a) => a.aviso.tipo === 'sin_comprobar').length,
+    revisarTesis: avisos.filter((a) => a.aviso.tipo === 'revisar_tesis').length,
     repasada,
   }
 }
@@ -684,6 +689,7 @@ function AvoidList({
   signals: (DailySignal & { conviction: Conviction })[]
   data: Pick<TodayResponse, 'cartera' | 'shortlist'>
 }) {
+  const tesis = useContext(TesisDeCarteraCtx)
   if (signals.length === 0) return null
   // Plegada, como prometía el plan (`docs/PLAN_NAVEGACION.md`): desplegada
   // empujaba la lista hacia abajo (revisión 14, H10). El recuento, a la vista.
@@ -702,7 +708,7 @@ function AvoidList({
           <li key={s.symbol} className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
             {/* El mismo aviso que en el resto de la app, con su icono: un nombre
                 suelto en una lista no decía qué hacer con él. */}
-            <AvisoDeAccion aviso={avisoDeLaFila(s, data)} tamano="compacto" conFrase={false} />
+            <AvisoDeAccion aviso={avisoDeLaFila(s, data, tesis)} tamano="compacto" conFrase={false} />
             <span className="font-medium text-slate-800">{s.symbol}</span>
             {/* El separador, al final del nombre: al saltar de línea en móvil,
                 al principio de la descripción quedaba colgando («· Information
@@ -1113,10 +1119,13 @@ function RepasoDeStops({
   signals: DailySignal[]
   mercado: string
 }) {
-  const avisos = avisosDeCartera(signals, repaso)
+  const avisos = avisosDeCartera(signals, repaso, useContext(TesisDeCarteraCtx))
   const vender = avisos.filter((a) => a.aviso.tipo === 'vender')
   const sinComprobar = avisos.filter((a) => a.aviso.tipo === 'sin_comprobar')
-  if (!repaso?.error && vender.length === 0 && sinComprobar.length === 0) return null
+  // Las que la tesis invalidada pone en «Revisar» (decisión de Victor, 30 nov),
+  // aparte: no son ni una venta ni un stop sin comprobar.
+  const revisarTesis = avisos.filter((a) => a.aviso.tipo === 'revisar_tesis')
+  if (!repaso?.error && vender.length === 0 && sinComprobar.length === 0 && revisarTesis.length === 0) return null
   const lista = (cuales: typeof avisos) => (
     <ul className="mt-2 space-y-2">
       {cuales.map(({ symbol, aviso, stop }) => (
@@ -1166,6 +1175,14 @@ function RepasoDeStops({
           {lista(sinComprobar)}
         </section>
       )}
+      {revisarTesis.length > 0 && (
+        <section className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
+          <h2 className="text-sm font-semibold text-amber-900">
+            Revisa tu tesis: {revisarTesis.length} {plural(revisarTesis.length, 'posición', 'posiciones')}
+          </h2>
+          {lista(revisarTesis)}
+        </section>
+      )}
     </div>
   )
 }
@@ -1203,6 +1220,7 @@ function SoloSuStop({
   titulo: string
   explicacion: string
 }) {
+  const tesis = useContext(TesisDeCarteraCtx)
   if (posiciones.length === 0) return null
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4">
@@ -1212,7 +1230,7 @@ function SoloSuStop({
         {posiciones.map((p) => (
           <li key={p.symbol} className="py-2">
             <AvisoDeAccion
-              aviso={avisoDe({ stop: p })}
+              aviso={avisoDe({ stop: p, tesis: tesis.get(p.symbol) ?? null })}
               tamano="compacto"
               titulo={
                 <Link to={rutaEmpresa(p.symbol)} className={`inline-flex items-center text-sm font-medium text-slate-900 hover:underline ${TACTIL}`}>
@@ -1266,6 +1284,11 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
   // Un fallo al pedir los mercados se dice: `() => undefined` lo callaba y el
   // selector desaparecía sin más (ítem 2.1).
   const mercados = useDato(() => api.markets().then((d) => d.markets), 'mercados')
+  // Las tesis invalidadas de tus posiciones, de la misma fuente que Inicio y Mi
+  // cartera (decisión de Victor, 30 nov). Si fallan, los avisos siguen sin ellas
+  // y se dice abajo.
+  const vigilancia = useDato(() => api.vigilancia(), 'explorar-tesis')
+  const tesis = useMemo(() => tesisInvalidadas(vigilancia.datos), [vigilancia.datos])
 
   useEffect(() => {
     // Al cambiar de mercado los filtros previos ya no aplican.
@@ -1295,7 +1318,7 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
     return base
   }, [data, view, sector, query, cartera])
 
-  const acciones = useMemo(() => recuentos(data), [data])
+  const acciones = useMemo(() => recuentos(data, tesis), [data, tesis])
 
   // Buscar es para encontrar una empresa concreta, esté en el cubo que esté:
   // filtrar además por vista haría que "no aparece" volviera a ser posible.
@@ -1309,6 +1332,7 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
   }, [data, query, rows.length])
 
   return (
+    <TesisDeCarteraCtx.Provider value={tesis}>
     <div className="mx-auto max-w-5xl space-y-5">
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
@@ -1328,6 +1352,9 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
                     : 'sin lista corta de ideas',
                   acciones.vender > 0 ? `${acciones.vender} para vender` : null,
                   acciones.sinComprobar > 0 ? `${acciones.sinComprobar} sin comprobar` : null,
+                  acciones.revisarTesis > 0
+                    ? `${acciones.revisarTesis} con la tesis invalidada`
+                    : null,
                   acciones.cartera > 0 ? `${acciones.cartera} en cartera` : null,
                   `${data.scored} ${plural(data.scored, 'empresa puntuada', 'empresas puntuadas')}`,
                 ]
@@ -1374,6 +1401,11 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
       )}
 
       {data?.signals && <RepasoDeStops repaso={data.cartera} signals={data.signals} mercado={data.market_name} />}
+      {data?.signals && vigilancia.estado === 'error' && (
+        <p className="text-xs text-amber-800">
+          Tus tesis no se han podido comprobar ({vigilancia.error}): no se sabe si alguna está invalidada.
+        </p>
+      )}
 
 
       {/* Con un solo mercado no hay nada que elegir y no se pinta. */}
@@ -1504,7 +1536,7 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
                     <IdeaCard
                       key={s.symbol}
                       signal={s}
-                      aviso={avisoDeLaFila(s, data)}
+                      aviso={avisoDeLaFila(s, data, tesis)}
                       motivosDelRecorte={recortesDe(
                         s.symbol,
                         data.shortlist.sizing.recortes,
@@ -1619,7 +1651,7 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
                       onToggle={() =>
                         setExpanded(expanded === signal.symbol ? null : signal.symbol)
                       }
-                      aviso={avisoDeLaFila(signal, data)}
+                      aviso={avisoDeLaFila(signal, data, tesis)}
                     />
                   ))}
                 </ul>
@@ -1655,5 +1687,6 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
         </>
       )}
     </div>
+    </TesisDeCarteraCtx.Provider>
   )
 }

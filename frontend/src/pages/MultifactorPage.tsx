@@ -119,7 +119,7 @@ function BarraPercentil({ dato }: { dato: PercentilHistorico }) {
  *  Es la razón de ser de esta pantalla. Un ROE del 18 % puntúa bien contra el
  *  sector; que venga del 30 % y lleve tres años cayendo no lo ve ningún z-score
  *  transversal, porque compara hacia los lados y no hacia atrás. */
-function HistoriaPropia({ fila }: { fila: Pick<FilaMultifactor, 'historia'> }) {
+function HistoriaPropia({ fila, avisoRoic }: { fila: Pick<FilaMultifactor, 'historia'>; avisoRoic?: string }) {
   const h = fila.historia
   if (!h || h.medidas === 0) {
     return (
@@ -186,6 +186,9 @@ function HistoriaPropia({ fila }: { fila: Pick<FilaMultifactor, 'historia'> }) {
           </tbody>
         </table>
       </MarcoTabla>
+      {avisoRoic && medibles.some(([clave]) => clave === 'roic') && (
+        <p className="text-[11px] leading-relaxed text-amber-800">{avisoRoic}</p>
+      )}
       <p className="text-[11px] leading-relaxed text-slate-400">
         El percentil compara a la empresa con sus propios ejercicios anteriores, no
         con el sector. El z-score de arriba dice quién va mejor hoy; esto dice si
@@ -409,6 +412,9 @@ export function MultifactorPage({ incrustada = false }: { incrustada?: boolean }
           <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900">
             {data.advertencia}
           </p>
+          {/* El ROIC puntúa en calidad con un impuesto supuesto: se dice donde
+              entra (M16; decisión de Victor, 30 nov). */}
+          {data.aviso_roic && <p className="text-xs leading-relaxed text-slate-600">Calidad: {data.aviso_roic}</p>}
 
           {data.correlacion_familias.solapamientos.length > 0 && (
             <section className="rounded-xl border border-slate-200 bg-white p-4">
@@ -460,6 +466,7 @@ export function MultifactorPage({ incrustada = false }: { incrustada?: boolean }
                     <FilaTabla
                       key={fila.symbol}
                       fila={fila}
+                      avisoRoic={data.aviso_roic}
                       abierta={abierta === fila.symbol}
                       onToggle={() =>
                         setAbierta(abierta === fila.symbol ? null : fila.symbol)
@@ -485,10 +492,12 @@ function FilaTabla({
   fila,
   abierta,
   onToggle,
+  avisoRoic,
 }: {
   fila: FilaPintada
   abierta: boolean
   onToggle: () => void
+  avisoRoic?: string
 }) {
   // El aviso más útil de la fila: el z-score sectorial la premia mientras sus
   // propias métricas están en la peor parte de su rango.
@@ -542,7 +551,7 @@ function FilaTabla({
       {abierta && (
         <tr className="border-t border-slate-100 bg-slate-50">
           <td colSpan={4 + FAMILIAS.length + 1} className="px-4 py-3">
-            <HistoriaPropia fila={fila} />
+            <HistoriaPropia fila={fila} avisoRoic={avisoRoic} />
           </td>
         </tr>
       )}

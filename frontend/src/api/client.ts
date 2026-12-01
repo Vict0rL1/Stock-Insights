@@ -39,6 +39,7 @@ import type {
   Valoracion,
   SupuestosEscenario,
   VigilanciaResponse,
+  DisparadorVigilado,
   MetricasVigilables,
   DecisionesResponse,
   DecisionRegistrada,
@@ -206,6 +207,16 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
   return resp.json() as Promise<T>
 }
 
+async function patchJson<T>(path: string, body: unknown): Promise<T> {
+  const resp = await conectar(path, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  if (!resp.ok) throw await errorDe(resp)
+  return resp.json() as Promise<T>
+}
+
 async function deleteJson<T>(path: string): Promise<T> {
   const resp = await conectar(path, { method: 'DELETE' })
   if (!resp.ok) throw await errorDe(resp)
@@ -338,6 +349,11 @@ export const api = {
   ) => postJson<{ id: number }>(`/api/theses/${thesisId}/triggers`, body),
   deleteTrigger: (id: number) =>
     deleteJson<{ deleted: number }>(`/api/theses/triggers/${id}`),
+  /** Confirma en qué unidad se escribió un punto viejo en «veces» sin borrarlo:
+   *  conserva su fecha y sigue en las reconstrucciones de antes (decisión de
+   *  Victor, 30 nov). «guardado»: el umbral tal cual; «escrito»: ×100. */
+  confirmarUnidad: (id: number, lectura: 'guardado' | 'escrito') =>
+    patchJson<DisparadorVigilado>(`/api/theses/triggers/${id}/unidad`, { lectura }),
   decisiones: (symbol?: string) =>
     fetchJson<DecisionesResponse>(
       '/api/theses/decisiones' + (symbol ? `?symbol=${encodeURIComponent(symbol)}` : ''),

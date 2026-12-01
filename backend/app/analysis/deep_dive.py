@@ -13,15 +13,17 @@ from __future__ import annotations
 
 from app.analysis.calidad_beneficios import FCF_NI_DEBIL, FCF_NI_FUERTE
 from app.analysis.fundamentals import (
+    _div,
     cagr,
     derive_ratio_series,
     free_cash_flow,
     growth_summary,
+    mismo_trimestre_un_ano_antes,
     nota_deuda_parcial,
     total_debt,
 )
-from app.analysis.health import health_snapshot
-from app.formato import fmt_frente, fmt_precio, plural
+from app.analysis.health import es_financiera, health_snapshot
+from app.formato import fmt_frente, fmt_pct, fmt_precio, plural
 
 # Una sola lista de fronteras por cifra, con TODAS las que la clasifican en el
 # informe: la lectura, los riesgos, el veredicto, el prompt de la IA y la
@@ -38,6 +40,11 @@ UMBRALES = {
     "fcf_conversion": [FCF_NI_DEBIL, FCF_NI_FUERTE],
     "max_drawdown": [-0.35],
 }
+
+
+# El margen operativo anual que la lectura conjunta cuenta a favor (por encima).
+# El del último trimestre se mira contra el mismo número.
+MARGEN_SOLIDO = 0.15
 
 
 def frente(clave: str, valor) -> str:
@@ -211,9 +218,12 @@ def _margins_reading(operating: float | None, trend: str | None, ejercicio=None)
     return f"Margen operativo anual del {frente('operating_margin', operating)}{_del_ejercicio(ejercicio)}: {level}{tail}."
 
 
-def debt_section(periods: list[dict], ratios: list[dict], market_cap: float | None) -> dict:
-    """Endeudamiento, cobertura y su evolución."""
-    health = health_snapshot(periods, market_cap)
+def debt_section(periods: list[dict], ratios: list[dict], market_cap: float | None,
+                 financiera: bool | None = None) -> dict:
+    """Endeudamiento, cobertura y su evolución. En una financiera (`financiera`,
+    del sector del perfil) la Z de Altman no se aplica: ni se cuenta ni se
+    lista como dato que falta."""
+    health = health_snapshot(periods, market_cap, financiera)
     latest = periods[-1] if periods else {}
     debt_series = [
         {"year": p.get("fiscal_year"), "total_debt": total_debt(p), "cash": p.get("cash")}
@@ -239,6 +249,7 @@ def debt_section(periods: list[dict], ratios: list[dict], market_cap: float | No
             latest_ratio.get("debt_to_equity"), health.get("interest_coverage"), leverage_trend,
             net_debt=health.get("net_debt"), altman=(health.get("altman_z") or {}).get("score"),
             deuda_parcial=health.get("deuda_parcial"),
+            altman_aplica=(health.get("altman_z") or {}).get("aplica") is not False,
         ),
     }
 
@@ -249,17 +260,20 @@ def _lista(nombres: list[str]) -> str:
 
 def _debt_reading(d_e: float | None, coverage: float | None, trend: str | None, *,
                   net_debt: float | None = None, altman: float | None = None,
-                  deuda_parcial: list[str] | None = None) -> str:
+                  deuda_parcial: list[str] | None = None, altman_aplica: bool = True) -> str:
     """La lectura de «Deuda y solidez».
 
     Antes decía «Sin datos de endeudamiento» en cuanto faltaban deuda/capital y
     cobertura, aunque la misma sección enseñara la deuda neta al lado (V11): una
     contradicción en dos líneas. Ahora «sin datos» solo si faltan TODOS los datos
     de la sección; si no, dice lo que hay y nombra lo que falta."""
-    campos = {"deuda neta": net_debt, "deuda/capital": d_e, "cobertura de intereses": coverage, "Altman Z": altman}
+    campos = {"deuda neta": net_debt, "deuda/capital": d_e, "cobertura de intereses": coverage}
+    # En una financiera la Z no «falta»: no se aplica, y se dice al final (M16).
+    if altman_aplica:
+        campos["Altman Z"] = altman
     faltan = [nombre for nombre, v in campos.items() if v is None]
     if len(faltan) == len(campos):
-        return "Sin datos de endeudamiento."
+        return "Sin datos de endeudamiento." + ("" if altman_aplica else " El Altman Z no aplica a financieras.")
     parts = []
     if d_e is not None:
         parts.append(
@@ -294,6 +308,8 @@ def _debt_reading(d_e: float | None, coverage: float | None, trend: str | None, 
     lectura += "."
     if deuda_parcial:
         lectura += " " + nota_deuda_parcial(deuda_parcial)
+    if not altman_aplica:
+        lectura += " El Altman Z no aplica a financieras."
     return lectura
 
 
@@ -545,22 +561,69 @@ def catalysts_section(
     return catalysts
 
 
+def trimestre_posterior(periods: list[dict], quarters: list[dict] | None) -> dict:
+    """El último trimestre publicado, si cierra después del último ejercicio
+    anual: lo que la lectura conjunta lee además del ejercicio (decisión de
+    Victor, 30 nov). Antes el recuadro verde convivía sin decirlo con un
+    trimestre que invalidaba la tesis en «Qué cambió» (revisión 12, visual).
+
+    `estado`: «posterior» (con sus cifras), «ninguno_posterior» (el último
+    trimestre es del ejercicio o anterior) o «sin_trimestres» (la fuente no trae
+    trimestres: no se sabe si hay uno después, y se dice)."""
+    if not quarters:
+        return {"estado": "sin_trimestres"}
+    q = quarters[-1]
+    fin_anual = (periods[-1] if periods else {}).get("end_date")
+    if fin_anual and q.get("end_date") and str(q["end_date"]) <= str(fin_anual):
+        return {"estado": "ninguno_posterior"}
+    previo = mismo_trimestre_un_ano_antes(quarters)
+    ingresos, ingresos_antes = q.get("revenue"), (previo or {}).get("revenue")
+    return {
+        "estado": "posterior",
+        "periodo": q.get("periodo") or q.get("end_date"),
+        "periodo_fin": q.get("end_date"),
+        "publicado": q.get("filed_at"),
+        # Frente al MISMO trimestre del año anterior: frente al anterior sería
+        # leer la estacionalidad como tendencia.
+        "revenue_yoy": (ingresos / ingresos_antes - 1
+                        if ingresos is not None and ingresos_antes is not None and ingresos_antes > 0 else None),
+        "operating_margin": _div(q.get("operating_income"), ingresos),
+    }
+
+
 def build_verdict(
-    signal: dict | None, valuation: dict, growth: dict, debt: dict, margins: dict
+    signal: dict | None, valuation: dict, growth: dict, debt: dict, margins: dict,
+    trimestre: dict | None = None,
 ) -> dict:
     """Veredicto sintetizado: qué dicen los datos en conjunto.
 
     NO es una orden de compra. Es la lectura conjunta con sus condiciones y,
     sobre todo, con lo que la invalidaría — que es la parte que un informe de
     analista suele enterrar y aquí va explícita.
+
+    Reglas de la postura (decisión de Victor, 30 nov):
+    - Sale del recuento de lo comprobado: «constructiva» con dos o más a favor
+      que en contra; «cautelosa», al revés; si no, «mixta».
+    - Con alguna comprobación sin dato (`sin_comprobar`), no puede ser
+      «constructiva»: queda en «mixta» y lo dice (`stance_motivo`). Ante la duda,
+      no se pinta de verde. «Cautelosa» no se suaviza por lo que falta.
+    - El último trimestre publicado después del ejercicio (`trimestre`, de
+      `trimestre_posterior`) solo resta: unos ingresos por debajo del mismo
+      trimestre del año anterior van en contra, y un margen que ya no llega al
+      que la lectura anual cuenta a favor, también. Un trimestre bueno no basta
+      para una lectura favorable (puede ser estacional); uno malo sí para avisar.
+    - El DCF precargado NO entra: es un rango con supuestos, no un dato.
+    - Lo que no se aplica (el Altman Z de una financiera) no cuenta ni falta:
+      va en `no_aplica`, con su motivo.
     """
     positives, negatives = [], []
     # Lo que la lectura mira y no pudo comprobar por falta del dato. Sin esto, la
     # lista de «en contra» vacía se escribía «sin señales de alarma en los datos»
     # con la valoración frente a su historia, la cobertura de intereses y el
     # Altman Z sin calcular: «no se pudo comprobar» se leía «nada en contra»
-    # (revisión 12, visual). La postura sigue saliendo de lo comprobado.
+    # (revisión 12, visual).
     sin_comprobar: list[str] = []
+    no_aplica: list[dict] = []
 
     cheapness = valuation.get("cheapness_score")
     if cheapness is None:
@@ -583,7 +646,7 @@ def build_verdict(
     operating = (margins.get("current") or {}).get("operating_margin")
     if operating is None:
         sin_comprobar.append("margen operativo")
-    elif operating > 0.15:
+    elif operating > MARGEN_SOLIDO:
         # Anual y de qué ejercicio: «margen operativo del 21,0 %» a secas se leía
         # como el de hoy junto a un trimestre al 12,0 % en «Qué cambió».
         positives.append(
@@ -596,6 +659,29 @@ def build_verdict(
     if trend == "deteriorándose":
         negatives.append("márgenes en deterioro")
 
+    # El último trimestre, si se publicó después del ejercicio: solo resta.
+    if trimestre and trimestre.get("estado") == "posterior":
+        cual = f"del trimestre {trimestre.get('periodo')}"
+        yoy = trimestre.get("revenue_yoy")
+        if yoy is None:
+            sin_comprobar.append(f"ingresos {cual} frente al mismo trimestre del año anterior")
+        elif yoy < 0 and not (revenue_cagr is not None and revenue_cagr < 0):
+            # Con los ingresos anuales ya en contracción, el trimestre lo confirma:
+            # no se cuenta dos veces.
+            negatives.append(
+                f"ingresos {cual} por debajo de los del mismo trimestre del año anterior "
+                f"({fmt_pct(yoy, signo=True)})"
+            )
+        if operating is not None and operating > MARGEN_SOLIDO:
+            margen_q = trimestre.get("operating_margin")
+            if margen_q is None:
+                sin_comprobar.append(f"margen operativo {cual}")
+            elif margen_q <= MARGEN_SOLIDO:
+                negatives.append(
+                    f"margen operativo {cual} del {frente('operating_margin', margen_q)}, que ya no supera el "
+                    f"{fmt_pct(MARGEN_SOLIDO, 0)} que la lectura anual cuenta a favor"
+                )
+
     coverage = debt.get("interest_coverage")
     if coverage is None:
         sin_comprobar.append("cobertura de intereses")
@@ -605,31 +691,48 @@ def build_verdict(
         elif coverage < 3:
             negatives.append(f"cobertura de intereses ajustada ({frente('interest_coverage', coverage)}×)")
 
-    zone = (debt.get("altman_z") or {}).get("zone")
-    if zone is None:
+    altman = debt.get("altman_z") or {}
+    if altman.get("aplica") is False:
+        # Una financiera: la Z no es ni riesgo ni dato que falta (M16; decisión
+        # de Victor, 30 nov). Antes un banco salía «Altman Z en zona de riesgo».
+        no_aplica.append({"comprobacion": "Altman Z", "motivo": altman.get("motivo") or "no aplica"})
+    elif altman.get("zone") is None:
         sin_comprobar.append("Altman Z")
-    elif zone == "riesgo":
+    elif altman.get("zone") == "riesgo":
         negatives.append("Altman Z en zona de riesgo")
 
-    stance = (
+    por_recuento = (
         "constructiva" if len(positives) > len(negatives) + 1
         else "cautelosa" if len(negatives) > len(positives) + 1
         else "mixta"
     )
+    stance, stance_motivo = por_recuento, None
+    if por_recuento == "constructiva" and sin_comprobar:
+        stance = "mixta"
+        stance_motivo = (
+            f"Lo comprobado apunta en dirección favorable, pero no se pudo comprobar {_lista(sin_comprobar)}: con "
+            "una comprobación clave sin dato, la lectura no es constructiva."
+        )
 
     return {
         "stance": stance,
+        # La que daría el recuento solo; distinta de `stance` cuando lo que falta
+        # la rebaja (ver `stance_motivo`).
+        "stance_por_recuento": por_recuento,
+        "stance_motivo": stance_motivo,
         "positives": positives,
         "negatives": negatives,
         "sin_comprobar": sin_comprobar,
+        "no_aplica": no_aplica,
+        "trimestre": trimestre,
         "quant_label": (signal or {}).get("label"),
         "quant_score": (signal or {}).get("score"),
-        "summary": _verdict_summary(stance, positives, negatives, sin_comprobar),
+        "summary": _verdict_summary(stance, positives, negatives, sin_comprobar, stance_motivo, no_aplica),
         # De qué sale la lectura y qué no entra en ella: el informe lee ejercicios
         # anuales, y su recuadro verde convivía sin decirlo con un DCF muy por
         # debajo del precio y con un trimestre que invalidaba la tesis (revisión
         # 12, visual).
-        "alcance": _alcance(margins.get("ejercicio")),
+        "alcance": _alcance(margins.get("ejercicio"), trimestre),
         "what_would_change_it": _invalidators(positives, negatives),
         "disclaimer": (
             "Lectura conjunta de los datos, no una recomendación de compra o "
@@ -642,12 +745,14 @@ def build_verdict(
 
 
 def _verdict_summary(
-    stance: str, positives: list[str], negatives: list[str], sin_comprobar: list[str] | None = None
+    stance: str, positives: list[str], negatives: list[str], sin_comprobar: list[str] | None = None,
+    stance_motivo: str | None = None, no_aplica: list[dict] | None = None,
 ) -> str:
     sin_comprobar = sin_comprobar or []
     falta = f" Sin comprobar por falta de datos: {_lista(sin_comprobar)}." if sin_comprobar else ""
+    no = "".join(f" {x['comprobacion']}: {x['motivo']}." for x in no_aplica or [])
     if not positives and not negatives:
-        return "Datos insuficientes para una lectura conjunta." + falta
+        return "Datos insuficientes para una lectura conjunta." + falta + no
     pos = "; ".join(positives) or "sin factores claramente favorables"
     # «Sin señales de alarma» solo si se pudo mirar todo: con algo sin comprobar,
     # lo que se sabe es que nada de lo comprobado está en contra.
@@ -659,15 +764,25 @@ def _verdict_summary(
         "cautelosa": "Los datos invitan a la cautela",
         "mixta": "Los datos dan una lectura mixta",
     }[stance]
-    return f"{frame}. A favor: {pos}. En contra: {neg}.{falta}"
+    if stance_motivo:
+        # Rebajada por lo que falta: lo dice antes que nada, no en letra pequeña.
+        frame = "Lectura mixta: lo comprobado apunta en dirección favorable, pero faltan comprobaciones clave"
+    return f"{frame}. A favor: {pos}. En contra: {neg}.{falta}{no}"
 
 
-def _alcance(ejercicio) -> str:
+def _alcance(ejercicio, trimestre: dict | None = None) -> str:
     cual = f"ejercicio anual {ejercicio}" if ejercicio else "último ejercicio anual"
-    return (
-        f"Lectura del {cual} y de la valoración frente a su propia historia. No entran "
-        "los trimestres publicados después ni el DCF precargado de más abajo."
-    )
+    estado = (trimestre or {}).get("estado")
+    if estado == "posterior":
+        de_que = (f"Lectura del {cual}, del trimestre {trimestre.get('periodo')} (publicado después; solo puede "
+                  "restar) y de la valoración frente a su propia historia.")
+    elif estado == "ninguno_posterior":
+        de_que = (f"Lectura del {cual} y de la valoración frente a su propia historia; no hay ningún trimestre "
+                  "publicado después de ese ejercicio.")
+    else:
+        de_que = (f"Lectura del {cual} y de la valoración frente a su propia historia; la fuente no trae "
+                  "trimestres, así que no se sabe si hay alguno publicado después.")
+    return f"{de_que} El DCF precargado de más abajo no entra en ella: es un rango con supuestos, no un dato."
 
 
 def _invalidators(positives: list[str], negatives: list[str]) -> list[str]:
@@ -707,7 +822,9 @@ def assemble(
     business = business_section(periods, profile)
     growth = growth_section(periods)
     margins = margins_section(ratios)
-    debt = debt_section(periods, ratios, profile.get("market_cap"))
+    # Del sector del perfil: en una financiera la Z de Altman no se aplica (M16).
+    financiera = es_financiera(profile.get("sector"), profile.get("industry"))
+    debt = debt_section(periods, ratios, profile.get("market_cap"), financiera)
     cash_flow = cash_flow_section(periods, ratios)
     risks, riesgos_sin_comprobar = _riesgos(periods, ratios, risk, valuation)
     catalizadores_sin = catalysts_sin_comprobar(earnings, filings)
@@ -730,7 +847,8 @@ def assemble(
         "catalysts": catalysts_section(earnings, filings, events),
         "catalysts_note": catalysts_note(catalizadores_sin),
         "catalysts_sin_comprobar": catalizadores_sin,
-        "verdict": build_verdict(signal, valuation, growth, debt, margins),
+        "verdict": build_verdict(signal, valuation, growth, debt, margins,
+                                 trimestre_posterior(periods, financials.get("quarters"))),
         # Las fronteras con que el informe escribe cada cifra (`UMBRALES`).
         "umbrales": {clave: list(lista) for clave, lista in UMBRALES.items()},
         "data_sources": {

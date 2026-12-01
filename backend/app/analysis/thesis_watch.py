@@ -31,6 +31,7 @@ import re
 import unicodedata
 from datetime import datetime, timedelta, timezone
 from app import datos
+from app.analysis.fundamentals import aviso_roic
 from app.formato import decimales_frente, fmt_antiguedad, fmt_num, fmt_pct, plural
 
 OPERADORES = {
@@ -129,6 +130,29 @@ def _normalizar(texto: str) -> str:
     return "".join(c for c in t if unicodedata.category(c) != "Mn")
 
 
+def lecturas_de_unidad(config: dict) -> dict | None:
+    """Las dos lecturas de un punto viejo en «veces», o None si no tiene esa duda.
+
+    El formulario viejo lo pedía todo en % y dividía entre 100, así que un punto
+    en «veces» sin `unidad` guardada puede ser lo guardado o lo guardado ×100 (lo
+    que escribiste). Solo si esa lectura ×100 cabe en la métrica (`TOPE_LEGADO`,
+    aprobado por Victor el 30 nov): un «D/E > 0,5» no puede ser 50 veces. Se sirve
+    con el resultado (`lecturas`) para que la pantalla de tesis pregunte cuál
+    escribiste y la confirme sin borrar el punto (decisión de Victor, 30 nov)."""
+    metrica = config.get("metrica")
+    umbral = config.get("umbral")
+    tope = TOPE_LEGADO.get(metrica)
+    if (unidad_de(metrica) == "pct" or config.get("unidad") is not None or tope is None
+            or isinstance(umbral, bool) or not isinstance(umbral, (int, float))):
+        return None
+    # ×100 redondeado: en coma flotante 0,07 × 100 es 7,000000000000001, y con
+    # una cobertura de 7 exacta las dos lecturas de «< 7» «discrepaban» (revisión 4).
+    escrito = round(umbral * 100, 9)
+    if abs(escrito) > tope or escrito == umbral:
+        return None
+    return {"guardado": umbral, "escrito": escrito}
+
+
 def _comprobar_umbral(valor: float | None, config: dict, etiqueta: str) -> dict | None:
     op = config.get("op")
     umbral = config.get("umbral")
@@ -138,6 +162,10 @@ def _comprobar_umbral(valor: float | None, config: dict, etiqueta: str) -> dict 
             "medible": False,
             "motivo": f"Disparador mal configurado: operador «{op}» o umbral ausente.",
         }
+    dudosa = lecturas_de_unidad(config)
+    # Las dos lecturas viajan aunque falte el dato: confirmar la unidad no
+    # depende de que este ejercicio se pueda medir.
+    con_lecturas = {"lecturas": dudosa} if dudosa else {}
     if valor is None:
         return {
             "salta": False,
@@ -147,17 +175,14 @@ def _comprobar_umbral(valor: float | None, config: dict, etiqueta: str) -> dict 
                 "el dato no es lo mismo que estar por encima del umbral, así que "
                 "el disparador queda sin comprobar en vez de darse por bueno."
             ),
+            **con_lecturas,
         }
     texto_op, prueba = OPERADORES[op]
     metrica = config.get("metrica")
-    en_pct = unidad_de(metrica) == "pct"
     salta = prueba(valor, umbral)
     aviso = None
-    # ×100 redondeado: en coma flotante 0,07 × 100 es 7,000000000000001, y con
-    # una cobertura de 7 exacta las dos lecturas de «< 7» «discrepaban» (revisión 4).
-    escrito = round(umbral * 100, 9)
-    tope = TOPE_LEGADO.get(config.get("metrica"))
-    if not en_pct and config.get("unidad") is None and tope is not None and abs(escrito) <= tope:
+    if dudosa:
+        escrito = dudosa["escrito"]
         # Un punto en «veces» sin unidad guardada: el formulario viejo lo pedía
         # todo en % y dividía entre 100, así que lo guardado puede ser lo escrito
         # o su centésima parte. Se lee de las dos formas. Si coinciden, ese es el
@@ -172,19 +197,23 @@ def _comprobar_umbral(valor: float | None, config: dict, etiqueta: str) -> dict 
         v_txt, u_txt, e_txt = escribir_cifras(metrica, valor, umbral, escrito, ceros=False)
         lecturas = (f"Punto guardado sin unidad, y el formulario viejo guardaba los ratios divididos entre 100: "
                     f"el umbral guardado, {u_txt}, puede ser {e_txt} escrito por ti.")
+        # Se quita la duda confirmando la unidad en Tesis y vigilancia
+        # (`PATCH /api/theses/triggers/{id}/unidad`), que conserva el punto y su
+        # fecha; antes había que borrarlo y crearlo de nuevo, y el nuevo salía de
+        # las reconstrucciones de antes de crearlo (decisión de Victor, 30 nov).
         if otra != salta:
             return {
                 "salta": False,
                 "medible": False,
                 "motivo": (
                     f"{lecturas} {etiqueta} = {v_txt}: con {u_txt} {'saltaría' if salta else 'no saltaría'} "
-                    f"y con {e_txt}, {'sí' if otra else 'no'}. Queda sin comprobar hasta que lo quites y lo "
-                    "crees de nuevo."
+                    f"y con {e_txt}, {'sí' if otra else 'no'}. Queda sin comprobar hasta que confirmes cuál "
+                    "escribiste."
                 ),
+                **con_lecturas,
             }
-        if escrito != umbral:
-            aviso = (f"{lecturas} Con las dos lecturas {'salta' if salta else 'no salta'}; para quitar la duda, "
-                     "quítalo y créalo de nuevo.")
+        aviso = (f"{lecturas} Con las dos lecturas {'salta' if salta else 'no salta'}; para quitar la duda, "
+                 "confirma cuál escribiste.")
 
     # El umbral entero (0,015, no «0,02»; revisión 4) y el valor de su lado.
     v_txt, u_txt = escribir_cifras(metrica, valor, umbral)
@@ -200,6 +229,7 @@ def _comprobar_umbral(valor: float | None, config: dict, etiqueta: str) -> dict 
     }
     if aviso:
         resultado["aviso"] = aviso
+    resultado.update(con_lecturas)
     return resultado
 
 
@@ -212,6 +242,11 @@ def evaluar_metrica(config: dict, ratios: list[dict]) -> dict:
                 "motivo": "Sin estados financieros con los que comprobarlo."}
     resultado = _comprobar_umbral(ratios[-1].get(clave), config, etiqueta)
     resultado["ejercicio"] = ratios[-1].get("fiscal_year")
+    if clave == "roic":
+        # El ROIC sale con un impuesto supuesto, no con el de la empresa: un punto
+        # de tesis saltaba sin decirlo (M16; decisión de Victor, 30 nov). Viaja en
+        # `aviso`, que la ficha, «Qué cambió» y lo congelado ya copian.
+        resultado["aviso"] = " ".join(a for a in (resultado.get("aviso"), aviso_roic()) if a)
     # La tendencia acompaña al veredicto: cruzar el umbral bajando de tres años
     # de caídas no es lo mismo que cruzarlo tras un año malo aislado.
     serie = [r.get(clave) for r in ratios[-4:] if r.get(clave) is not None]
@@ -249,6 +284,11 @@ def evaluar_noticia(
     `incompletas` (p. ej. «copia guardada hace 3 h») dice que la lista no cubre
     la ventana entera. Una coincidencia salta igual —ante la duda, avisar—, pero
     «ningún titular» no se puede afirmar: faltan los más recientes.
+
+    Una lista que llegó bien pero sin un solo titular en la ventana tampoco es una
+    comprobación (decisión de Victor, 30 nov): no se ha leído nada en que buscar
+    las palabras. Queda sin comprobar con su motivo propio, distinto del de la
+    fuente que no respondió.
     """
     palabras = [p for p in (config.get("palabras") or []) if p.strip()]
     if not palabras:
@@ -309,6 +349,23 @@ def evaluar_noticia(
                 "así que no se puede decir que ninguno contenga esas palabras."
             ),
         }
+    if revisados == 0:
+        # La fuente respondió, pero sin titulares en la ventana: no se buscó en
+        # nada. Antes contaba como comprobado («Ninguno de los 0 titulares…») y la
+        # tesis salía «intacta» sin haber leído un titular; una fuente que cubre
+        # mal la empresa devuelve la lista vacía igual que una semana sin noticias
+        # (observación alta 050 de la revisión 12; decisión de Victor, 30 nov).
+        # El motivo es otro que el de la descarga fallida: aquí sí se preguntó.
+        return {
+            "salta": False,
+            "medible": False,
+            "titulares_revisados": 0,
+            "motivo": (
+                f"La fuente de noticias respondió, pero sin ningún titular de los últimos {dias} días: no se "
+                "ha leído nada en que buscar esas palabras, y eso no es comprobar que no aparecen. El "
+                "disparador queda sin comprobar en vez de darse por bueno."
+            ),
+        }
     return {
         "salta": bool(coincidencias),
         "medible": True,
@@ -367,6 +424,25 @@ def vigilar(disparadores: list[dict], datos: dict) -> dict:
         "total": len(resultados),
         "nota": _resumen(len(saltan), len(sin_medir), len(resultados)),
     }
+
+
+def estado_de_la_tesis(vigilancia: dict) -> str:
+    """El estado de una tesis por sus puntos, con UNA regla para la ficha
+    (`analisis_empresa.seccion_tesis`) y para Vigilancia (`/api/theses/vigilancia`).
+    Inicio, Mi cartera y Explorar ponen en «Revisar» la posición cuya tesis
+    vigente está en `puntos_cruzados` (decisión de Victor, 30 nov); antes Inicio
+    lo deducía en la pantalla de `saltan` y `sin_medir`, y la ficha lo leía del
+    análisis.
+
+    `puntos_cruzados` manda sobre `sin_comprobar`: un punto cruzado es un hecho
+    aunque otro no se haya podido medir."""
+    if not vigilancia.get("total"):
+        return "sin_puntos"
+    if vigilancia.get("saltan"):
+        return "puntos_cruzados"
+    if vigilancia.get("sin_medir"):
+        return "sin_comprobar"
+    return "intacta"
 
 
 def _resumen(saltan: int, sin_medir: int, total: int) -> str:

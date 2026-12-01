@@ -15,7 +15,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.analysis.fundamentals import derive_ratio_series, growth_summary
+from app.analisis_empresa import tesis_vigente
+from app.analysis.fundamentals import aviso_roic, derive_ratio_series, growth_summary
 from app.analysis.thesis_watch import (
     CRECIMIENTOS,
     DIAS_NOTICIAS,
@@ -23,7 +24,9 @@ from app.analysis.thesis_watch import (
     OPERADORES,
     coherencia,
     copia_vieja,
+    estado_de_la_tesis,
     instantanea,
+    lecturas_de_unidad,
     unidad_de,
     vigilar,
 )
@@ -369,7 +372,10 @@ def metricas_vigilables():
     return {
         # `unidad`: «pct» se escribe en % y se guarda como fracción; «veces», tal
         # cual (un ratio corriente de 1,2 es 1,2, no un 1,2 %).
-        "metricas": [{"clave": k, "etiqueta": v[0], "alto_mejor": v[1], "unidad": unidad_de(k)}
+        # El ROIC con su impuesto supuesto dicho al elegirlo, no solo cuando salta
+        # (M16; decisión de Victor, 30 nov).
+        "metricas": [{"clave": k, "etiqueta": v[0], "alto_mejor": v[1], "unidad": unidad_de(k),
+                      **({"aviso": aviso_roic()} if k == "roic" else {})}
                      for k, v in METRICAS.items()],
         "crecimientos": [{"clave": k, "etiqueta": v, "unidad": unidad_de(k)} for k, v in CRECIMIENTOS.items()],
         "operadores": [{"clave": k, "etiqueta": v[0]} for k, v in OPERADORES.items()],
@@ -425,6 +431,53 @@ def add_trigger(
     return _serializar_disparador(record)
 
 
+class UnidadConfirmada(BaseModel):
+    lectura: str = Field(
+        pattern="^(guardado|escrito)$",
+        description=(
+            "«guardado»: el umbral es el que hay guardado; «escrito»: lo guardado ×100, lo que escribiste "
+            "en el formulario viejo, que dividía los ratios entre 100"
+        ),
+    )
+
+
+@router.patch("/triggers/{trigger_id}/unidad")
+def confirmar_unidad(trigger_id: int, body: UnidadConfirmada, session: Session = Depends(get_session)):
+    """Confirma en qué unidad escribiste un punto viejo en «veces», sin borrarlo.
+
+    Un punto sin `unidad` guardada se lee de las dos formas
+    (`thesis_watch.lecturas_de_unidad`) y, si discrepan, queda sin comprobar.
+    Antes la salida era quitarlo y crearlo de nuevo, y el nuevo nacía con la
+    fecha de hoy: las reconstrucciones del pasado (`seccion_tesis` solo cuenta los
+    puntos que ya existían) dejaban de verlo. Aquí se corrige EL MISMO punto: mismo
+    id, mismo `created_at` y la tesis sin tocar (su `updated_at` la sacaría de
+    esas reconstrucciones); se guarda la unidad, el umbral confirmado y lo que
+    había, para que se sepa de dónde sale (decisión de Victor, 30 nov).
+    """
+    record = session.get(ThesisTrigger, trigger_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Disparador no encontrado")
+    config = dict(record.config or {})
+    dudosa = lecturas_de_unidad(config) if record.kind == "metrica" else None
+    if dudosa is None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Este punto no tiene esa duda: ya guarda su unidad, se escribe en %, o su umbral ×100 no cabe "
+                "en la métrica, así que se lee tal cual."
+            ),
+        )
+    record.config = {
+        **config,
+        "umbral": dudosa[body.lectura],
+        "unidad": "veces",
+        "umbral_sin_unidad": config.get("umbral"),
+        "unidad_confirmada_en": datetime.now(timezone.utc).isoformat(),
+    }
+    session.commit()
+    return _serializar_disparador(record)
+
+
 @router.delete("/triggers/{trigger_id}")
 def delete_trigger(trigger_id: int, session: Session = Depends(get_session)):
     record = session.get(ThesisTrigger, trigger_id)
@@ -451,7 +504,15 @@ def vigilancia(
 
     salida, ahora = [], datetime.now(timezone.utc)
     total_saltan = 0
+    # Cuál es la vigente de cada instrumento, la misma que lee la ficha: es la
+    # que pone en «Revisar» el aviso de la posición (decisión de Victor, 30 nov).
+    vigentes: dict[int, int | None] = {}
     for thesis, instrument in filas:
+        if instrument.id not in vigentes:
+            vigente = tesis_vigente(session, instrument.id, ahora)
+            vigentes[instrument.id] = vigente.id if vigente else None
+    for thesis, instrument in filas:
+        vigente = vigentes.get(instrument.id) == thesis.id
         disparadores = session.execute(
             select(ThesisTrigger).where(ThesisTrigger.thesis_id == thesis.id)
         ).scalars().all()
@@ -462,6 +523,8 @@ def vigilancia(
                     "title": thesis.title,
                     "invalidation_criteria": thesis.invalidation_criteria,
                     "vigilancia": vigilar([], {}),
+                    "estado": "sin_puntos",
+                    "vigente": vigente,
                 }
             )
             continue
@@ -488,6 +551,9 @@ def vigilancia(
                 "invalidation_criteria": thesis.invalidation_criteria,
                 "days_elapsed": days_elapsed(thesis.created_at),
                 "vigilancia": resultado,
+                # El estado con la regla de la ficha (`thesis_watch.estado_de_la_tesis`).
+                "estado": estado_de_la_tesis(resultado),
+                "vigente": vigente,
             }
         )
 

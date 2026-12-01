@@ -74,6 +74,13 @@ contaba lotes como posiciones y repetía el aviso de cada uno. Ahora:
   de precio y las tesis con un punto de vigilancia cruzado salen en Inicio aparte,
   como lo que son, y «Nada urgente» solo se dice con la cartera, las alertas y las
   tesis mirados.
+- **una posición con su tesis invalidada pasa a «Revisar»** (decisión de Victor, 30
+  nov): `atencionDeCartera(cartera, tesisInvalidadas(vigilancia))` en Inicio y Mi
+  cartera, y `avisosDeCartera(…, tesis)` en Explorar, con `GET /api/theses/vigilancia`
+  como única fuente (su `estado`, con la regla de la ficha, y su `vigente`). Lo que
+  sería «Mantener» es `revisar_tesis` con el motivo de la tesis; vender, reducir y
+  sin comprobar no se rebajan. El motor no cambia. Inicio no repite la tarjeta de la
+  tesis de una posición que ya sale así.
 - con la copia caducada, el cierre de cada señal viaja **viejo**
   (`contexto_cartera.senales_para_el_stop`, antes solo de «Pregúntale a la IA»),
   también en Hoy: un cierre de hace días por encima del stop daba «por encima» con
