@@ -5,9 +5,9 @@
 import { render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { AnalisisEmpresaResponse } from '../../api/types'
+import type { AnalisisEmpresaResponse, ControlDeRiesgo, CosteOportunidad } from '../../api/types'
 import empresaCompleta from '../../test/fixtures/empresa_completa.json'
-import { QueCambioSection } from './QueCambioSection'
+import { CosteOportunidadResumen, QueCambioSection } from './QueCambioSection'
 
 type Rutas = Record<string, { status: number; json: unknown }>
 
@@ -226,3 +226,25 @@ describe('los puntos de la tesis cruzados, revisión 13', () => {
   })
 })
 
+describe('el coste de oportunidad de la ficha (decisión de Victor, 30 nov)', () => {
+  const rutas = (empresaCompleta as unknown as { rutas: Rutas }).rutas
+  const deLaFicha = (rutas['/api/empresa/ACME/analisis'].json as AnalisisEmpresaResponse).analisis.coste_oportunidad
+
+  // Con una sola posición no hay parejas que medir. El backend lo quitaba del
+  // veredicto (`parejas_posibles != 0`) y la ficha no decía nada: no se distinguía
+  // de un tope cumplido. Ahora lo dice, «no aplica», también con una instantánea
+  // de antes del cambio (`aplicado: false` y 0 parejas).
+  it.each([
+    ['la forma de ahora', { aplicado: null, no_aplica: true, motivo: 'No aplica: una sola posición, sin parejas que medir.' }],
+    ['una instantánea de antes', { aplicado: false, motivo: 'Solo se pudieron medir 0 de 0 parejas: el tope por correlación NO se ha comprobado del todo.' }],
+  ])('dice que el tope por correlación no aplica, nunca «no comprobado» (%s)', (_, forma) => {
+    const correlacion = { limite: 'correlación', parejas_medidas: 0, parejas_posibles: 0, ...forma } as ControlDeRiesgo
+    const oc: CosteOportunidad = {
+      ...structuredClone(deLaFicha),
+      sizing: { controles: [{ limite: 'posición', aplicado: true, motivo: null }, correlacion], recortes: [] },
+    }
+    const { container } = render(<CosteOportunidadResumen oc={oc} />)
+    expect(container.textContent).toContain('Tope por correlación. No aplica: una sola posición, sin parejas que medir.')
+    expect(container.textContent).not.toMatch(/comprobado|sin comprobar/i)
+  })
+})

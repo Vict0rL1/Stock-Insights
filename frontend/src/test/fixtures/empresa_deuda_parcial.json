@@ -73,6 +73,7 @@
        "short_term_debt"
       ],
       "fiscal_year": "2025",
+      "moneda": "USD",
       "net_debt": 180.0,
       "nota_deuda": "El filing no trae deuda a corto plazo: cuenta como cero. Si la empresa la tiene, la deuda neta está subestimada y el valor, sobreestimado.",
       "precio_actual": 104.0,
@@ -7176,6 +7177,7 @@
      "revenue_cagr": 0.10000000000000009,
      "years": 1
     },
+    "moneda": "USD",
     "periods": [
      {
       "capex": 40.0,
@@ -12031,6 +12033,7 @@
      ],
      "eps": 1.65,
      "fiscal_year": "2025",
+     "moneda": "USD",
      "net_debt": 180.0,
      "nota_deuda": "El filing no trae deuda a corto plazo: cuenta como cero. Si la empresa la tiene, la deuda neta está subestimada y el valor, sobreestimado.",
      "precio_actual": 104.0,

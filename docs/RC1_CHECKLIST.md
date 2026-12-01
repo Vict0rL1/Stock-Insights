@@ -85,7 +85,9 @@ que está en la segunda mitad de este documento.
 
 ### Sizing
 - [x] Cada límite (posición, sector, correlación, volatilidad) declara si se
-      aplicó; un límite no aplicado se ve en pantalla y queda en el registro
+      aplicó; un límite no aplicado se ve en pantalla y queda en el registro. El
+      de correlación con una sola posición «no aplica» (`no_aplica`): ni aplicado
+      ni sin comprobar, y la pantalla lo dice así (decisión de Victor, 30 nov)
 - [x] Una volatilidad `NaN` ya no anula el objetivo de volatilidad
 - [x] Una volatilidad ausente se supone **alta** (≥ la peor medida), no se excluye
 - [x] 5 posiciones correlacionadas: 25 %; 5 independientes: 45 %

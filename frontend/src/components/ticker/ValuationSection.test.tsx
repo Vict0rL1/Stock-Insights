@@ -11,7 +11,7 @@ import { render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Valoracion } from '../../api/types'
-import { fmtValorRedondo } from '../../lib/formato'
+import { fmtCompacto, fmtValorRedondo } from '../../lib/formato'
 import empresaCompleta from '../../test/fixtures/empresa_completa.json'
 import empresaDeudaParcial from '../../test/fixtures/empresa_deuda_parcial.json'
 import empresaVacia from '../../test/fixtures/empresa_vacia.json'
@@ -153,4 +153,45 @@ describe('las mismas fixtures dan los mismos rangos en las dos vistas', () => {
       expect(pedidas.some((p) => p.url.includes('/valuation/dcf') || p.url.includes('/valuation/defaults'))).toBe(false)
     })
   }
+})
+
+describe('el FCF y la deuda, con la moneda de los estados (decisión de Victor, 30 nov)', () => {
+  // Salían «1,4 mil M» sin moneda en el módulo, y el resumen de la ficha ni los
+  // enseñaba. Con la moneda que declaran los estados (`entradas.moneda`); sin
+  // ella, sin código: no se supone.
+  const acme = empresaCompleta as Escenario
+  const conMoneda = (moneda: string | null) => {
+    const v = structuredClone(valoracionDe(acme))
+    v.entradas.moneda = moneda
+    return { ...acme.rutas, '/api/valuation/ACME': { status: 200, json: v } }
+  }
+  const { base_fcf: fcf, net_debt: deuda } = valoracionDe(acme).entradas
+
+  it('el fixture del backend la trae: la que declara EDGAR', () => {
+    expect(valoracionDe(acme).entradas.moneda).toBe('USD')
+  })
+
+  it('en el resumen de la ficha', async () => {
+    servir(conMoneda('USD'))
+    const { unmount } = render(<MemoryRouter><ValuationSection symbol="ACME" /></MemoryRouter>)
+    const pie = (await screen.findByText(/^Estados financieros de/)).textContent
+    expect(pie).toContain(`FCF de partida ${fmtCompacto(fcf, 'USD')} y deuda neta ${fmtCompacto(deuda, 'USD')};`)
+    unmount()
+    servir(conMoneda(null))
+    render(<MemoryRouter><ValuationSection symbol="ACME" /></MemoryRouter>)
+    const sinMoneda = (await screen.findByText(/^Estados financieros de/)).textContent
+    expect(sinMoneda).toContain(`FCF de partida ${fmtCompacto(fcf)} y deuda neta ${fmtCompacto(deuda)};`)
+    expect(sinMoneda).not.toContain('USD')
+  })
+
+  it('en «De dónde salen las entradas» del módulo', async () => {
+    servir(conMoneda('USD'))
+    render(<MemoryRouter initialEntries={[rutaValoracion('ACME')]}><ValuationPage /></MemoryRouter>)
+    const seccion = (await screen.findByRole('heading', { name: 'De dónde salen las entradas' })).closest('section')!
+    const valor = (rotulo: string) => within(seccion).getByText(rotulo).nextElementSibling!.textContent
+    expect(valor('FCF de partida')).toBe(fmtCompacto(fcf, 'USD'))
+    expect(valor('Deuda neta')).toBe(fmtCompacto(deuda, 'USD'))
+    // Las acciones no son un importe: sin moneda.
+    expect(valor('Acciones')).toBe(fmtCompacto(valoracionDe(acme).entradas.shares_outstanding))
+  })
 })

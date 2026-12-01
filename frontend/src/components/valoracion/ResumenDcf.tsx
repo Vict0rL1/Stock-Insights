@@ -13,7 +13,7 @@
 import { Link } from 'react-router-dom'
 import type { RangoGlobal, ResumenValoracion } from '../../api/types'
 import { etiqueta } from '../../lib/etiquetas'
-import { fmtPct, fmtPrecio, fmtValorRedondo } from '../../lib/formato'
+import { fmtCompacto, fmtPct, fmtPrecio, fmtValorRedondo } from '../../lib/formato'
 import { rutaValoracion } from './ruta'
 
 /** «18,3 – 27,5»: los extremos de un rango del DCF, que llegan ya redondeados a
@@ -170,8 +170,14 @@ export function ResumenDcf({ datos, symbol }: { datos: ResumenValoracion; symbol
           Deuda parcial. {datos.entradas.nota_deuda}
         </p>
       )}
+      {/* De dónde sale el rango: el FCF y la deuda en la moneda que declaran los
+          estados, como «De dónde salen las entradas» del módulo. El resumen no
+          los enseñaba. Sin moneda declarada, sin código; sin deuda (el informe
+          puede no tenerla), «sin dato», nunca un cero (decisión de Victor, 30 nov). */}
       <p className="text-[11px] text-slate-400">
-        Estados financieros de {datos.entradas.source}, ejercicio {String(datos.entradas.fiscal_year ?? '—')};
+        Estados financieros de {datos.entradas.source}, ejercicio {String(datos.entradas.fiscal_year ?? '—')}: FCF de
+        partida {fmtCompacto(datos.entradas.base_fcf, datos.entradas.moneda)} y deuda neta{' '}
+        {datos.entradas.net_debt === null ? 'sin dato' : fmtCompacto(datos.entradas.net_debt, datos.entradas.moneda)};
         proyección a {datos.entradas.years} años.
       </p>
       <Link

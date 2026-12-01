@@ -71,6 +71,7 @@
       "base_fcf": 200.0,
       "deuda_parcial": null,
       "fiscal_year": "2025",
+      "moneda": "USD",
       "net_debt": 180.0,
       "nota_deuda": null,
       "precio_actual": 92.0,
@@ -8955,6 +8956,7 @@
      "revenue_cagr": 0.10000000000000009,
      "years": 1
     },
+    "moneda": "USD",
     "periods": [
      {
       "capex": 40.0,
@@ -13945,6 +13947,7 @@
      "deuda_parcial": null,
      "eps": 1.65,
      "fiscal_year": "2025",
+     "moneda": "USD",
      "net_debt": 180.0,
      "nota_deuda": null,
      "precio_actual": 92.0,

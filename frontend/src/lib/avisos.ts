@@ -43,6 +43,7 @@ import type {
   AlternativaDecision,
   AnalisisEmpresa,
   CondicionDecision,
+  ControlDeRiesgo,
   CosteOportunidad,
   DailySignal,
   Decision,
@@ -260,6 +261,28 @@ export function resumenDelRecorte(recorte: string): string {
  *  lista estructurada (una respuesta de antes), ninguno: no se adivina. */
 export function recortesDe(symbol: string, sizing: Pick<Sizing, 'recortes_ideas'> | undefined): string[] {
   return (sizing?.recortes_ideas ?? []).filter((r) => r.todas || r.ideas.includes(symbol)).map((r) => r.texto)
+}
+
+/** Un límite del tamaño que no aplica: el de correlación con una sola posición,
+ *  sin parejas que medir (`no_aplica`; decisión de Victor, 30 nov). Cada pantalla
+ *  lo deducía de `parejas_posibles !== 0` para no avisar de «0 de 0 parejas»
+ *  (revisión 8). Una respuesta de antes (la lista guardada en caché, una
+ *  instantánea) lo decía con `aplicado: false` y 0 parejas posibles: se lee igual. */
+export function limiteNoAplica(c: ControlDeRiesgo): boolean {
+  return c.no_aplica === true || (c.aplicado === false && c.parejas_posibles === 0)
+}
+
+/** Un límite del tamaño que no se pudo comprobar: ni aplicado ni «no aplica».
+ *  Sin `aplicado` no se da por cumplido: ante la duda, se avisa. */
+export function limiteSinComprobar(c: ControlDeRiesgo): boolean {
+  return c.aplicado !== true && !limiteNoAplica(c)
+}
+
+/** Por qué no aplica, nunca «no comprobado»: el motivo del dimensionador; en una
+ *  respuesta de antes, que traía «Solo se pudieron medir 0 de 0 parejas: … NO se
+ *  ha comprobado», el de ahora. */
+export function motivoNoAplica(c: ControlDeRiesgo): string {
+  return c.no_aplica === true && c.motivo ? c.motivo : 'No aplica: una sola posición, sin parejas que medir.'
 }
 
 /** El tamaño de una empresa de la lista corta, si lo es: para que su fila en la

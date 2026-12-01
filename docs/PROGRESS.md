@@ -1120,16 +1120,25 @@ pequeños; un cambio de golden aprobado aquí se regenera en su PR con este vist
 15. Stops guardados fuera de la rejilla (30 sep–20 oct): leídos en la rejilla, del lado que protege.
     — **Hecho**: `decision.stop_en_rejilla` (hacia arriba; la misma regla del stop tecleado al abrir)
     en la comparación, en pantalla y en «Fijar stop», sin migración que reescriba datos.
-16. Correlación con 0 parejas: «no aplica» (golden `sizing`). — **Pendiente de Victor**: cambia
-    también el golden `analisis` (abajo), que no estaba en el visto bueno.
+16. Correlación con 0 parejas: «no aplica» (golden `sizing`). — **Hecho** (visto bueno del golden
+    `sizing` y `analisis` el 1 dic): con una sola posición el control de correlación sale con
+    `aplicado: null`, `no_aplica: true` y el motivo «No aplica: una sola posición, sin parejas que
+    medir.»; `todos_los_limites_aplicados` no lo cuenta en contra y el registro no avisa. El coste de
+    oportunidad deja de filtrarlo con `parejas_posibles` (lee `no_aplica`), y Explorar («Cómo se
+    repartió el tamaño», plegado y sin rojo) y la ficha (el coste de oportunidad, también el de
+    «Evaluar idea» y el de una instantánea) lo dicen; una respuesta de antes (`aplicado: false` con
+    0 parejas) se lee igual (`limiteNoAplica`).
 17. Recortes del tamaño estructurados y la banda en `thresholds` (golden `sizing` y `hoy`). —
     **Hecho**: `sizing.recortes_ideas` (`{texto, limite, ideas, todas}`, en el orden de `recortes`) y
     `thresholds.banda_tendencia_entrar_pct` / `_salir_pct`; la tarjeta (`recortesDe`) ya no busca el
     símbolo en el texto y el estado vacío de Explorar escribe «+ 2 %».
 18. Moneda en los valores de partida del DCF (golden `dcf_ficha`). — **Hecho en `dcf_ficha`**: EDGAR
     declara la moneda de sus estados (`moneda: "USD"`, la única que lee) y los valores de partida la
-    sirven. **Pendiente de Victor** la pantalla: hoy rotula el FCF y la deuda el módulo de
-    Valoración (`POST /api/valuation`), y servirla ahí cambia el golden `dcf_modulo` (abajo).
+    sirven. **Hecho en pantalla** (visto bueno del golden `dcf_modulo` el 1 dic): `entradas.moneda`
+    en `POST /api/valuation/{s}` y en el `dcf` del informe a fondo (`null` sin declarar); rotula el
+    FCF de partida y la deuda neta de «De dónde salen las entradas» del módulo y del pie de
+    `ResumenDcf` (ficha e informe), que antes no los enseñaba. El servicio falso de los tests
+    (`fakes_empresa`) declara la moneda como EDGAR.
 19. Puntos viejos de tesis en «veces»: aprobados los topes de `TOPE_LEGADO` (10, 10, 30), confirmar
     la unidad sin borrar el punto y un caso en el golden. **Hecho**: `PATCH
     /api/theses/triggers/{id}/unidad` y su botón en Tesis y vigilancia; caso
@@ -1173,15 +1182,23 @@ tamaño de la lista corta, la banda en `thresholds` de `/api/signals/today`, `mo
 cambian un céntimo en los empates. Tests en `tests/test_decisiones_30_nov_cifras.py` y en el
 frontend (`avisos`, `TodayPage`), todos fallan sin su cambio.
 
-**Detenidas (cambian golden sin visto bueno):**
+**Aplicadas el 1 dic (16 y 18 en pantalla), con el visto bueno de Victor del 1 dic al golden que
+estaba detenido, en un worktree y sin commit.** Golden, una decisión cada vez:
 - **16**: el control de correlación sin parejas posibles pasa de `aplicado: false` a `aplicado:
-  null` con `no_aplica: true`, y con él `todos_los_limites_aplicados` de `false` a `true`. Eso sale
-  en `sizing` (casos `una` y `excede_posicion`) y también en `analisis` (casos `completa|vacia`,
+  null` con `no_aplica: true`, y con él `todos_los_limites_aplicados` de `false` a `true`, en
+  `sizing` (casos `una` y `excede_posicion`) y en `analisis` (casos `completa|vacia`,
   `deuda_parcial|vacia`, `stop_perforado|vacia` y `completa|vacia|noticias_a_10_y_20_dias`), porque
-  el coste de oportunidad de la ficha copia los controles del dimensionador. Nada más cambia.
-- **18 en pantalla**: el FCF y la deuda que se rotulan son los de «De dónde salen las entradas»
-  del módulo de Valoración; servir `entradas.moneda` en `POST /api/valuation/{s}` añade esa clave
-  a todos los casos de `dcf_modulo`.
+  el coste de oportunidad de la ficha copia los controles del dimensionador. Nada más cambia (el
+  motivo nuevo es prosa y no entra en el canon).
+- **18 en pantalla**: `entradas.moneda: "USD"` en los 20 casos de `dcf_modulo` que valoran (los dos
+  `sin_deuda` sin deuda tuya son un 422, sin `entradas`). Nada más cambia.
+
+Los otros componentes, «igual». Contratos: en cada control del tamaño, `aplicado: null` y
+`no_aplica: true` cuando no aplica (en `/api/signals/today`, en el coste de oportunidad de
+`/api/empresa/{s}/analisis` y en las instantáneas nuevas); `entradas.moneda` en `POST
+/api/valuation/{s}` y en `dcf.entradas` de `/api/deep-dive/{s}`. Tests en
+`tests/test_decisiones_30_nov_cifras.py` y en el frontend (`avisos`, `TodayPage.explorar`,
+`QueCambioSection`, `ValuationSection`, `DeepDiveSection`), todos fallan sin su cambio.
 
 **Tareas de Victor:** 22, `./start.sh validar` con claves (de ahí sale M11: las canadienses que EDGAR
 no lea dirán «sin datos comparables»); 23, volver a ejecutar el backtest tras el 10; 24, activar los

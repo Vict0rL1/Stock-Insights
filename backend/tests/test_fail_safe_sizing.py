@@ -41,6 +41,9 @@ def test_sin_retornos_se_declara_que_la_correlacion_no_se_comprobo():
     r = sizing.dimensionar([_c("A"), _c("B"), _c("C")], retornos=None)
     control = next(c for c in r["controles"] if c["limite"] == "correlación")
     assert control["aplicado"] is False
+    # Con parejas que medir, no medidas: sin comprobar, no «no aplica», que es solo
+    # para una sola posición (decisión de Victor, 30 nov).
+    assert "no_aplica" not in control
     assert "no se" in control["motivo"].lower()
     assert r["todos_los_limites_aplicados"] is False
 

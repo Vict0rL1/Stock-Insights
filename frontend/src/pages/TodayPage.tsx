@@ -21,6 +21,9 @@ import {
   avisoDeLaFila,
   avisosDeCartera,
   carteraRepasada,
+  limiteNoAplica,
+  limiteSinComprobar,
+  motivoNoAplica,
   notasDelStop,
   recortesDe,
   SIN_TESIS,
@@ -751,16 +754,20 @@ function SizingPanel({ sizing }: { sizing: Sizing }) {
   const enLibro = Object.entries(sizing.cartera_actual ?? {})
   // Sin ninguna pareja posible (una idea y nada en cartera) no hay nada que
   // comprobar: «Solo se pudieron medir 0 de 0 parejas» era una falsa alarma
-  // (revisión 8; igual que en el veredicto de la ficha).
-  const sinAplicar = (sizing.controles ?? []).filter((c) => !c.aplicado && c.parejas_posibles !== 0)
+  // (revisión 8; igual que en el veredicto de la ficha). Ahora es un estado
+  // propio, «no aplica», que se dice aparte y sin rojo (decisión de Victor, 30 nov).
+  const sinAplicar = (sizing.controles ?? []).filter(limiteSinComprobar)
+  const noAplican = (sizing.controles ?? []).filter(limiteNoAplica)
   // Un límite que no se pudo aplicar SIEMPRE se enseña, aunque no haya
   // recortado nada. Antes el panel se ocultaba sin recortes, y «no recortó
-  // porque no pudo mirar» era indistinguible de «no hacía falta recortar».
+  // porque no pudo mirar» era indistinguible de «no hacía falta recortar». Uno
+  // que no aplica, también, plegado: sin él no se distinguía de uno cumplido.
   const hayAlgoQueContar =
     sizing.recortes.length > 0 ||
     enLibro.length > 0 ||
     sizing.aviso_cartera ||
-    sinAplicar.length > 0
+    sinAplicar.length > 0 ||
+    noAplican.length > 0
   if (!hayAlgoQueContar) return null
   // Sin candidatas el backend no manda reparto (ni lo que se añade, ni la
   // liquidez, ni la volatilidad): no hay nada que repartir. Antes se pintaba
@@ -833,6 +840,16 @@ function SizingPanel({ sizing }: { sizing: Sizing }) {
         <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900">
           {sizing.aviso_cartera}
         </p>
+      )}
+
+      {noAplican.length > 0 && (
+        <ul className="mt-3 space-y-1 text-xs leading-relaxed text-slate-500">
+          {noAplican.map((c) => (
+            <li key={c.limite}>
+              <span className="font-medium text-slate-700">Tope por {etiqueta(c.limite)}.</span> {motivoNoAplica(c)}
+            </li>
+          ))}
+        </ul>
       )}
 
       {sinAplicar.length > 0 && (

@@ -7,12 +7,15 @@
  * escriben en español.
  */
 import { describe, expect, it } from 'vitest'
-import type { AlternativaDecision, DailySignal, Decision, DecisionLevels, RecorteDelTamano, ReglaTraza, Shortlist, StopDePosicion, StopsDeCartera } from '../api/types'
+import type { AlternativaDecision, ControlDeRiesgo, DailySignal, Decision, DecisionLevels, RecorteDelTamano, ReglaTraza, Shortlist, StopDePosicion, StopsDeCartera } from '../api/types'
 import {
   avisoDe,
   avisoDeLaFila,
   avisosDeCartera,
   contextoDeLaFila,
+  limiteNoAplica,
+  limiteSinComprobar,
+  motivoNoAplica,
   resumenDelRecorte,
   tamanoDeLaLista,
   tesisDelAnalisis,
@@ -632,6 +635,37 @@ describe('el resumen de un recorte', () => {
     expect(resumenDelRecorte(RECORTES_DXCM[0])).toBe(`DXCM: 10,9${D}% → 10,0${D}% (tope por posición).`)
     expect(resumenDelRecorte('Sin margen en EE. UU. por el tope. Lo demás.')).toBe('Sin margen en EE. UU. por el tope.')
     expect(resumenDelRecorte('Una sola frase sin punto')).toBe('Una sola frase sin punto')
+  })
+})
+
+describe('el tope por correlación con una sola posición no aplica (decisión de Victor, 30 nov)', () => {
+  const NO_APLICA = 'No aplica: una sola posición, sin parejas que medir.'
+  const correlacion = (c: Partial<ControlDeRiesgo>): ControlDeRiesgo => ({
+    limite: 'correlación', aplicado: true, motivo: null, parejas_medidas: 0, parejas_posibles: 0, ...c,
+  })
+
+  it('«no aplica» no es «sin comprobar», ni con la forma de ahora ni con la de una respuesta de antes', () => {
+    const ahora = correlacion({ aplicado: null, no_aplica: true, motivo: NO_APLICA })
+    // La lista guardada en caché antes del cambio: `aplicado: false` con 0 parejas.
+    const antes = correlacion({
+      aplicado: false,
+      motivo: 'Solo se pudieron medir 0 de 0 parejas: el tope por correlación NO se ha comprobado del todo.',
+    })
+    for (const c of [ahora, antes]) {
+      expect(limiteNoAplica(c)).toBe(true)
+      expect(limiteSinComprobar(c)).toBe(false)
+      expect(motivoNoAplica(c)).toBe(NO_APLICA)
+      expect(motivoNoAplica(c)).not.toMatch(/comprobado/)
+    }
+  })
+
+  it('con parejas que medir y sin medir sigue sin comprobar; aplicado, ninguna de las dos', () => {
+    const parcial = correlacion({ aplicado: false, parejas_medidas: 3, parejas_posibles: 10, motivo: 'Solo 3 de 10.' })
+    expect(limiteNoAplica(parcial)).toBe(false)
+    expect(limiteSinComprobar(parcial)).toBe(true)
+    const aplicado = correlacion({ parejas_medidas: 10, parejas_posibles: 10 })
+    expect(limiteNoAplica(aplicado)).toBe(false)
+    expect(limiteSinComprobar(aplicado)).toBe(false)
   })
 })
 
