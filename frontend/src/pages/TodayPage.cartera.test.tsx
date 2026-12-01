@@ -9,13 +9,12 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import hoyCompleto from '../test/fixtures/hoy_completo.json'
-import type { ListaDesfasada, StopDePosicion, StopsDeCartera, TodayResponse } from '../api/types'
+import type { StopDePosicion, StopsDeCartera, TodayResponse } from '../api/types'
 import { ideasSinSitio, TodayPage, miCartera, recortesDe, recuentos, textoDeIdeas, tonoDeVariacion } from './TodayPage'
 
 type Rutas = Record<string, { status: number; json: unknown }>
 type Hoy = {
   cartera?: StopsDeCartera
-  lista_desfasada?: ListaDesfasada | null
   signals: { symbol: string; decision: { action: string; label: string; owned: boolean } }[]
   shortlist: { ideas: { symbol: string; price: { change_pct: number | null }; peso_final_pct: number | null; decision: { levels: { peso_bruto_pct: number | null } } }[]; sizing: { recortes: string[] } }
 }
@@ -285,8 +284,11 @@ describe('revisión 13: el repaso dice con qué precio y qué stop, y Mi cartera
     expect(avisoDe('STOP').textContent).toContain('Es el más alto de los de sus 2 lotes, y es el punto medio de su clase, no uno medido.')
   })
 
-  it('una lista calculada con otra cartera se avisa, y Mi cartera sale del repaso', async () => {
-    // La lista cacheada se puntuó con LVS abierta y sin MSCI; ahora es al revés.
+  it('Mi cartera sale del repaso, no de las decisiones de posición de la lista', async () => {
+    // Una respuesta en que las decisiones de la lista y el repaso no coinciden
+    // (LVS con decisión de posición y ya cerrada, MSCI abierta y sin ella). El
+    // backend las recalcula con la cartera de ahora al servirla (M3, 30 nov) y
+    // ya no avisa de una lista «con otra cartera»; la pantalla sigue al repaso.
     servir((hoy) => {
       for (const s of hoy.signals) {
         if (s.symbol === 'TPL' || s.symbol === 'LVS') s.decision = { ...s.decision, action: 'mantener', label: 'Mantener', owned: true }
@@ -296,13 +298,9 @@ describe('revisión 13: el repaso dice con qué precio y qué stop, y Mi cartera
         en_lista: 2,
         posiciones: [posicion({ symbol: 'MSCI', en_lista: true }), posicion({ symbol: 'TPL', en_lista: true })],
       }
-      hoy.lista_desfasada = { abiertas: ['MSCI'], cerradas: ['LVS'], cambiadas: [], efectivo: false }
     })
-    const aviso = (await screen.findByText(/con otra cartera/)).parentElement!
-    expect(aviso.textContent).toContain('Después abriste MSCI; cerraste LVS.')
-    expect(aviso.textContent).toContain('Pulsa «Actualizar» para recalcularla.')
-
-    fireEvent.click(screen.getByRole('button', { name: 'Mi cartera (2)' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Mi cartera (2)' }))
+    expect(screen.queryByText(/con otra cartera/)).toBeNull()
     // La fila de la lista, solo para lo abierto ahora: LVS ya no.
     expect(screen.getByText('TPL', { selector: 'span' })).toBeInTheDocument()
     expect(screen.queryByText('LVS')).toBeNull()

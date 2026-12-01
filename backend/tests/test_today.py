@@ -12,6 +12,7 @@ from app.analysis.markets import MARKETS, list_markets, load_market
 from app.db.engine import get_session
 from app.deps import get_llm, get_service
 from app.main import app
+from app.formato import ZONA_MERCADO, fmt_fecha, fmt_precio
 from app.providers.base import DataNotFoundError, iso_utc
 from tests.test_scan import FakeCache
 
@@ -721,7 +722,13 @@ def test_hoy_repasa_el_stop_de_toda_la_cartera_y_no_desde_la_cache(client, sessi
         "perforado", False, 104.0, 110.0, "USD", None)
     assert chip["estado"] == "sin_comprobar" and chip["motivo"].startswith("sin precio")
     senal_ko = next(x for x in data["signals"] if x["symbol"] == "KO")
-    assert ko["en_lista"] and ko["precio"] == senal_ko["price"]["last"] and ko["estado"] == "por_encima"
+    # Sin ninguna cotización, el último cierre de la lista no da «por encima»:
+    # sin comprobar, citando ese cierre y su fecha (decisión de Victor, 30 nov;
+    # aquí se exigía `por_encima`, la regla de la revisión 13).
+    cierre = senal_ko["price"]
+    assert ko["en_lista"] and ko["precio"] == cierre["last"] and ko["estado"] == "sin_comprobar"
+    assert ko["motivo"] == (f"solo el último cierre de la lista, {fmt_precio(cierre['last'], 'USD')} el "
+                            f"{fmt_fecha(cierre['as_of'], zona=ZONA_MERCADO)}: sin cotización de ahora")
 
     # En el stop exacto también está perforado («en o por debajo», como el motor).
     # Y se repasa en cada petición: la lista sale de la caché, la cartera no.
@@ -796,9 +803,10 @@ def test_sin_lista_vigente_la_guardada_se_sirve_al_momento_con_su_edad(con_reloj
     assert vieja["cached"] is True and vieja["as_of"] == calculada["as_of"]
     assert [s["symbol"] for s in vieja["signals"]] == [s["symbol"] for s in calculada["signals"]]
     assert service.bulk_calls == descargas, "servir la copia no puede volver a puntuar"
-    # El repaso de stops y la comparación con la cartera siguen siendo de ahora.
-    assert vieja["cartera"]["abiertas"] == 0 and vieja["lista_desfasada"] is None
-    assert "huella_cartera" not in vieja
+    # El repaso de stops sigue siendo de ahora; lo que dependía de la cartera se
+    # recalcula con ella (M3) y ya no hace falta decir qué cambió.
+    assert vieja["cartera"]["abiertas"] == 0
+    assert "huella_cartera" not in vieja and "lista_desfasada" not in vieja
 
     # La normal, después, sí recalcula, y no viene marcada.
     nueva = c.get("/api/signals/today?market=canada").json()

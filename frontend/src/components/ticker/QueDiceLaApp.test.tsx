@@ -96,6 +96,21 @@ describe('la ficha de una posición avisa con el repaso de su stop (H1)', () => 
     expect(aviso).toBe('mantener')
     expect(texto).toContain('La tienes en cartera y nada pide tocarla')
   })
+
+  it('sin ninguna cotización, el cierre de la lista no basta: «Revisar», con el motivo del repaso (30 nov)', () => {
+    // Lo que sirve el backend desde la decisión de Victor del 30 nov
+    // (`test_decisiones_30_nov.py`): antes era «por encima» y la ficha decía «Mantener».
+    const motivo = 'solo el último cierre de la lista, 104,00 USD el 27 nov 2026: sin cotización de ahora'
+    const { aviso, texto } = pintar(respuesta((r) => {
+      r.analisis.symbol = 'KO'
+      r.analisis.decision = { ...r.analisis.decision, ...MANTENER_CON_70 } as Decision
+      r.repaso = repasoDe([posicionDelRepaso({ symbol: 'KO', precio: 104, stop: 70, precio_fuente: 'cierre_de_la_lista',
+        estado: 'sin_comprobar', motivo })])
+    }))
+    expect(aviso).toBe('sin_comprobar')
+    expect(texto).toContain(`no se ha podido comprobar: ${motivo}.`)
+    expect(texto).not.toContain('nada pide tocarla')
+  })
 })
 
 describe('la ficha de una idea dice lo mismo que su tarjeta (H4)', () => {

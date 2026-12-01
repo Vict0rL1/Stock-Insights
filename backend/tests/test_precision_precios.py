@@ -135,7 +135,9 @@ def test_el_stop_fijado_al_abrir_una_posicion_de_centimos_no_se_guarda_como_cero
         stop = s.get(Position, r.json()["id"]).stop
     assert stop is not None and 0 < stop < 0.00005
     pos = c.get("/api/portfolio").json()["positions"][0]
-    assert pos["stop"] == stop and pos["stop_fijado_al_abrir"] is True
+    # Sin histórico, el punto medio de su clase, provisional (decisión de Victor,
+    # 30 nov): se recalcula, y sin histórico vuelve a dar el mismo, no cero.
+    assert pos["stop"] == stop and (pos["stop_fijado_al_abrir"], pos["stop_provisional"]) == (False, True)
 
 
 def test_el_motor_compara_el_stop_con_el_cierre_entero_de_yahoo():
@@ -171,8 +173,10 @@ def test_las_medias_del_grafico_no_se_redondean_a_cero():
 
 def test_el_mensaje_de_no_bajar_el_stop_repite_las_cifras_de_centimos(cliente):
     # Revisión de A1: con `fmt_num(…, 4)` decía «No se puede bajar el stop de 0 a 0».
+    # Fijado a mano: el provisional de una apertura sin histórico sí se puede bajar.
     c, factory = cliente
-    r = c.post("/api/portfolio/positions", json={"symbol": "CENT", "quantity": 1000, "cost_basis": 0.00005})
+    r = c.post("/api/portfolio/positions",
+               json={"symbol": "CENT", "quantity": 1000, "cost_basis": 0.00005, "stop": 0.00004})
     with factory() as s:
         stop = s.get(Position, r.json()["id"]).stop
     rechazo = c.post(f"/api/portfolio/positions/{r.json()['id']}/stop", json={"stop": 0.00003})

@@ -332,8 +332,13 @@ def test_A_ciclo_completo_con_datos_validos(pila):
     # El stop que usa el motor es el que la cartera FIJÓ al abrir. Antes se
     # recalculaba con la volatilidad de hoy: la caída la disparaba, el stop se
     # alejaba solo hasta 112,50 y a 120 el motor decía «reducir».
+    # Esta pila no sirve el histórico de un año: al abrir no se pudo medir la
+    # volatilidad y el stop era el punto medio de su clase. Es provisional, no
+    # fijado (decisión de Victor, 30 nov): la cartera lo recalcula desde el coste
+    # con la regla de siempre y el histórico guardado (el largo, que sí hay).
     stop_guardado = port["positions"][0]["stop"]
-    assert port["positions"][0]["stop_fijado_al_abrir"] is True
+    assert (port["positions"][0]["stop_fijado_al_abrir"], port["positions"][0]["stop_provisional"]) == (False, True)
+    assert port["positions"][0]["stop_por_clase"] is False
     d2 = _decidir(pila, "AAPL", position={"cost_basis": 150.0, "quantity": 10,
                                           "stop": stop_guardado})
     assert 120.0 < stop_guardado < 150.0

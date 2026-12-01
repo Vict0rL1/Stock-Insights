@@ -4884,6 +4884,7 @@
        "precio": 60.0,
        "proveedor": "finnhub"
       },
+      "stop_provisional": false,
       "symbol": "KO",
       "unrealized_pct": 0.034482758620689655,
       "unrealized_pnl": 600.0
@@ -4899,6 +4900,7 @@
        "estado": "por_encima",
        "lotes": 1,
        "lotes_por_clase": 0,
+       "lotes_provisionales": 0,
        "lotes_recalculados": 0,
        "lotes_sin_stop": 0,
        "moneda": "USD",
@@ -4921,6 +4923,7 @@
        "stop": 50.0,
        "stop_fijado_al_abrir": true,
        "stop_por_clase": false,
+       "stop_provisional": false,
        "symbol": "KO"
       }
      ],

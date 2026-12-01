@@ -95,7 +95,6 @@
      "sin_congelar": "Lista parcial (120 de 502 empresas, 382 pendientes): la decisión del día se congela con la primera lista que cubra el mercado entero.",
      "ya_existian": 0
     },
-    "lista_desfasada": null,
     "market_description": "Los componentes del índice, por sector GICS. Todas reportan a la SEC, así que EDGAR cubre sus fundamentales gratis.",
     "market_key": "us_sp500",
     "market_name": "EE. UU. — S&P 500",
@@ -4841,7 +4840,6 @@
      "sin_congelar": "Lista parcial (240 de 502 empresas, 262 pendientes): la decisión del día se congela con la primera lista que cubra el mercado entero.",
      "ya_existian": 0
     },
-    "lista_desfasada": null,
     "market_description": "Los componentes del índice, por sector GICS. Todas reportan a la SEC, así que EDGAR cubre sus fundamentales gratis.",
     "market_key": "us_sp500",
     "market_name": "EE. UU. — S&P 500",
@@ -9591,7 +9589,6 @@
      "sin_congelar": "Lista parcial (120 de 502 empresas, 382 pendientes): la decisión del día se congela con la primera lista que cubra el mercado entero.",
      "ya_existian": 0
     },
-    "lista_desfasada": null,
     "market_description": "Los componentes del índice, por sector GICS. Todas reportan a la SEC, así que EDGAR cubre sus fundamentales gratis.",
     "market_key": "us_sp500",
     "market_name": "EE. UU. — S&P 500",

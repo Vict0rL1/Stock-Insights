@@ -522,6 +522,19 @@ def reunir(session: Session, service, *, mercado: str, simbolo: str | None = Non
 
     lista, estado = lista_guardada(service, mercado)
     if lista is not None:
+        # Lo que depende de tu cartera, con la de ahora y sin descargar nada, como
+        # lo sirve Hoy (decisión de Victor, 30 nov: M3). Si falla, la pregunta
+        # sigue con la lista de cuando se calculó, y lo dice.
+        from app.routers.signals import con_la_cartera_de_ahora
+
+        try:
+            lista = con_la_cartera_de_ahora(lista, session, solo)
+        except Exception:  # noqa: BLE001 — la pregunta sigue y lo dice
+            log("llm").exception("Pregúntale a la IA: no se pudo recalcular la lista con la cartera de ahora")
+            ausentes.append({"clave": "lista", "titulo": f"Lista del día · {etiqueta(mercado)}",
+                             "motivo": "No se pudieron recalcular con tu cartera de ahora las decisiones sobre "
+                                       "tus posiciones ni el tamaño de las ideas: son las de cuando se calculó la "
+                                       "lista (el motivo está en el log del backend)."})
         bloques.append(_bloque_lista(lista, estado, mercado))
     else:
         ausentes.append({"clave": "lista", "titulo": f"Lista del día · {etiqueta(mercado)}",

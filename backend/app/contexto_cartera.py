@@ -24,19 +24,22 @@ from app import datos
 from app import punto_en_el_tiempo as pit
 from app.analysis import fx
 from app.analysis import historial as hist
+from app.analysis.decision import clase_del_simbolo, stop_guardado
 from app.db.models import Instrument, Position
 from app.snapshots import iso_utc
 
 INDICE_MERCADO = "SPY"
 
 
-def agregar_lotes(lotes: list, stops: list[dict] | None = None) -> dict | None:
+def agregar_lotes(lotes: list, stops: list[dict] | None = None, clase: str = "accion") -> dict | None:
     """Varios lotes abiertos del mismo símbolo, como UNA posición para decidir.
 
     - cantidad: la suma; coste: el medio ponderado;
-    - stop: el MÁS PROTECTOR de los fijados (el más alto). Si un lote de 95 está
-      perforado a 93, la posición tiene un stop perforado aunque otro lote no
-      tenga stop guardado. Los lotes sin stop se cuentan y se dicen.
+    - stop: el MÁS PROTECTOR de los fijados (el más alto), cada uno leído como lo
+      lee el Portafolio (`decision.stop_guardado`: en la rejilla hacia arriba, y
+      el provisional de un lote abierto sin histórico, como no fijado). Si un lote
+      de 95 está perforado a 93, la posición tiene un stop perforado aunque otro
+      lote no tenga stop guardado. Los lotes sin stop se cuentan y se dicen.
 
     Con `stops` (el de cada lote, `portfolio.stop_del_lote`: el fijado o, sin él,
     el recalculado desde SU coste, el mismo que mira el repaso), y varios lotes
@@ -51,23 +54,29 @@ def agregar_lotes(lotes: list, stops: list[dict] | None = None) -> dict | None:
     if not lotes:
         return None
     cantidad = sum(l.quantity for l in lotes)
-    fijados = [l.stop for l in lotes if l.stop is not None]
+    leidos = [stop_guardado(l.stop, l.cost_basis, clase, l.stop_provisional) for l in lotes]
+    fijados = [x["stop"] for x in leidos if x["stop"] is not None]
     stop = max(fijados) if fijados else None
     recalculado = False
+    # Provisional si el stop que decide es el de un lote abierto sin histórico:
+    # recalculado (con `stops`) o, sin ningún fijado, el que el motor recalcula.
+    provisional = stop is None and any(x["provisional"] for x in leidos)
     if stops is not None and len(lotes) > 1 and len(fijados) < len(lotes):
         con_stop = [s for s in stops if datos.precio(s["stop"]) is not None]
         if con_stop:
             mas = max(con_stop, key=lambda s: (s["stop"], s["stop_fijado_al_abrir"]))
             stop, recalculado = mas["stop"], not mas["stop_fijado_al_abrir"]
+            provisional = bool(mas.get("stop_provisional"))
     return {
         "quantity": cantidad,
         "cost_basis": sum(l.quantity * l.cost_basis for l in lotes) / cantidad if cantidad else None,
         "stop": stop,
         "lotes": len(lotes),
-        "lotes_sin_stop": sum(1 for l in lotes if l.stop is None),
+        "lotes_sin_stop": sum(1 for x in leidos if x["stop"] is None),
         "abierta_desde": iso_utc(min(l.opened_at for l in lotes)),
         # Solo si lo es: sin la clave, la posición es la de antes (golden master).
         **({"stop_recalculado": True} if recalculado else {}),
+        **({"stop_provisional": True} if provisional else {}),
     }
 
 
@@ -103,51 +112,13 @@ def posiciones_para_decidir(session: Session, ahora: datetime | None = None, ser
     en_vivo = ahora is None or pit.descargado_a_tiempo(datetime.now(timezone.utc), ahora) is not False
     salida = {}
     for s, l in lotes_abiertos(session, ahora).items():
-        stops = ([stop_del_lote(service, s, lote.stop, lote.cost_basis) for lote in l]
-                 if service is not None and en_vivo and len(l) > 1 and any(lote.stop is None for lote in l) else None)
-        salida[s] = agregar_lotes(l, stops)
+        clase = clase_del_simbolo(s)
+        sin_fijar = any(stop_guardado(lote.stop, lote.cost_basis, clase, lote.stop_provisional)["stop"] is None
+                        for lote in l)
+        stops = ([stop_del_lote(service, s, lote.stop, lote.cost_basis, lote.stop_provisional) for lote in l]
+                 if service is not None and en_vivo and len(l) > 1 and sin_fijar else None)
+        salida[s] = agregar_lotes(l, stops, clase)
     return salida
-
-
-def huella_de_cartera(session: Session) -> dict:
-    """Con qué cartera se calcula algo que después se guarda: lo abierto ahora
-    por símbolo (cantidad, coste medio, stop y lotes, lo que lee el motor) y el
-    efectivo anotado vigente (lo que lee el tamaño).
-
-    La lista de Hoy se cachea 6 h con la cartera de cuando se puntuó (decisión
-    abierta, M3), pero el repaso de stops es de ahora: una posición abierta
-    después no salía en «Mi cartera» (su decisión no era de posición) ni en
-    «Fuera de la lista» (sí está en ella), y la nota del tamaño decía «no tienes
-    posiciones abiertas» junto a un repaso con dos (revisión 13). La lista
-    guarda esta huella y Hoy la compara con la de ahora (`cambios_de_cartera`).
-    """
-    from app.oportunidad import _ultimas_anotaciones
-
-    return {
-        "posiciones": {
-            s: {"cantidad": p["quantity"], "coste": p["cost_basis"], "stop": p["stop"], "lotes": p["lotes"]}
-            for s, p in sorted(posiciones_para_decidir(session).items())
-        },
-        "efectivo": {
-            c.moneda: {"importe": c.importe, "as_of": iso_utc(c.as_of)}
-            for c in sorted(_ultimas_anotaciones(session, datetime.now(timezone.utc)), key=lambda c: c.moneda)
-        },
-    }
-
-
-def cambios_de_cartera(antes: dict, ahora: dict) -> dict | None:
-    """Qué cambió entre dos huellas (`huella_de_cartera`), o None si nada."""
-    if antes == ahora:
-        return None
-    a, b = antes.get("posiciones") or {}, ahora.get("posiciones") or {}
-    return {
-        "abiertas": sorted(set(b) - set(a)),
-        "cerradas": sorted(set(a) - set(b)),
-        # Cantidad, coste medio, stop o número de lotes distintos: la decisión de
-        # la lista y el tamaño de sus ideas son de antes.
-        "cambiadas": sorted(s for s in set(a) & set(b) if a[s] != b[s]),
-        "efectivo": (antes.get("efectivo") or {}) != (ahora.get("efectivo") or {}),
-    }
 
 
 # Lo urgente arriba; lo que no se sabe, antes que lo que está bien.
@@ -202,37 +173,40 @@ def _clave_del_stop(lote: dict) -> tuple:
     return (lote["stop"], lote["stop_fijado_al_abrir"])
 
 
-def estado_del_stop(precios: list[dict], lotes: list[dict], ahora: datetime) -> dict:
+def estado_del_stop(precios: list[dict], lotes: list[dict], ahora: datetime, moneda: str | None = None) -> dict:
     """El estado del stop de una posición (todos sus lotes) o de UN lote, con una
     sola regla para el repaso por símbolo y para la fila de cada lote.
 
     `precios`: los de `_precios_para_el_stop`, el más reciente primero. `lotes`:
     el stop de cada lote (`portfolio.stop_del_lote`) con su `abierto_en`.
+    `moneda`: la de esos precios, para escribirlos en el motivo.
     Devuelve `{estado, elegido, lote, motivo}`: el precio que decide el estado y
     el lote cuyo stop se sirve (el perforado más alto, o el más alto de todos).
 
     Fail-safe: `perforado` si algún precio de cuando el lote existía
     (`precios_del_lote`) está en o por debajo de su stop (regla del motor,
     `stop_perforado`); `por_encima` solo con todos los lotes con stop y, para
-    cada uno, un precio VÁLIDO de cuando existía por encima; si no,
+    cada uno, una COTIZACIÓN válida de cuando existía por encima; si no,
     `sin_comprobar` con su motivo.
 
-    Con una cotización, aunque sea vieja, solo ella puede dar `por_encima`: el
-    último cierre de la lista es de hace horas, y con la cotización rescatada de
-    hace 20 min (`viejo`) el cierre de hace 10 h (`valido`: su reloj es el de la
-    lista, 6 h) daba «por encima» con un precio más antiguo que el viejo; Inicio
-    decía «Nada urgente» y la fila del mismo lote, «sin comprobar» (revisión 15,
-    cartera H1). Perforar sí puede. Sin ninguna cotización, el cierre de la lista
-    sigue dando `por_encima` (revisión 13): cambiarlo está pendiente de Victor.
+    Solo la cotización puede dar `por_encima`; el último cierre de la lista,
+    perforar sí. Con la cotización rescatada de hace 20 min (`viejo`), el cierre
+    de hace 10 h (`valido`: su reloj es el de la lista, 6 h) daba «por encima»
+    con un precio más antiguo que el viejo; Inicio decía «Nada urgente» y la fila
+    del mismo lote, «sin comprobar» (revisión 15, cartera H1). Y sin ninguna
+    cotización, ni siquiera vieja, el cierre de la lista daba `por_encima`
+    (revisión 13): un cierre de hace horas no dice dónde está el precio ahora.
+    Ahora es `sin_comprobar`, citando ese cierre y su fecha (decisión de Victor,
+    30 nov), en Inicio, Mi cartera, la fila, la ficha, Explorar y los correos,
+    que leen esta regla.
     """
     from app.analysis.decision import stop_perforado
-    from app.formato import GUION, fmt_antiguedad
+    from app.formato import GUION, ZONA_MERCADO, fmt_antiguedad, fmt_fecha, fmt_precio
 
     hay_cotizacion = any(p["fuente"] == "cotizacion" for p in precios)
 
     def prueban(ps: list[dict]) -> list[dict]:
-        return [p for p in ps if p["estado"] == datos.Estado.VALIDO.value
-                and (p["fuente"] == "cotizacion" or not hay_cotizacion)]
+        return [p for p in ps if p["estado"] == datos.Estado.VALIDO.value and p["fuente"] == "cotizacion"]
 
     por_lote = [(lote, precios_del_lote(precios, lote.get("abierto_en"))) for lote in lotes]
     con_stop = [(lote, ps) for lote, ps in por_lote if datos.precio(lote["stop"]) is not None]
@@ -264,6 +238,13 @@ def estado_del_stop(precios: list[dict], lotes: list[dict], ahora: datetime) -> 
         return {"estado": "sin_comprobar", "elegido": cierre, "lote": mayor,
                 "motivo": f"sin precio desde que abriste {lotes_sin}: {FUENTES_DEL_PRECIO[cierre['fuente']]} "
                           f"({'sin fecha' if edad == GUION else edad}) es de antes de la compra"}
+    if not hay_cotizacion:
+        # Solo el último cierre de la lista: por encima del stop no prueba nada.
+        cierre = precios[0]
+        fecha = f" el {fmt_fecha(cierre['fecha'], zona=ZONA_MERCADO)}" if cierre.get("fecha") else ", sin fecha"
+        return {"estado": "sin_comprobar", "elegido": cierre, "lote": mayor,
+                "motivo": f"solo {FUENTES_DEL_PRECIO[cierre['fuente']]}, {fmt_precio(cierre['precio'], moneda)}"
+                          f"{fecha}: sin cotización de ahora"}
     elegido = precios[0]
     edad = fmt_antiguedad(elegido["fecha"], ahora)
     return {"estado": "sin_comprobar", "elegido": elegido, "lote": mayor,
@@ -367,10 +348,12 @@ def stops_de_la_cartera(session: Session, service, senales: list[dict], *,
     for symbol, del_simbolo in lotes.items():
         senal = por_simbolo.get(symbol)
         precios, moneda_cotizada = _precios_para_el_stop(service, symbol, senal)
-        stops = [{**stop_del_lote(service, symbol, lote.stop, lote.cost_basis), "abierto_en": lote.opened_at}
+        stops = [{**stop_del_lote(service, symbol, lote.stop, lote.cost_basis, lote.stop_provisional),
+                  "abierto_en": lote.opened_at}
                  for lote in del_simbolo]
         con_stop = [s for s in stops if datos.precio(s["stop"]) is not None]
-        e = estado_del_stop(precios, stops, ahora)
+        moneda = moneda_cotizada or monedas.get(symbol)
+        e = estado_del_stop(precios, stops, ahora, moneda)
         elegido, servido = e["elegido"], e["lote"]
         filas.append({
             "symbol": symbol,
@@ -386,16 +369,19 @@ def stops_de_la_cartera(session: Session, service, senales: list[dict], *,
             # Todos los que se miraron, el más reciente primero: perforada por el
             # cierre de la lista, la cotización de ahora puede estar por encima.
             "precios": precios,
-            "moneda": moneda_cotizada or monedas.get(symbol),
+            "moneda": moneda,
             # Hacia abajo, como lo sirve el motor: es el umbral de «en o por debajo de».
             "stop": datos.redondear_precio(servido["stop"], hacia="abajo") if servido else None,
             "stop_fijado_al_abrir": bool(servido and servido["stop_fijado_al_abrir"]),
             "stop_por_clase": bool(servido and servido["stop_por_clase"]),
+            # Abierto sin histórico: no fijado, se recalcula (decisión de Victor, 30 nov).
+            "stop_provisional": bool(servido and servido["stop_provisional"]),
             "lotes": len(stops),
             # Lotes sin stop guardado: el suyo se recalcula desde su coste, como en
             # el Portafolio, y sin histórico es el punto medio de su clase.
             "lotes_recalculados": sum(1 for s in con_stop if not s["stop_fijado_al_abrir"]),
             "lotes_por_clase": sum(1 for s in con_stop if s["stop_por_clase"]),
+            "lotes_provisionales": sum(1 for s in con_stop if s["stop_provisional"]),
             "lotes_sin_stop": len(stops) - len(con_stop),
             "estado": e["estado"],
             "motivo": e["motivo"],
@@ -428,6 +414,11 @@ def repaso_con_la_lista_guardada(session: Session, service, simbolos: set[str] |
     pantalla dice que no se ha mirado la decisión de la lista. Un fallo no se
     calla ni cuesta la cartera: `error`, como en Hoy (`_repaso_de_stops`).
 
+    La decisión de cada posición, recalculada con tu cartera de ahora, como la
+    sirve Explorar (`signals.decisiones_con_la_cartera_de_ahora`, decisión de
+    Victor del 30 nov, M3): con la de la lista guardada, un stop subido después o
+    una posición abierta después decían en Inicio otra cosa que en Explorar.
+
     `lista` dice también si la lista es parcial (`completa`, `puntuadas` de
     `pedidas`) y cada posición del mercado aún sin puntuar va `pendiente`: con
     la primera pasada del día (40 de 502), Inicio afirmaba «la regla no manda
@@ -444,7 +435,7 @@ def repaso_con_la_lista_guardada(session: Session, service, simbolos: set[str] |
 
     from app.analysis.markets import DEFAULT_MARKET
     from app.registro import log
-    from app.routers.signals import _lista_guardada
+    from app.routers.signals import _lista_guardada, decisiones_con_la_cartera_de_ahora
 
     try:
         try:
@@ -452,6 +443,10 @@ def repaso_con_la_lista_guardada(session: Session, service, simbolos: set[str] |
         except HTTPException:
             lista = None  # ninguna guardada esta semana: un 404, no un fallo
         estado = (lista or {}).get("estado") or datos.Estado.VALIDO.value
+        if lista is not None:
+            lista = {**lista, "signals": decisiones_con_la_cartera_de_ahora(
+                lista.get("signals") or [], posiciones_para_decidir(session, service=service), session, service,
+                lista.get("asset_class", "accion"))}
         senales = senales_para_el_stop(lista, estado)
         repaso = stops_de_la_cartera(session, service, senales, pendientes=pendientes_de_la_lista(lista),
                                      simbolos=simbolos)
@@ -522,7 +517,9 @@ def construir(session: Session, service, *, descargar: bool = False, ahora: date
                                                "stops": [], "abierta_desde": pos.opened_at, "instrument": inst})
         a["cantidad"] += pos.quantity
         a["coste"] += pos.quantity * pos.cost_basis
-        a["stops"].append(pos.stop)
+        # Como lo lee el Portafolio: en la rejilla y, el provisional, sin fijar.
+        a["stops"].append(stop_guardado(pos.stop, pos.cost_basis, clase_del_simbolo(inst.symbol),
+                                        pos.stop_provisional)["stop"])
         a["abierta_desde"] = min(a["abierta_desde"], pos.opened_at)
 
     # Las cotizaciones antes que el histórico largo: el margen de descarga va

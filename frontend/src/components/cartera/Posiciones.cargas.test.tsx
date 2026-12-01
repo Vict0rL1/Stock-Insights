@@ -523,6 +523,22 @@ describe('la tabla de posiciones (revisión 14)', () => {
     expect(prompt.mock.calls[0][1]).toBe('50,25')
   })
 
+  it('un stop provisional se marca en su fila, y anotarla sin histórico dice que no queda fijado (30 nov)', async () => {
+    servirConMetodo({
+      ...con((_, c) => Object.assign(c.positions[0], { stop: 48.43, stop_fijado_al_abrir: false, stop_por_clase: true, stop_provisional: true })),
+      'POST /api/portfolio/positions': { status: 200, json: { id: 5, symbol: 'PEP', stop_por_clase: true, stop_provisional: true } },
+    })
+    pintar()
+    const marca = await within((await screen.findAllByRole('row')).find((r) => r.textContent?.includes('KO'))!).findByText('provisional')
+    expect(marca.getAttribute('title')).toContain('es el punto medio de su clase. Se recalcula cuando haya histórico; no está fijado.')
+    fireEvent.change(compra().getByPlaceholderText('Ticker (p. ej. KO)'), { target: { value: 'pep' } })
+    fireEvent.change(compra().getByPlaceholderText('Nº de acciones'), { target: { value: '3' } })
+    fireEvent.change(compra().getByPlaceholderText('Precio de compra por acción'), { target: { value: '150' } })
+    fireEvent.click(compra().getByRole('button', { name: 'Anotar compra' }))
+    // Decía «… y queda fijado así».
+    expect(await screen.findByText(/su límite de pérdida \(stop\) es provisional/)).toHaveTextContent('No queda fijado: se recalcula cuando haya histórico')
+  })
+
   it('sin la cartera, el recorrido no pierde el código de moneda', async () => {
     servir(con((rutas) => {
       rutas['/api/portfolio'] = falla('tiempo de espera agotado')

@@ -26,7 +26,6 @@ import { useDato, type CargaConReintento } from '../lib/useDato'
 import { ChangeChip, Procedencia } from './DashboardPage'
 import { MAX_ETFS } from './EtfsPage'
 import { NotaDeLaLista } from './MiCarteraPage'
-import { AvisoListaDesfasada } from './TodayPage'
 
 /**
  * Inicio: el día de un vistazo (`docs/PLAN_NAVEGACION.md`). Contesta tres
@@ -590,10 +589,6 @@ function IdeasAcciones({ lista, repaso }: { lista: ListaDiaria; repaso: RepasoDe
     <div className="space-y-3">
       <ProgresoAnalisis lista={lista} onSeguir={lista.seguirCompletando} />
       {lista.error && <ErrorDeCarga que="la lista de hoy" error={lista.error.mensaje} reintentar={lista.error.reintentar} />}
-      {/* Como en Explorar: una idea comprada después de calcular la lista ya no es una idea. */}
-      {d.lista_desfasada && (
-        <AvisoListaDesfasada cambios={d.lista_desfasada} calculada={d.as_of} recalcular="Explorar la recalcula con «Actualizar»." />
-      )}
       {ideas.length === 0 ? (
         <SinIdeas datos={d} />
       ) : (

@@ -95,9 +95,12 @@ que está en la segunda mitad de este documento.
 - [x] Precio `NaN`, infinito, negativo, cero o texto → `sin_datos`, con lo que falta
 - [x] Puntuación `NaN` → `sin_datos`, no «ni destaca ni preocupa»
 - [x] El stop de una posición se **fija al abrir**; ya no se aleja con la
-      volatilidad de la propia caída
-- [x] Las posiciones antiguas pueden fijarlo («Fijar stop»); un stop se puede
-      subir, nunca bajar — verificado en el navegador
+      volatilidad de la propia caída. Sin histórico con que medirlo, el punto
+      medio de su clase es **provisional**: no se fija, se recalcula con el
+      histórico cuando lo haya (decisión de Victor, 30 nov; `stop_provisional`,
+      migración 0011)
+- [x] Las posiciones antiguas, y las de stop provisional, pueden fijarlo («Fijar
+      stop»); un stop fijado se puede subir, nunca bajar — verificado en el navegador
 - [x] No se recomienda comprar sobre un precio viejo (pasa a «vigilar»); sobre
       una posición abierta se decide igual, diciéndolo
 - [x] Valoración: deuda, capex o acciones desconocidos → sin valor por acción

@@ -67,6 +67,7 @@
        "estado": "sin_comprobar",
        "lotes": 1,
        "lotes_por_clase": 0,
+       "lotes_provisionales": 0,
        "lotes_recalculados": 0,
        "lotes_sin_stop": 0,
        "moneda": "USD",
@@ -81,17 +82,19 @@
        "stop": 18.0,
        "stop_fijado_al_abrir": true,
        "stop_por_clase": false,
+       "stop_provisional": false,
        "symbol": "CHIP"
       },
       {
        "en_lista": true,
-       "estado": "por_encima",
+       "estado": "sin_comprobar",
        "lotes": 1,
        "lotes_por_clase": 0,
+       "lotes_provisionales": 0,
        "lotes_recalculados": 0,
        "lotes_sin_stop": 0,
        "moneda": "USD",
-       "motivo": null,
+       "motivo": "solo el último cierre de la lista, 104,00 USD el 12 sept 2026: sin cotización de ahora",
        "pendiente": false,
        "precio": 104.0,
        "precio_estado": "valido",
@@ -110,6 +113,7 @@
        "stop": 50.0,
        "stop_fijado_al_abrir": true,
        "stop_por_clase": false,
+       "stop_provisional": false,
        "symbol": "KO"
       }
      ]
@@ -146,7 +150,6 @@
      "sin_congelar": "Lista parcial (120 de 502 empresas, 382 pendientes): la decisión del día se congela con la primera lista que cubra el mercado entero.",
      "ya_existian": 0
     },
-    "lista_desfasada": null,
     "market_description": "Los componentes del índice, por sector GICS. Todas reportan a la SEC, así que EDGAR cubre sus fundamentales gratis.",
     "market_key": "us_sp500",
     "market_name": "EE. UU. — S&P 500",
@@ -2598,6 +2601,7 @@
        "estado": "sin_comprobar",
        "lotes": 1,
        "lotes_por_clase": 0,
+       "lotes_provisionales": 0,
        "lotes_recalculados": 0,
        "lotes_sin_stop": 0,
        "moneda": "USD",
@@ -2612,17 +2616,19 @@
        "stop": 18.0,
        "stop_fijado_al_abrir": true,
        "stop_por_clase": false,
+       "stop_provisional": false,
        "symbol": "CHIP"
       },
       {
        "en_lista": true,
-       "estado": "por_encima",
+       "estado": "sin_comprobar",
        "lotes": 1,
        "lotes_por_clase": 0,
+       "lotes_provisionales": 0,
        "lotes_recalculados": 0,
        "lotes_sin_stop": 0,
        "moneda": "USD",
-       "motivo": null,
+       "motivo": "solo el último cierre de la lista, 104,00 USD el 12 sept 2026: sin cotización de ahora",
        "pendiente": false,
        "precio": 104.0,
        "precio_estado": "valido",
@@ -2641,6 +2647,7 @@
        "stop": 50.0,
        "stop_fijado_al_abrir": true,
        "stop_por_clase": false,
+       "stop_provisional": false,
        "symbol": "KO"
       }
      ]
@@ -2677,7 +2684,6 @@
      "sin_congelar": "Lista parcial (240 de 502 empresas, 262 pendientes): la decisión del día se congela con la primera lista que cubra el mercado entero.",
      "ya_existian": 0
     },
-    "lista_desfasada": null,
     "market_description": "Los componentes del índice, por sector GICS. Todas reportan a la SEC, así que EDGAR cubre sus fundamentales gratis.",
     "market_key": "us_sp500",
     "market_name": "EE. UU. — S&P 500",
@@ -5130,6 +5136,7 @@
        "estado": "sin_comprobar",
        "lotes": 1,
        "lotes_por_clase": 0,
+       "lotes_provisionales": 0,
        "lotes_recalculados": 0,
        "lotes_sin_stop": 0,
        "moneda": "USD",
@@ -5144,6 +5151,7 @@
        "stop": 18.0,
        "stop_fijado_al_abrir": true,
        "stop_por_clase": false,
+       "stop_provisional": false,
        "symbol": "CHIP"
       },
       {
@@ -5151,10 +5159,11 @@
        "estado": "sin_comprobar",
        "lotes": 1,
        "lotes_por_clase": 0,
+       "lotes_provisionales": 0,
        "lotes_recalculados": 0,
        "lotes_sin_stop": 0,
        "moneda": "USD",
-       "motivo": "solo hay un precio viejo (el último cierre de la lista, hace 9 h): estaba por encima del stop, pero no se puede afirmar que lo siga",
+       "motivo": "solo el último cierre de la lista, 104,00 USD el 12 sept 2026: sin cotización de ahora",
        "pendiente": false,
        "precio": 104.0,
        "precio_estado": "viejo",
@@ -5173,6 +5182,7 @@
        "stop": 50.0,
        "stop_fijado_al_abrir": true,
        "stop_por_clase": false,
+       "stop_provisional": false,
        "symbol": "KO"
       }
      ]
@@ -5211,7 +5221,6 @@
      "sin_congelar": "Lista parcial (120 de 502 empresas, 382 pendientes): la decisión del día se congela con la primera lista que cubra el mercado entero.",
      "ya_existian": 0
     },
-    "lista_desfasada": null,
     "market_description": "Los componentes del índice, por sector GICS. Todas reportan a la SEC, así que EDGAR cubre sus fundamentales gratis.",
     "market_key": "us_sp500",
     "market_name": "EE. UU. — S&P 500",

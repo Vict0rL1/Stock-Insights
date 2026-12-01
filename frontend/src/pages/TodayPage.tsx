@@ -10,7 +10,6 @@ import type {
   DailySignal,
   Conviction,
   Decision,
-  ListaDesfasada,
   PrecioDelStop,
   Sizing,
   StopDePosicion,
@@ -1230,41 +1229,6 @@ function SoloSuStop({
   )
 }
 
-/** La lista se calculó con otra cartera: se cachea 6 h con la de cuando se
- *  puntuó, y una posición abierta o cerrada después, o el efectivo anotado,
- *  dejaban sus decisiones y su tamaño en otra cartera sin decirlo; la nota del
- *  tamaño decía «no tienes posiciones abiertas» junto a un repaso con dos
- *  (revisión 13). Remite a «Actualizar», que la recalcula. */
-export function AvisoListaDesfasada({
-  cambios,
-  calculada,
-  recalcular = 'Pulsa «Actualizar» para recalcularla.',
-}: {
-  cambios: ListaDesfasada
-  calculada: string | undefined
-  /** Cómo se recalcula desde donde se pinta (Inicio no tiene «Actualizar»). */
-  recalcular?: string
-}) {
-  const lista = (simbolos: string[]) => simbolos.join(', ')
-  const partes = [
-    cambios.abiertas.length > 0 && `abriste ${lista(cambios.abiertas)}`,
-    cambios.cerradas.length > 0 && `cerraste ${lista(cambios.cerradas)}`,
-    cambios.cambiadas.length > 0 && `cambiaste la cantidad, el coste o el stop de ${lista(cambios.cambiadas)}`,
-    cambios.efectivo && 'cambió el efectivo anotado',
-  ].filter(Boolean)
-  return (
-    <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-900">
-      <span className="font-semibold">
-        {cambios.error
-          ? 'No se sabe si esta lista es de tu cartera de ahora. '
-          : `Esta lista se calculó${calculada ? ` ${fmtAntiguedad(calculada)}` : ''} con otra cartera. `}
-      </span>
-      {cambios.error ?? `Después ${partes.join('; ')}.`} Sus decisiones sobre tus posiciones y el
-      tamaño de las ideas son de entonces; el repaso del stop sí es de ahora. {recalcular}
-    </div>
-  )
-}
-
 /** «Calculado hace 3 h» en la cabecera, con la misma fecha que la línea de
  *  progreso (`lista.calculadaEn`) y repintado cada minuto.
  *
@@ -1411,9 +1375,6 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
 
       {data?.signals && <RepasoDeStops repaso={data.cartera} signals={data.signals} mercado={data.market_name} />}
 
-      {data?.signals && data.lista_desfasada && (
-        <AvisoListaDesfasada cambios={data.lista_desfasada} calculada={data.as_of} />
-      )}
 
       {/* Con un solo mercado no hay nada que elegir y no se pinta. */}
       <BloqueDatos carga={mercados} que="los mercados">

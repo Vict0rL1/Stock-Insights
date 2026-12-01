@@ -126,6 +126,85 @@ def _stop_pct(vol_diaria_pct: float | None, clase: str = "accion") -> float:
     return round(min(max(STOP_VOLATILIDADES * mensual, minimo), maximo), 1)
 
 
+def clase_del_simbolo(symbol: str) -> str:
+    """La clase de activo de una posición, para los topes de su stop."""
+    return "cripto" if symbol.endswith("-USD") else "accion"
+
+
+def stop_en_rejilla(stop, coste=None) -> float | None:
+    """Un stop tecleado o guardado, en la rejilla de precios y HACIA ARRIBA: el
+    lado que protege, el que hace saltar antes el stop (nunca más lejos de lo
+    que se escribió). Si al subirlo un stop por debajo del coste llegara al
+    coste, se queda como está: un stop bajo el coste no se convierte en uno en
+    el coste.
+
+    Al abrir, un stop tecleado fuera de la rejilla (51.000,109) se servía
+    51.000,10 y un cierre de 51.000,105 «perforaba» un stop escrito por debajo
+    (revisión 6). Y los guardados antes de eso, con más decimales de los que la
+    rejilla admite (los lotes abiertos entre el 30 sep y el 20 oct, con
+    `round(…, 4)`: 92,3456), se comparaban con un valor y se escribían con otro.
+    Se leen con esta misma regla, en la comparación y en pantalla, sin migración
+    que reescriba lo guardado (decisión de Victor, 30 nov)."""
+    s = datos.precio(stop)
+    if s is None:
+        return None
+    arriba = datos.redondear_precio(s, hacia="arriba")
+    coste = datos.precio(coste)
+    return s if coste is not None and s < coste <= arriba else arriba
+
+
+def stop_de_su_clase(coste, clase: str = "accion") -> float | None:
+    """El stop desde `coste` con el punto medio de su clase, en la rejilla: el
+    que recibe un lote cuando no hay histórico con que medir su volatilidad."""
+    coste = datos.precio(coste)
+    if coste is None:
+        return None
+    return datos.redondear_precio(coste * (1 - _stop_pct(None, clase) / 100))
+
+
+def _es_el_de_su_clase(stop: float, coste, clase: str) -> bool:
+    """¿Es `stop` exactamente el punto medio de su clase desde `coste`, con
+    alguno de los redondeos con que se ha guardado al abrir? `round(…, 4)` hasta
+    el 20 oct (auditoría A1) y la rejilla de precios desde entonces."""
+    coste = datos.precio(coste)
+    if coste is None:
+        return False
+    medio = coste * (1 - _stop_pct(None, clase) / 100)
+    return stop in (datos.redondear_precio(medio), round(medio, 4))
+
+
+def stop_guardado(stop, coste, clase: str = "accion", provisional: bool | None = None) -> dict:
+    """Cómo se lee el stop guardado de un lote: `{"stop", "provisional"}`.
+
+    Una sola lectura para el Portafolio, el repaso, el motor, el riesgo y «Fijar
+    stop»: cada uno leía `position.stop` a su manera.
+
+    - En la rejilla, hacia arriba (`stop_en_rejilla`, decisión de Victor, 30 nov).
+    - **Provisional** (decisión de Victor, 30 nov): un lote abierto sin histórico
+      con que medir su volatilidad recibía el punto medio de su clase y quedaba
+      congelado como «fijado al abrir»; con el histórico ya no se podía bajar al
+      medido (revisión 9). Ahora ese stop no se congela: se lee como un lote sin
+      stop guardado (`stop: None`), que se recalcula desde su coste con la regla
+      de siempre (`portfolio.stop_del_lote`; sin histórico, otra vez el punto
+      medio de su clase), y se marca `provisional`.
+
+    `provisional`: lo que dice la columna (`positions.stop_provisional`, migración
+    0011). None en los lotes guardados antes de ella: se deduce, y es provisional
+    si el stop es exactamente el punto medio de su clase desde su coste
+    (`_es_el_de_su_clase`). La deducción no basta a partir de ahora —un stop
+    medido o fijado a mano que caiga justo ahí (16,5 % en acciones, la distancia
+    de una acción de volatilidad media) se leería como provisional—, por eso los
+    nuevos lo guardan."""
+    s = datos.precio(stop)
+    if s is None:
+        return {"stop": None, "provisional": False}
+    if provisional is None:
+        provisional = _es_el_de_su_clase(s, coste, clase)
+    if provisional:
+        return {"stop": None, "provisional": True}
+    return {"stop": stop_en_rejilla(s, coste), "provisional": False}
+
+
 def _niveles(precio: float, vol_diaria_pct: float | None, clase: str = "accion") -> dict:
     stop_pct = _stop_pct(vol_diaria_pct, clase)
     objetivo_pct = round(stop_pct * RATIO_OBJETIVO, 1)
@@ -259,12 +338,19 @@ def decide(
         # «mantener». Abrir con un stop sobre el coste sí se rechaza, en la
         # entrada: el día de la compra no protege de nada.
         #
-        # El stop guardado se compara tal cual; el recalculado, en la rejilla de
-        # `redondear_precio`, como en la cartera (revisión 6). Nunca a dos
-        # decimales fijos: así el stop de 0,004 de una acción de céntimos era
-        # 0,0, la regla preguntaba «0,003 ≤ 0» y la venta no salía nunca
-        # (auditoría del 19 oct). Lo que se sirve va hacia abajo, al final.
+        # El stop guardado se compara tal cual llega, ya leído en la rejilla
+        # (`stop_guardado`, en `contexto_cartera.posiciones_para_decidir`); el
+        # recalculado, en la rejilla de `redondear_precio`, como en la cartera
+        # (revisión 6). Nunca a dos decimales fijos: así el stop de 0,004 de una
+        # acción de céntimos era 0,0, la regla preguntaba «0,003 ≤ 0» y la venta
+        # no salía nunca (auditoría del 19 oct). Lo que se sirve va hacia abajo,
+        # al final.
+        #
+        # Un stop provisional (abierta sin histórico: el punto medio de su clase)
+        # llega sin fijar y se recalcula aquí como el de una posición sin stop
+        # guardado; la traza y las razones lo dicen (decisión de Victor, 30 nov).
         stop_fijado = datos.precio(position.get("stop"))
+        provisional = bool(position.get("stop_provisional"))
         if stop_fijado is not None:
             stop_posicion = stop_fijado
         else:
@@ -277,7 +363,7 @@ def decide(
         # la primera que se cumple decide. Antes la traza no existía y el «por
         # qué» había que deducirlo leyendo frases.
         reglas = _reglas_con_posicion(
-            score, ultimo, stop_posicion, sobre_media, tendencia, desfavorable_max
+            score, ultimo, stop_posicion, sobre_media, tendencia, desfavorable_max, provisional=provisional
         )
         decisiva = next((r for r in reglas if r["resultado"] == CUMPLE), None)
         accion = decisiva["efecto"] if decisiva else "mantener"
@@ -332,13 +418,26 @@ def decide(
             sin_stop = position.get("lotes_sin_stop") or 0
             razones.append(
                 f"La posición son {lotes} lotes: coste medio ponderado y, de stop, "
-                + ("el más protector de sus lotes, el de uno sin stop guardado, recalculado desde su coste"
+                + ("el más protector de sus lotes, el de uno sin stop "
+                   + ("fijado (provisional: al abrirlo no había histórico)" if provisional else "guardado")
+                   + ", recalculado desde su coste"
                    if recalculado else
                    "el más protector de los fijados"
                    + (f"; {sin_stop} sin stop guardado" if sin_stop and stop_fijado is not None else ""))
                 + ". Revisa en tu broker qué lote cruza el stop."
             )
-        if stop_fijado is None and stop_posicion is not None:
+        if stop_fijado is None and stop_posicion is not None and provisional:
+            razones.append(
+                f"El stop de esta posición es provisional: al abrirla no había histórico con que medir su "
+                f"volatilidad, y sigue sin haberlo. Es el punto medio de su clase "
+                f"({fmt_pct(niveles['stop_pct'], 1, en_puntos=True)} bajo tu coste), no uno medido; se "
+                "recalculará desde tu coste en cuanto haya histórico. No está fijado."
+                if not datos.porcentaje(price.get("daily_vol_pct")) else
+                "El stop de esta posición era provisional (al abrirla no había histórico con que medir su "
+                "volatilidad) y ahora se recalcula desde tu coste con la volatilidad de hoy. No está fijado: "
+                "en una caída se aleja. Fíjalo desde la cartera («Fijar stop»)."
+            )
+        elif stop_fijado is None and stop_posicion is not None:
             razones.append(
                 "El stop de esta posición se recalcula con la volatilidad de hoy "
                 "porque se abrió antes de que el stop se fijara al comprar. En una "
@@ -372,6 +471,8 @@ def decide(
                 "ratio": niveles["ratio"],
                 "peso_bruto_pct": None,
                 "stop_fijado_al_abrir": stop_fijado is not None and not recalculado,
+                # Solo si lo es: sin la clave, los niveles son los de antes (golden).
+                **({"stop_provisional": True} if provisional else {}),
             }
         disparadores = [
             # El texto escribe el stop SERVIDO (`levels.stop`), no el entero: con
@@ -617,7 +718,8 @@ def _media_salir() -> str:
     return f"media 200 − {_banda(BANDA_TENDENCIA_SALIR_PCT)}"
 
 
-def _reglas_con_posicion(score, ultimo, stop, sobre_media, tendencia, desfavorable_max) -> list[dict]:
+def _reglas_con_posicion(score, ultimo, stop, sobre_media, tendencia, desfavorable_max, *,
+                         provisional: bool = False) -> list[dict]:
     return [
         _regla(
             "puntuacion_desfavorable", f"Puntuación ≤ {fmt_num(desfavorable_max, signo=True)}",
@@ -625,9 +727,13 @@ def _reglas_con_posicion(score, ultimo, stop, sobre_media, tendencia, desfavorab
             valor=score, umbral=desfavorable_max,
         ),
         _regla(
-            "stop_perforado", "Precio en o bajo el stop de la posición",
+            # El provisional se dice en la propia regla: la traza ES la explicación.
+            "stop_perforado",
+            "Precio en o bajo el stop provisional de la posición (sin fijar: al abrirla no había histórico)"
+            if provisional else "Precio en o bajo el stop de la posición",
             {None: DESCONOCIDO, True: CUMPLE, False: NO_CUMPLE}[stop_perforado(ultimo, stop)],
             efecto="vender", valor=ultimo, umbral=datos.redondear_precio(stop, hacia="abajo"),
+            **({"provisional": True} if provisional else {}),
         ),
         _regla(
             "tendencia_perdida",

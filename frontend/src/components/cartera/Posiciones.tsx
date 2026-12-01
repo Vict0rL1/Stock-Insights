@@ -296,13 +296,27 @@ function EstadoDelStop({ p, moneda }: { p: PortfolioPosition; moneda: string | n
   // Con su fecha: «toda cifra lleva fuente y fecha», y un cierre de antes de
   // abrir el lote no habla de su stop (revisión 15, cartera H4).
   const por = p.stop_perforado_por
-  // Sin cotización, «en orden» lo prueba el último cierre de la lista: se dice
-  // cuál y de cuándo, como la línea de arriba (revisión 15, cartera H1).
-  const prueba = e.estado === 'en_orden' && p.stop_precio && p.stop_precio.fuente !== 'cotizacion' ? p.stop_precio : null
+  // Sin cotización, el último cierre de la lista no prueba «en orden» (decisión
+  // del 30 nov): la fila queda sin comprobar y dice qué cierre se miró y de
+  // cuándo, como la línea de arriba (revisión 15, cartera H1).
+  const cierre = e.estado === 'sin_comprobar' && p.stop_precio && p.stop_precio.fuente !== 'cotizacion' ? p.stop_precio : null
   const deCuando = (fecha: string | null) => (fecha ? ` · ${fmtAntiguedad(fecha)}` : ' · sin fecha')
   return (
     <span className={e.estado === 'perforado' ? 'font-medium text-red-600' : 'text-slate-700'}>
       {fmtPrecio(p.stop, moneda)}
+      {p.stop_provisional && (
+        // Abierta sin histórico: el stop no está fijado y se recalcula (30 nov).
+        <span
+          className="ml-1 rounded bg-slate-100 px-1 text-[10px] font-normal text-slate-600"
+          title={
+            p.stop_por_clase
+              ? 'Provisional: al abrirla no había histórico con que medir su volatilidad, así que es el punto medio de su clase. Se recalcula cuando haya histórico; no está fijado.'
+              : 'Era provisional (al abrirla no había histórico): ahora se recalcula desde tu coste con la volatilidad de hoy y no está fijado.'
+          }
+        >
+          provisional
+        </span>
+      )}
       {e.estado === 'perforado' && (
         <span className="ml-1 rounded bg-red-100 px-1 text-[10px] font-medium text-red-800">
           {etiqueta('perforado')}
@@ -315,10 +329,10 @@ function EstadoDelStop({ p, moneda }: { p: PortfolioPosition; moneda: string | n
           {deCuando(por.fecha)} · compruébalo en tu broker
         </span>
       )}
-      {prueba && (
+      {cierre && (
         <span className="block text-[10px] font-normal text-slate-500">
-          por encima con el {etiqueta(prueba.fuente)}: {fmtPrecio(prueba.precio, moneda)}
-          {deCuando(prueba.fecha)}
+          sin cotización; {etiqueta(cierre.fuente)}: {fmtPrecio(cierre.precio, moneda)}
+          {deCuando(cierre.fecha)}
         </span>
       )}
       {e.estado === 'sin_comprobar' && (
@@ -368,8 +382,9 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
   // «Anotar una compra», debajo de toda la tabla, y se leía como un fallo de la
   // compra (revisión 14).
   const [errorDeFila, setErrorDeFila] = useState<string | null>(null)
-  // Abierta sin histórico que medir: su stop es el punto medio de la clase y
-  // queda fijado; la respuesta lo decía y nadie lo leía (revisión 9).
+  // Abierta sin histórico que medir: su stop es el punto medio de la clase; la
+  // respuesta lo decía y nadie lo leía (revisión 9). Desde el 30 nov es
+  // provisional: no queda fijado y se recalcula cuando haya histórico.
   const [avisoStop, setAvisoStop] = useState<string | null>(null)
 
   const addPosition = async (e: React.FormEvent) => {
@@ -392,11 +407,9 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
         quantity,
         cost_basis: cost,
       })
-      if (creada.stop_por_clase) {
+      if (creada.stop_provisional) {
         setAvisoStop(
-          // Sin «se puede subir»: la fila de una posición con el stop fijado al
-          // abrir no tiene «Fijar stop» (revisión 10).
-          `${creada.symbol}: no había histórico para medir su volatilidad, así que su límite de pérdida (stop) es el punto medio de su clase, no uno medido, y queda fijado así.`,
+          `${creada.symbol}: no había histórico para medir su volatilidad, así que su límite de pérdida (stop) es provisional: el punto medio de su clase, no uno medido. No queda fijado: se recalcula cuando haya histórico, y puedes fijarlo tú en su fila («Fijar stop»).`,
         )
       }
       setForm({ symbol: '', quantity: '', cost: '' })
@@ -639,7 +652,7 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
                                         onClick={() => fijarStop(p.id, p.symbol, p.stop_por_clase ? null : p.stop)}
                                         title={
                                           p.stop_por_clase
-                                            ? 'Su stop se recalcula y ahora mismo no hay histórico para medir la volatilidad: es el punto medio de su clase, no uno medido. Mejor fijarlo con el histórico a mano.'
+                                            ? `Su stop ${p.stop_provisional ? 'es provisional: ' : ''}se recalcula y ahora mismo no hay histórico para medir la volatilidad: es el punto medio de su clase, no uno medido. Mejor fijarlo con el histórico a mano.`
                                             : 'Su stop se recalcula con la volatilidad de hoy y en una caída se aleja solo. Fíjalo.'
                                         }
                                         className="mr-3 rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-800"
@@ -667,7 +680,8 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
                       <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
                         <strong className="font-medium text-slate-600">Límite de pérdida (stop):</strong> el
                         precio al que conviene vender para que una caída no se haga grande. Se fija al anotar la
-                        compra, según lo que suele moverse la acción. «{etiqueta('perforado')}» quiere decir que
+                        compra, según lo que suele moverse la acción; sin histórico con que medirlo es provisional
+                        hasta que lo haya. «{etiqueta('perforado')}» quiere decir que
                         el precio ya ha llegado a él; «{etiqueta('sin_comprobar')}», que falta un precio fiable con
                         que compararlo.
                       </p>

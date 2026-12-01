@@ -13,7 +13,15 @@ from sqlalchemy.orm import Session
 from app import datos, vigilancia
 from app import punto_en_el_tiempo as pit
 from app.analysis import alertas, fx, historial as hist, portfolio_risk
-from app.analysis.decision import CIERRES_VOL, _stop_pct, stop_perforado, vol_diaria_pct
+from app.analysis.decision import (
+    CIERRES_VOL,
+    _stop_pct,
+    clase_del_simbolo,
+    stop_en_rejilla,
+    stop_perforado,
+    vol_diaria_pct,
+)
+from app.analysis.decision import stop_guardado as stop_guardado_del_lote
 from app.analysis.risk_budget import presupuesto_de_riesgo
 from app.analysis.sizing import con_caida_esperada, peor_ventana
 from app.analysis.portfolio import (
@@ -186,22 +194,31 @@ def _volatilidad_de(
     return vol_diaria_pct(cierres)
 
 
-def stop_del_lote(service: MarketDataService, symbol: str, stop_guardado, coste) -> dict:
+def stop_del_lote(service: MarketDataService, symbol: str, stop_guardado, coste,
+                  provisional: bool | None = None) -> dict:
     """El stop de UN lote abierto: el del Portafolio y el del repaso de Hoy.
 
-    El stop FIJADO al abrir manda. Solo los lotes anteriores a ese cambio (sin
-    stop guardado) lo recalculan desde SU coste, con la MISMA regla que la vista
-    Hoy (`_stop_pct` y la volatilidad del histórico guardado), y se marca. Sin
-    coste (0: un regalo, un spin-off) no hay stop anclado a él, como al abrirla;
-    se servía 0,0 «punto medio de su clase» (revisión 9).
+    El stop FIJADO al abrir manda, leído en la rejilla hacia arriba
+    (`decision.stop_guardado`). Solo los lotes sin stop guardado (los anteriores
+    a ese cambio) y los de stop provisional lo recalculan desde SU coste, con la
+    MISMA regla que la vista Hoy (`_stop_pct` y la volatilidad del histórico
+    guardado), y se marca. Sin coste (0: un regalo, un spin-off) no hay stop
+    anclado a él, como al abrirla; se servía 0,0 «punto medio de su clase»
+    (revisión 9).
+
+    `provisional`: la columna del lote (`positions.stop_provisional`). Un lote
+    abierto sin histórico tenía congelado el punto medio de su clase; ahora ese
+    stop es provisional y se recalcula aquí, con el histórico cuando lo haya
+    (decisión de Victor, 30 nov). `stop_provisional` lo dice.
 
     Antes esto vivía dentro de `get_portfolio` y Hoy hacía otra cuenta con el
     stop agregado de los lotes (el más alto de los fijados, ignorando los que no
     tenían): un lote viejo sin stop y coste 130 estaba perforado a 104 en el
     Portafolio y Hoy decía «por encima» con el stop 70 del otro lote (revisión 13).
     """
-    clase = "cripto" if symbol.endswith("-USD") else "accion"
-    stop_fijado = datos.precio(stop_guardado)
+    clase = clase_del_simbolo(symbol)
+    leido = stop_guardado_del_lote(stop_guardado, coste, clase, provisional)
+    stop_fijado = leido["stop"]
     vol = None
     if stop_fijado is not None:
         stop = stop_fijado
@@ -216,6 +233,9 @@ def stop_del_lote(service: MarketDataService, symbol: str, stop_guardado, coste)
         # Recalculado sin histórico: el punto medio de su clase, no un stop
         # medido. Fijarlo así sería congelar un supuesto (revisión 8).
         "stop_por_clase": stop_fijado is None and stop is not None and vol is None,
+        # Abierto sin histórico: su stop no se fijó, se recalcula (decisión de
+        # Victor, 30 nov). Mientras siga sin histórico, `stop_por_clase` también.
+        "stop_provisional": leido["provisional"],
     }
 
 
@@ -808,20 +828,22 @@ def create_position(
     # El stop se fija AHORA, con la volatilidad de hoy, y no se vuelve a
     # recalcular: recalcularlo cada día lo alejaba justo en las caídas.
     # Un stop tecleado, en la rejilla de precios y hacia arriba (nunca más lejos
-    # de lo que se tecleó): fuera de ella, 51.000,109 se servía 51.000,10 y un
+    # de lo que se tecleó; `decision.stop_en_rejilla`, la misma regla con que se
+    # lee lo guardado): fuera de ella, 51.000,109 se servía 51.000,10 y un
     # cierre de 51.000,105 «perforaba» un stop escrito por debajo (revisión 6).
     # Si al subirlo llegara al coste, se queda como se tecleó.
-    stop = body.stop
-    if stop is not None:
-        en_rejilla = datos.redondear_precio(stop, hacia="arriba")
-        stop = en_rejilla if en_rejilla < body.cost_basis else stop
-    stop_por_clase = False
+    stop = stop_en_rejilla(body.stop, body.cost_basis) if body.stop is not None else None
+    stop_provisional = False
     if stop is None and body.cost_basis > 0:
-        clase = "cripto" if instrument.symbol.endswith("-USD") else "accion"
+        clase = clase_del_simbolo(instrument.symbol)
         # Abierta antes de hoy, con lo que se sabía entonces (revisión 9).
         atrasada = opened_at.date() < datetime.now(timezone.utc).date()
         vol = _volatilidad_de(service, instrument.symbol, descargar=True, abierta=opened_at if atrasada else None)
-        stop_por_clase = vol is None
+        # Sin histórico ni descargándolo, el punto medio de su clase: se guarda
+        # (es lo que tuvo al abrirla) pero PROVISIONAL, no fijado; se recalcula
+        # cuando haya histórico (decisión de Victor, 30 nov). Congelado, ya no se
+        # podía bajar al medido (revisión 9).
+        stop_provisional = vol is None
         # Con `round(…, 4)`, el stop de una posición a 0,00005 se guardaba como
         # 0,0: «sin stop», y se volvía a calcular cada día (auditoría del 19 oct).
         stop = datos.redondear_precio(body.cost_basis * (1 - _stop_pct(vol, clase) / 100))
@@ -831,14 +853,16 @@ def create_position(
         cost_basis=body.cost_basis,
         opened_at=opened_at,
         stop=stop,
+        stop_provisional=stop_provisional,
     )
     session.add(position)
     thesis_id = _guardar_tesis(session, instrument.id, body.tesis)
     session.commit()
     return {"id": position.id, "symbol": instrument.symbol, "thesis_id": thesis_id,
-            # Sin histórico ni descargándolo: el stop guardado es el punto medio
-            # de su clase, no uno medido (revisión 8).
-            "stop_por_clase": stop_por_clase}
+            # Sin histórico ni descargándolo: el stop es el punto medio de su
+            # clase, no uno medido (revisión 8), y provisional: no queda fijado.
+            "stop_por_clase": stop_provisional,
+            "stop_provisional": stop_provisional}
 
 
 class StopUpdate(BaseModel):
@@ -850,17 +874,22 @@ def fijar_stop(position_id: int, body: StopUpdate, session: Session = Depends(ge
     """Fija el stop de una posición abierta. Subirlo sí; bajarlo, nunca.
 
     Existe para las posiciones abiertas antes del RC1, que no guardan stop y
-    para las que se sigue recalculando con la volatilidad de hoy. Pero bajar un
-    stop es exactamente la evasión que se cerró en `f124d24` —alejarlo cuando
-    el precio se acerca—, así que no se permite. Subirlo (asegurar beneficio,
-    o apretar el riesgo) sí.
+    para las que se sigue recalculando con la volatilidad de hoy, y para las de
+    stop provisional (abiertas sin histórico: el punto medio de su clase no está
+    fijado y se puede fijar por debajo, en el medido; decisión de Victor, 30
+    nov). Pero bajar un stop fijado es exactamente la evasión que se cerró en
+    `f124d24` —alejarlo cuando el precio se acerca—, así que no se permite.
+    Subirlo (asegurar beneficio, o apretar el riesgo) sí. El fijado se compara
+    como se lee, en la rejilla (`decision.stop_guardado`).
     """
     position = session.get(Position, position_id)
     if position is None:
         raise HTTPException(status_code=404, detail="Posición no encontrada")
     if position.closed_at is not None:
         raise HTTPException(status_code=409, detail="La posición está cerrada: ya no tiene stop.")
-    actual = datos.precio(position.stop)
+    symbol = session.get(Instrument, position.instrument_id).symbol
+    actual = stop_guardado_del_lote(position.stop, position.cost_basis, clase_del_simbolo(symbol),
+                                    position.stop_provisional)["stop"]
     if actual is not None and body.stop < actual:
         raise HTTPException(
             status_code=409,
@@ -870,8 +899,10 @@ def fijar_stop(position_id: int, body: StopUpdate, session: Session = Depends(ge
                 "la posición deja de hacerlo. Si la tesis cambió, cierra la posición."
             ),
         )
-    # En la rejilla y hacia arriba, como al abrir (revisión 6).
+    # En la rejilla y hacia arriba, como al abrir (revisión 6). Fijado: ya no es
+    # provisional, aunque caiga justo en el punto medio de su clase.
     anterior, position.stop = actual, datos.redondear_precio(body.stop, hacia="arriba")
+    position.stop_provisional = False
     session.commit()
     return {"id": position.id, "stop": position.stop, "anterior": anterior}
 
@@ -932,7 +963,7 @@ def _con_estado_del_stop(posiciones: list[dict], repaso: dict) -> None:
     for p in posiciones:
         e = estado_del_stop(precios.get(p["symbol"], []), [{
             "stop": p.get("stop"), "stop_fijado_al_abrir": bool(p.get("stop_fijado_al_abrir")),
-            "abierto_en": p.get("opened_at")}], ahora)
+            "abierto_en": p.get("opened_at")}], ahora, p.get("currency"))
         p["stop_estado"], p["stop_motivo"], p["stop_precio"] = e["estado"], e["motivo"], e["elegido"]
         # El primero que lo perfora; la cotización (la de la fila) va delante.
         por = e["elegido"] if e["estado"] == "perforado" else None
@@ -975,7 +1006,7 @@ def get_portfolio(
         # El stop de cada lote (`stop_del_lote`, el mismo que repasa Hoy). Sin él
         # no se puede sumar el riesgo abierto, que es el número que decide si una
         # mala semana es un contratiempo o un agujero.
-        clase = "cripto" if instrument.symbol.endswith("-USD") else "accion"
+        clase = clase_del_simbolo(instrument.symbol)
         open_positions.append(
             {
                 "id": position.id,
@@ -984,7 +1015,8 @@ def get_portfolio(
                 "sector": instrument.sector or "Sin clasificar",
                 "asset_class": clase,
                 "opened_at": _utc_iso(position.opened_at),
-                **stop_del_lote(service, instrument.symbol, position.stop, position.cost_basis),
+                **stop_del_lote(service, instrument.symbol, position.stop, position.cost_basis,
+                                position.stop_provisional),
                 "price": price,
                 "precio_estado": estado_precio["estado"] if price is not None else "desconocido",
                 "precio_antiguedad_segundos": estado_precio["antiguedad_segundos"],
