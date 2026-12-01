@@ -576,7 +576,10 @@ def construir(session: Session, service, *, descargar: bool = False, ahora: date
     # desconocido mientras Hoy sí lo sumaba; dos tamaños para la misma idea
     # (revisión de M3).
     monedas_efectivo = {c.moneda for c in _ultimas_anotaciones(session, ahora)}
-    _, fx_series, _ = _fx_completo(service, monedas | monedas_efectivo)
+    # Con el momento del análisis: sin él, la serie llegaba hasta hoy y
+    # `fx_series` (que también lee el efectivo) llevaba los tipos posteriores
+    # (decisión de Victor, 30 nov).
+    _, fx_series, _ = _fx_completo(service, monedas | monedas_efectivo, ahora=ahora)
     for a in valoradas:
         # Con el tipo que ya se conocía en `ahora`, el mismo que usa el efectivo
         # (`oportunidad._tipo_en`). Con el último de la serie, una reconstrucción

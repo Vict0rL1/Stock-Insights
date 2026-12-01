@@ -17,7 +17,8 @@ necesita una «verdad» externa:
   la primera publicación;
 - el consenso del calendario está en la escala de los trimestres publicados
   (la misma regla que decide si se registra);
-- el tipo de cambio de FRED está en su banda de cordura y es reciente;
+- el tipo de cambio de FRED está en su banda de cordura y es reciente, y la
+  serie desde 1996 cabe en el rango de 30 años de la tabla (`fx.RANGOS_30_ANOS`);
 - la cotización no se aleja del último cierre del histórico;
 - analizar → congelar → reproducir devuelve lo mismo, con la huella intacta y
   nada fechado después de la decisión;
@@ -149,24 +150,39 @@ def validar(service, simbolos: list[str], monedas: list[str], *, ahora: datetime
             filas += _ida_y_vuelta(service, simbolo, ahora, dias_pasado)
 
     for moneda in monedas:
-        filas += co.tipo_de_cambio(moneda, _tipo(service, moneda, solo_cache) if con_fred else None)
+        filas += co.tipo_de_cambio(moneda, _tipo(service, moneda, solo_cache, ahora) if con_fred else None)
+        filas += _rango(service, moneda, solo_cache) if con_fred else [
+            co._fila(f"rango_historico:{moneda}", None, co.UNKNOWN, "desactivado (sin FRED)")]
     return filas
 
 
-def _tipo(service, moneda: str, solo_cache: bool) -> dict | None:
+def _tipo(service, moneda: str, solo_cache: bool, ahora: datetime) -> dict | None:
     """El tipo como lo obtiene la cartera (`routers.portfolio.tipos_de_cambio`)."""
     from app.analysis import fx
 
     if moneda not in fx.SERIES:
         return None
     payload, fallo = _traer(service, "macro", solo_cache, series_id=fx.SERIES[moneda]["serie"],
-                            start=fx.inicio_de_ventana())
+                            start=fx.inicio_de_ventana(ahora))
     if payload is None:
         return {"por_usd": None, "error": f"FRED {fx.SERIES[moneda]['serie']}: {fallo}"}
     try:
-        return fx.tipo_desde_observaciones(moneda, payload.get("points") or [])
+        return fx.tipo_desde_observaciones(moneda, payload.get("points") or [], ahora, payload.get("as_of"))
     except fx.SinTipo as exc:
         return {"por_usd": None, "error": str(exc)[:200]}
+
+
+def _rango(service, moneda: str, solo_cache: bool) -> list[dict]:
+    """La serie larga de FRED frente al rango de 30 años de la tabla: las cifras
+    de `fx.RANGOS_30_ANOS` se escribieron sin descargarla (decisión de Victor,
+    30 nov). Una llamada más por moneda, con la caché de 24 h de `macro`."""
+    from app.analysis import fx
+
+    if moneda not in fx.SERIES:
+        return co.rango_historico(moneda, None)
+    payload, fallo = _traer(service, "macro", solo_cache, series_id=fx.SERIES[moneda]["serie"],
+                            start=fx.INICIO_RANGOS)
+    return co.rango_historico(moneda, (payload or {}).get("points") if payload else None, fallo)
 
 
 # Qué mirar a mano en cada familia de comprobación (ítem 1.13). Sale en el
@@ -181,6 +197,8 @@ A_MANO = {
                            "mezcla escalas entre empresas.",
     "cotizacion_frente_a_cierre": "Mira la cotización en tu broker: misma acción, misma moneda, ¿hubo un split?",
     "tipo_de_cambio": "1 USD vale hoy ~1,3–1,4 CAD y ~0,9 EUR; un CAD a ~0,7 es la serie leída del revés.",
+    "rango_historico": "En FRED, la serie (DEXCAUS, DEXUSEU…) en «Max»: su mínimo y su máximo desde 1996 tienen "
+                       "que caber en `fx.RANGOS_30_ANOS`; si no, se corrige la tabla con esos extremos.",
     "replay": "En la ficha, «Decisiones y replay»: misma decisión, huella íntegra, nada fechado después.",
     "pasado": "Un análisis a esa fecha no puede traer noticias ni trimestres publicados después.",
     "financieros": "Sin estados de EDGAR: ¿la empresa presenta a la SEC? (las canadienses, no).",
@@ -324,7 +342,8 @@ def grabar(simbolos: list[str], destino=None, sesiones_cuota=None) -> list:
     with reales.grabar(comun):
         pedir(comun, "earnings_calendar", start=hoy.isoformat(), end=(hoy + timedelta(days=DIAS_CALENDARIO)).isoformat())
         for moneda in ("CAD", "EUR"):
-            pedir(comun, "macro", series_id=fx.SERIES[moneda]["serie"], start=fx.inicio_de_ventana())
+            pedir(comun, "macro", series_id=fx.SERIES[moneda]["serie"],
+                  start=fx.inicio_de_ventana(datetime.now(timezone.utc)))
     _sin_cruzar_medianoche(comun)
     rutas.append(reales.guardar(comun, destino))
     return rutas

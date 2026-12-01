@@ -1151,6 +1151,18 @@ una semana tranquila. Queda sin comprobar con su motivo propio («La fuente de n
 respondió, pero sin ningún titular de los últimos 14 días…»), distinto del de la
 descarga fallida.
 
+**Los 14 días son los que acaban en el momento del análisis**, no en el reloj de la
+máquina (decisión de Victor, 30 nov). `thesis_watch.evaluar_noticia` ya no tiene
+`datetime.now`: recibe `ahora` y la hora de la descarga, y cada titular pasa por
+`punto_en_el_tiempo.en_ventana` (lo publicado después de la decisión no entra; lo que
+no trae fecha solo se revisa si la lista estaba en la mano, es decir, en vivo). En un
+análisis a una fecha pasada, además, el proveedor recibe `hasta` (Finnhub `to`) y
+devuelve los 14 días anteriores a esa fecha: antes devolvía los de hoy, todos
+posteriores, y la tesis se quedaba sin un titular que mirar. En vivo la petición es
+la misma de siempre (sin `hasta`, la misma entrada de caché), y Vigilancia toma como
+momento el de después de descargar, para que un titular publicado mientras se
+descargaba no quede fuera como «posterior».
+
 ### El registro de decisiones: lo que sabías, no lo que recuerdas
 
 Cada decisión guarda el razonamiento **de entonces** —obligatorio, sin él no es un
@@ -1319,12 +1331,54 @@ mano en cada entrada con el título literal de FRED al lado**, y hay un test que
 lee ese título y comprueba que coincide con la dirección declarada: invertir una
 sola entrada hace fallar cuatro tests.
 
-Encima hay una segunda red: bandas de cordura por divisa, tan anchas que ningún
-movimiento real las cruza y tan estrechas que una serie invertida las cruza
-siempre. No validan el mercado — detectan la inversión. Se aplican dos veces:
-al recibir la serie del proveedor (`validacion.py`: fuera de banda es un fallo
-del proveedor, como un NaN, así que no se guarda en caché y se prueba la
-siguiente fuente) y al convertir.
+Encima hay una segunda red: una banda de cordura por divisa. No valida el
+mercado — detecta la inversión. Se aplica dos veces: al recibir la serie del
+proveedor (`validacion.py`: fuera de banda es un fallo del proveedor, como un
+NaN, así que no se guarda en caché y se prueba la siguiente fuente) y al convertir.
+
+Desde el 30 nov (decisión de Victor; propuesta del revisor B6) la banda de cada
+divisa es **su rango de 30 años** (`fx.RANGOS_30_ANOS`: el mínimo y el máximo de
+la serie diaria de FRED desde 1996, redondeados hacia fuera, con la fecha de cada
+extremo al lado) **ensanchado un 10 % por cada lado** (`fx.MARGEN_BANDA`). Antes
+eran bandas puestas a ojo, tan anchas que no veían una inversión cerca de la
+paridad: la libra a 0,75 por dólar, leída del revés, da 1,33, dentro de su vieja
+banda (0,4–1,5); con la nueva (0,43–1,03) se rechaza, y también en su mínimo de
+2022. El dólar canadiense a 1,37 del revés (0,73) sigue fuera (suelo 0,83).
+
+| Divisa | Rango de 30 años (por dólar) | Banda | Zona ciega |
+|---|---|---|---|
+| CAD | 0,91–1,62 | 0,83–1,78 | 0,83–1,21 (2007–2014, y por poco en 2021) |
+| EUR | 0,62–1,21 | 0,56–1,33 | 0,75–1,33 (**hoy**, ~0,86) |
+| GBP | 0,47–0,94 | 0,43–1,03 | 0,97–1,03 (nunca en 30 años) |
+| AUD | 0,90–2,08 | 0,82–2,29 | 0,82–1,22 (2007–2014) |
+| CHF | 0,70–1,83 | 0,64–2,01 | 0,64–1,57 (**hoy**, ~0,80) |
+| BRL | 0,95–6,30 | 0,86–6,93 | 0,86–1,16 (1996–1998) |
+| las otras diez | en `fx.RANGOS_30_ANOS` | rango ±10 % | ninguna |
+
+La **zona ciega** (`fx.zona_ciega`) son los tipos cuya inversa también cae en la
+banda: ahí una serie del revés pasaría el detector. El euro y el franco viven hoy
+dentro de la suya, porque en 30 años los dos han estado a un lado y al otro de la
+paridad; ninguna banda que deje pasar su historia puede verlo. Se dice en vez de
+esconderse: `./start.sh validar` añade al PASS del tipo «en la zona ciega de su
+banda…», y la dirección la protege `SERIES`, escrita a mano y con su test.
+
+Las cifras de la tabla se escribieron sin descargar la serie (la sesión no tenía
+red): `./start.sh validar` las comprueba contra la serie real desde 1996
+(`coherencia.rango_historico`; FAIL si un extremo real queda fuera, con el
+extremo y su fecha). Un tipo real que saliera de la banda no se convierte —queda
+fuera del total con su motivo, que dice que la banda se amplía a mano— antes que
+convertir mal. Una divisa sin rango propio no tiene banda y se convierte como
+antes las que no la tenían, sin detector, y la nota de la cartera lo dice («Sin
+banda de cordura para…»); un NaN lo para `a_por_usd` aunque no haya banda.
+
+**El tipo es el del momento del análisis.** `tipo_desde_observaciones`,
+`inicio_de_ventana` y `_fx_completo` reciben `ahora` y solo usan las observaciones
+que ya se conocían entonces (`fx.conocidos_en`, con `punto_en_el_tiempo.en_la_mano`
+y la hora de la descarga): antes contaban desde `date.today()` y cogían la última de
+la serie, así que un análisis a una fecha pasada (`contexto_cartera`, el efectivo de
+Hoy) convertía con el tipo de hoy y servía la serie con los tipos de después
+(decisión de Victor, 30 nov). En vivo, con la serie recién descargada, el tipo es la
+misma observación —también la de hoy, si FRED ya la publicó— y la serie, la misma.
 
 ### Lo que no se puede convertir no se suma
 

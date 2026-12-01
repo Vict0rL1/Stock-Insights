@@ -75,7 +75,7 @@ def test_se_coge_la_observacion_mas_reciente_con_valor():
         {"ts": "2026-09-10", "value": None},   # festivo
         {"ts": "2026-09-11", "value": None},
     ]
-    t = fx.tipo_desde_observaciones("CAD", puntos, hoy=date(2026, 9, 12))
+    t = fx.tipo_desde_observaciones("CAD", puntos, date(2026, 9, 12))
     assert t["por_usd"] == pytest.approx(1.36)
     assert t["fecha"] == "2026-09-09"
     assert t["dias"] == 3
@@ -84,14 +84,14 @@ def test_se_coge_la_observacion_mas_reciente_con_valor():
 
 def test_un_tipo_viejo_se_usa_pero_se_dice_su_fecha():
     puntos = [{"ts": "2026-01-05", "value": "1.40"}]
-    t = fx.tipo_desde_observaciones("CAD", puntos, hoy=date(2026, 9, 12))
+    t = fx.tipo_desde_observaciones("CAD", puntos, date(2026, 9, 12))
     assert t["fresco"] is False
     assert t["dias"] > fx.DIAS_FRESCO
 
 
 def test_una_serie_sin_valores_no_devuelve_un_cero():
     with pytest.raises(fx.SinTipo) as exc:
-        fx.tipo_desde_observaciones("CAD", [{"ts": "2026-09-09", "value": "."}])
+        fx.tipo_desde_observaciones("CAD", [{"ts": "2026-09-09", "value": "."}], date(2026, 9, 12))
     assert "ninguna observación" in str(exc.value)
 
 

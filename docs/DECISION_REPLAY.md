@@ -9,7 +9,7 @@ empresa.
 
 | Pieza | Archivo | Qué hace |
 |---|---|---|
-| Regla común anti-anticipación | `backend/app/punto_en_el_tiempo.py` | `disponible_en(publicado, decision, obtenido_en)` → True / False / None; lo descargado durante el propio cálculo cuenta hasta `MARGEN_DE_DESCARGA` después: la cotización y la puntuación de pares (`descargado_a_tiempo`, fechadas al descargarlas) y el desempate por `obtenido_en` (la barra o el filing de hoy). El análisis, la congelación (`anomalias_temporales`) y el replay usan la misma regla |
+| Regla común anti-anticipación | `backend/app/punto_en_el_tiempo.py` | `disponible_en(publicado, decision, obtenido_en)` → True / False / None; lo descargado durante el propio cálculo cuenta hasta `MARGEN_DE_DESCARGA` después: la cotización y la puntuación de pares (`descargado_a_tiempo`, fechadas al descargarlas) y el desempate por `obtenido_en` (la barra o el filing de hoy). Lo que trae una respuesta descargada (un titular, una observación de FRED), con `en_la_mano` (sin fecha, solo si la respuesta se descargó a tiempo), y una ventana que acaba en la decisión, con `en_ventana` (30 nov). El análisis, la congelación (`anomalias_temporales`) y el replay usan la misma regla |
 | Análisis de empresa | `backend/app/analisis_empresa.py` | Reúne precio, EDGAR con linaje, DCF inverso, tesis, noticias, señal, posición, decisión, riesgo, calidad, expectativas, confianza y coste de oportunidad |
 | Traza de reglas | `backend/app/analysis/decision.py` | Cada decisión trae `reglas` (resultado, valor, umbral, papel) y `cambiaria` |
 | Congelar y reproducir | `backend/app/snapshots.py` | `congelar_analisis`, `anterior_comparable`, `reproducir` |
@@ -89,6 +89,24 @@ cotizaciones, ejercicios o trimestres publicados después, tesis creadas o
 editadas después (si se editó, su texto de entonces es **desconocido**: no se
 enseña el de hoy), posiciones abiertas después, señales de listas posteriores ni
 backtests ejecutados después.
+
+Desde el 30 nov (decisión de Victor), tampoco **titulares** ni **tipos de cambio**
+posteriores, que eran los dos sitios que aún leían el reloj de la máquina:
+
+- Las noticias se piden con `hasta` (el día del análisis; Finnhub `to`) cuando el
+  análisis es de una fecha pasada, y la tesis las mira en los 14 días que acaban en
+  `ahora` (`punto_en_el_tiempo.en_ventana`). Antes la fuente devolvía los 14 días de
+  hoy, todos posteriores: se tiraban, y el punto de noticias de la tesis se quedaba
+  sin un titular que mirar. Un titular sin fecha solo cuenta si la lista se descargó a
+  tiempo (`en_la_mano`): en vivo sí, en una reconstrucción no.
+- El tipo de cambio y su serie (`fx.tipo_desde_observaciones`, `fx.conocidos_en`,
+  `_fx_completo(…, ahora=)`) usan solo las observaciones de FRED que ya se conocían en
+  `ahora`; la del mismo día, solo si la serie se descargó antes. Antes, `contexto_cartera`
+  pedía la serie sin el momento y la servía hasta hoy.
+
+En vivo nada cambia: la petición de noticias es la misma (sin `hasta`, la misma
+entrada de caché) y el tipo, la misma observación. El golden, que congela el reloj,
+sale igual.
 
 ## El replay
 

@@ -228,7 +228,7 @@ def test_la_serie_de_cambio_llega_a_2008_tambien_dentro_de_un_ano(session_factor
     crisis_2008 = next(x for x in r["estres"]["crisis"] if x["clave"] == "2008")
     assert crisis_2008["max_drawdown_pct"] is not None and crisis_2008["max_drawdown_pct"] < -20
     # Aparte del tipo de hoy (la ventana de un mes), una sola ventana larga.
-    largas = set(servicio.inicios) - {original()}
+    largas = set(servicio.inicios) - {original(datetime.now(timezone.utc))}
     assert len(largas) == 1 and min(largas) <= "2007-10-09"
 
 

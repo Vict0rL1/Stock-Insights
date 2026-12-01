@@ -431,7 +431,9 @@ def golden_tesis() -> list[dict]:
         "noticia_a_10_dias": {"ratios": ratios, "crecimiento": {"revenue_cagr": 0.03}, "noticias": [
             {"headline": "Investigan un fraude en Acme", "published_at": (ex.AHORA - timedelta(days=10)).isoformat()}]},
     }
-    casos = [_caso(k, tw.vigilar(disparadores, d)) for k, d in datos.items()]
+    # El momento del análisis, que `thesis_watch` ya no lee del reloj (decisión de
+    # Victor, 30 nov): el mismo instante en que este golden congela el reloj.
+    casos = [_caso(k, tw.vigilar(disparadores, {**d, "ahora": ex.AHORA})) for k, d in datos.items()]
     # El ROIC calculado de verdad (con su tipo impositivo supuesto) frente a un
     # punto de tesis: con ratios ya hechos, ese supuesto no se veía.
     from app.analysis.fundamentals import derive_ratio_series

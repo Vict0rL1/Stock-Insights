@@ -22,7 +22,11 @@ Pesos y series en dólares, una sola vez, con las reglas de la cartera:
 - cada serie se convierte con el tipo de **su** fecha: una acción canadiense mide
   también su riesgo de divisa. Un punto de la serie de tipos fuera de la banda del
   detector cuenta como un día sin publicar (vale el anterior); el tipo de la fecha
-  de la decisión, en cambio, se rechaza con su motivo.
+  de la decisión, en cambio, se rechaza con su motivo. La banda es la de cada
+  divisa, su rango de 30 años con un 10 % de margen (`fx.RANGOS_30_ANOS`,
+  `fx.MARGEN_BANDA`; decisión de Victor, 30 nov), y la serie llega solo hasta lo
+  que ya se conocía en la fecha de la decisión (`_fx_completo(…, ahora=)`): antes
+  se pedía sin el momento y llegaba hasta hoy.
 
 Solo lee el histórico de la caché, salvo que se pida descargar.
 

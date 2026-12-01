@@ -230,8 +230,9 @@ def comprobar_comun(casete: dict, session_factory) -> int:
             if p["tipo"] != "macro" or not p["ok"]:
                 continue
             moneda = next(m for m, d in fx.SERIES.items() if d["serie"] == p["kwargs"]["series_id"])
-            puntos = sv.get("macro", **p["kwargs"])["points"]
-            fila = co.tipo_de_cambio(moneda, fx.tipo_desde_observaciones(moneda, puntos, momento.date()))[0]
+            serie = sv.get("macro", **p["kwargs"])
+            fila = co.tipo_de_cambio(moneda, fx.tipo_desde_observaciones(moneda, serie["points"], momento,
+                                                                         serie.get("as_of")))[0]
             assert fila["estado"] == co.PASS, fila
             comprobados += 1
     return comprobados

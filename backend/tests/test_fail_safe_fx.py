@@ -26,7 +26,7 @@ un valor de mercado: no se puede escribir un test que caduque con el mercado.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -88,18 +88,21 @@ def test_la_direccion_de_cada_serie_se_lee_bien_desde_la_observacion():
 
 
 def test_toda_serie_configurada_tiene_banda():
-    """La banda es lo único que para un NaN en `tipo_desde_observaciones`.
+    """Toda divisa con serie tiene su rango de 30 años, y con él su banda: una
+    añadida sin rango se convertiría sin detector de inversión. Hasta el 30 nov
+    la banda era además lo único que paraba un NaN (`NaN <= 0` es False); ahora
+    lo para `a_por_usd`, también sin banda (decisión de Victor, 30 nov)."""
+    assert set(fx.SERIES) <= set(fx.RANGOS_30_ANOS)
+    assert all(fx.banda(m) is not None for m in fx.SERIES)
 
-    `NaN <= 0` es False, así que un NaN sobrevive a la comprobación de positivo y
-    solo lo caza `comprobar_banda`. Una divisa añadida sin banda sería una puerta
-    abierta para un tipo NaN. Este test cierra esa puerta para siempre.
-    """
-    assert set(fx.SERIES) <= set(fx.BANDAS_POR_USD)
 
-
-def test_un_tipo_nan_de_fred_se_rechaza():
+def test_un_tipo_nan_de_fred_se_rechaza(monkeypatch):
     with pytest.raises(fx.SinTipo):
-        fx.tipo_desde_observaciones("CAD", [{"ts": "2026-01-02", "value": "nan"}])
+        fx.tipo_desde_observaciones("CAD", [{"ts": "2026-01-02", "value": "nan"}], date(2026, 9, 12))
+    # También en una divisa sin banda propia, que antes solo la banda paraba.
+    monkeypatch.delitem(fx.RANGOS_30_ANOS, "CAD")
+    with pytest.raises(fx.SinTipo, match="no numérico"):
+        fx.tipo_desde_observaciones("CAD", [{"ts": "2026-01-02", "value": "nan"}], date(2026, 9, 12))
 
 
 # --- La traza de cada conversión -----------------------------------------

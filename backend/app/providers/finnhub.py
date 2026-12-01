@@ -17,6 +17,7 @@ from app.providers.base import (
     BASIC_FUNDAMENTAL_KEYS,
     DataNotFoundError,
     DataProvider,
+    NotSupportedError,
     ProviderError,
     RateLimitError,
     iso_utc,
@@ -154,16 +155,22 @@ class FinnhubProvider(DataProvider):
             "as_of": iso_utc(),
         }
 
-    def get_news(self, symbol: str | None, days: int) -> dict:
-        from datetime import timedelta
+    def get_news(self, symbol: str | None, days: int, hasta: str | None = None) -> dict:
+        from datetime import date, timedelta
 
-        today = datetime.now(timezone.utc).date()
-        start = today - timedelta(days=days)
+        # `hasta`: el día en que acaba la ventana. Un análisis a una fecha pasada
+        # pedía los días que acaban HOY, todos posteriores a su decisión, y se
+        # quedaba sin titulares que mirar (decisión de Victor, 30 nov).
+        fin = date.fromisoformat(hasta) if hasta else datetime.now(timezone.utc).date()
+        start = fin - timedelta(days=days)
         if symbol:
             raw = self._get(
                 "/company-news",
-                {"symbol": symbol, "from": start.isoformat(), "to": today.isoformat()},
+                {"symbol": symbol, "from": start.isoformat(), "to": fin.isoformat()},
             )
+        elif hasta:
+            # Las noticias generales no aceptan fechas: serían las de hoy.
+            raise NotSupportedError("finnhub: las noticias generales no se pueden pedir a una fecha pasada")
         else:
             raw = self._get("/news", {"category": "general"})
         if not isinstance(raw, list):

@@ -113,20 +113,25 @@ def test_la_desaceleracion_del_crecimiento_salta():
 # --- Noticias: buscar palabras, no entender ----------------------------------
 
 
+# El momento del análisis: `evaluar_noticia` ya no lee el reloj de la máquina
+# (decisión de Victor, 30 nov).
+AHORA = datetime(2026, 9, 12, 14, 35, tzinfo=timezone.utc)
+
+
 def _noticia(headline, dias=1, summary=""):
     return {
         "headline": headline,
         "summary": summary,
         "url": "https://x/1",
         "source": "fake",
-        "published_at": (datetime.now(timezone.utc) - timedelta(days=dias)).isoformat(),
+        "published_at": (AHORA - timedelta(days=dias)).isoformat(),
     }
 
 
 def test_una_palabra_clave_en_un_titular_salta_con_su_enlace():
     r = evaluar_noticia(
         {"palabras": ["recall", "investigación"]},
-        [_noticia("Regulators open investigación into the company")],
+        [_noticia("Regulators open investigación into the company")], ahora=AHORA,
     )
     assert r["salta"] is True
     assert r["coincidencias"][0]["palabras"] == ["investigación"]
@@ -135,18 +140,18 @@ def test_una_palabra_clave_en_un_titular_salta_con_su_enlace():
 
 def test_las_tildes_no_impiden_la_coincidencia():
     """«investigacion» en un titular tiene que casar con «investigación»."""
-    r = evaluar_noticia({"palabras": ["investigación"]}, [_noticia("Nueva investigacion abierta")])
+    r = evaluar_noticia({"palabras": ["investigación"]}, [_noticia("Nueva investigacion abierta")], ahora=AHORA)
     assert r["salta"] is True
 
 
 def test_una_palabra_dentro_de_otra_no_cuenta():
     """Buscar «cae» dentro de «cadena» convertiría el vigilante en ruido."""
-    r = evaluar_noticia({"palabras": ["cae"]}, [_noticia("Problemas en la cadena de suministro")])
+    r = evaluar_noticia({"palabras": ["cae"]}, [_noticia("Problemas en la cadena de suministro")], ahora=AHORA)
     assert r["salta"] is False
 
 
 def test_las_noticias_viejas_quedan_fuera_de_la_ventana():
-    r = evaluar_noticia({"palabras": ["recall"]}, [_noticia("Big recall announced", dias=60)])
+    r = evaluar_noticia({"palabras": ["recall"]}, [_noticia("Big recall announced", dias=60)], ahora=AHORA)
     assert r["salta"] is False
     assert r["titulares_revisados"] == 0
 
@@ -154,14 +159,14 @@ def test_las_noticias_viejas_quedan_fuera_de_la_ventana():
 def test_el_disparador_de_noticias_declara_que_solo_busca_palabras():
     """La diferencia con los otros dos tipos es grande y no se ve: un margen que
     cruza es un hecho de los estados; esto es una coincidencia de texto."""
-    r = evaluar_noticia({"palabras": ["recall"]}, [_noticia("A recall today")])
+    r = evaluar_noticia({"palabras": ["recall"]}, [_noticia("A recall today")], ahora=AHORA)
     assert "BUSCA PALABRAS, no entiende" in r["aviso"]
     assert "falsos positivos" in r["aviso"]
     assert "revisión voluntaria" in r["aviso"]
 
 
 def test_un_disparador_de_noticias_sin_palabras_no_es_medible():
-    r = evaluar_noticia({"palabras": []}, [_noticia("algo")])
+    r = evaluar_noticia({"palabras": []}, [_noticia("algo")], ahora=AHORA)
     assert r["medible"] is False
 
 
@@ -169,7 +174,7 @@ def test_sin_noticias_por_un_fallo_el_disparador_queda_sin_comprobar():
     """Si la descarga falla no se revisó ningún titular: eso no es «ninguno
     contiene esas palabras». Antes salía medible con 0 titulares y la tesis se
     daba por intacta justo cuando no se había podido mirar."""
-    r = evaluar_noticia({"palabras": ["recall"]}, None)
+    r = evaluar_noticia({"palabras": ["recall"]}, None, ahora=AHORA)
     assert r["medible"] is False and r["salta"] is False
     assert "no se pudieron descargar" in r["motivo"]
 
@@ -180,20 +185,20 @@ def test_una_descarga_buena_sin_titulares_queda_sin_comprobar_con_su_motivo():
     contrario («una descarga buena sin titulares sí es una comprobación») y la
     tesis salía «intacta» sin haber leído un solo titular. El motivo es propio:
     la fuente respondió, no es la descarga fallida."""
-    r = evaluar_noticia({"palabras": ["recall"]}, [])
+    r = evaluar_noticia({"palabras": ["recall"]}, [], ahora=AHORA)
     assert r["medible"] is False and r["salta"] is False
     assert r["titulares_revisados"] == 0
     assert "respondió, pero sin ningún titular de los últimos 14 días" in r["motivo"]
     assert "no se pudieron descargar" not in r["motivo"]
     # Solo titulares fuera de la ventana: tampoco se leyó nada de los 14 días.
-    viejas = evaluar_noticia({"palabras": ["recall"]}, [_noticia("Big recall announced", dias=60)])
+    viejas = evaluar_noticia({"palabras": ["recall"]}, [_noticia("Big recall announced", dias=60)], ahora=AHORA)
     assert viejas["medible"] is False and viejas["motivo"] == r["motivo"]
     # Y en la tesis entera, cuenta como no comprobado, no como «no cruzado».
-    v = vigilar([disp("noticia", {"palabras": ["recall"]})], {"ratios": RATIOS, "noticias": []})
+    v = vigilar([disp("noticia", {"palabras": ["recall"]})], {"ratios": RATIOS, "noticias": [], "ahora": AHORA})
     assert v["sin_medir"] == 1 and v["saltan"] == 0
     assert "no se ha cruzado" not in v["nota"]
     # Con un titular en la ventana que no casa, sí es una comprobación.
-    uno = evaluar_noticia({"palabras": ["recall"]}, [_noticia("Resultados del trimestre")])
+    uno = evaluar_noticia({"palabras": ["recall"]}, [_noticia("Resultados del trimestre")], ahora=AHORA)
     assert uno["medible"] is True and uno["salta"] is False
 
 
@@ -308,9 +313,9 @@ def test_noticias_incompletas_no_prueban_que_ningun_titular_lo_diga():
     """Una copia vieja de la caché no cubre la ventana: «ninguno de los N
     titulares» no se puede afirmar. Una coincidencia, en cambio, salta igual:
     ante la duda, avisar (revisión de M1)."""
-    nada = evaluar_noticia({"palabras": ["recall"]}, [_noticia("Resultados en línea")], incompletas="copia guardada hace 3 h")
+    nada = evaluar_noticia({"palabras": ["recall"]}, [_noticia("Resultados en línea")], incompletas="copia guardada hace 3 h", ahora=AHORA)
     assert nada["medible"] is False and "copia guardada hace 3 h" in nada["motivo"]
-    hay = evaluar_noticia({"palabras": ["recall"]}, [_noticia("Big recall announced")], incompletas="copia guardada hace 3 h")
+    hay = evaluar_noticia({"palabras": ["recall"]}, [_noticia("Big recall announced")], incompletas="copia guardada hace 3 h", ahora=AHORA)
     assert hay["medible"] is True and hay["salta"] is True
 
 

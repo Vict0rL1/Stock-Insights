@@ -395,13 +395,14 @@ def tesis_vigente(session: Session, instrument_id: int, ahora: datetime) -> Thes
 
 def seccion_tesis(
     session: Session, instrument: Instrument | None, fund: dict, noticias: list[dict] | None,
-    ahora: datetime, noticias_incompletas: str | None = None,
+    ahora: datetime, noticias_incompletas: str | None = None, noticias_obtenidas_en=None,
 ) -> dict:
     """La tesis vigente, congelada por contenido: si luego se edita, esto no cambia.
 
     `noticias=None` cuando no se pudieron descargar: el punto de noticias queda
     sin comprobar en vez de pasar con cero titulares. `noticias_incompletas`
-    dice por qué la lista no cubre la ventana (una copia vieja de la caché).
+    dice por qué la lista no cubre la ventana (una copia vieja de la caché);
+    `noticias_obtenidas_en`, cuándo se descargó (`punto_en_el_tiempo.en_la_mano`).
     """
     if instrument is None:
         return {"estado": "sin_tesis"}
@@ -432,6 +433,7 @@ def seccion_tesis(
             "crecimiento": growth_summary(periodos) if periodos else {},
             "noticias": noticias,
             "noticias_incompletas": noticias_incompletas,
+            "noticias_obtenidas_en": noticias_obtenidas_en,
             "ahora": ahora,
         },
     )
@@ -477,8 +479,16 @@ def seccion_noticias(service, symbol: str, ahora: datetime) -> tuple[dict, dict 
 
     Una copia vieja de la caché (todas las fuentes fallaron) se marca VIEJO:
     antes contaba como una comprobación completa de los últimos 14 días.
+
+    En una reconstrucción del pasado se piden los días que ACABAN en `ahora`
+    (`hasta`), no los últimos de hoy: con la ventana de hoy, todo lo que traía la
+    fuente era posterior y se tiraba, y la tesis de un análisis a dos meses vista
+    quedaba sin un titular que mirar (decisión de Victor, 30 nov). En vivo se
+    pide como siempre, sin `hasta`: la misma petición y la misma entrada de caché.
     """
-    payload, fallo = _traer(service, "news", symbol=symbol, days=DIAS_NOTICIAS)
+    reconstruccion = pit.descargado_a_tiempo(datetime.now(timezone.utc), ahora) is False
+    hasta = {"hasta": pit.dia_utc(ahora).isoformat()} if reconstruccion else {}
+    payload, fallo = _traer(service, "news", symbol=symbol, days=DIAS_NOTICIAS, **hasta)
     items = (payload or {}).get("items") or []
     separadas = pit.filtrar(items, lambda n: n.get("published_at"), ahora)
     disponibles = sorted(separadas["disponibles"], key=lambda n: str(n.get("published_at")), reverse=True)
@@ -489,6 +499,7 @@ def seccion_noticias(service, symbol: str, ahora: datetime) -> tuple[dict, dict 
         para_tesis = {
             "items": disponibles,
             "incompletas": thesis_watch.copia_vieja(payload.get("antiguedad_segundos"), ahora) if vieja else None,
+            "obtenido_en": payload.get("as_of"),
         }
     seccion = {
         "estado": DESCONOCIDO if payload is None else VIEJO if vieja else VALIDO,
@@ -733,6 +744,7 @@ def analizar(
         session, instrument, fund,
         noticias_tesis["items"] if noticias_tesis else None, ahora,
         noticias_incompletas=noticias_tesis["incompletas"] if noticias_tesis else None,
+        noticias_obtenidas_en=noticias_tesis["obtenido_en"] if noticias_tesis else None,
     )
     senal = seccion_senal(service, symbol, con_pares, ahora)
     posicion = _posicion(session, instrument, ahora, service)
