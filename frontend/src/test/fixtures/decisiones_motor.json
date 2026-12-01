@@ -1930,7 +1930,7 @@
     "objetivo_pct": 27.4,
     "peso_bruto_pct": 7.3,
     "ratio": 2.0,
-    "stop": 90.61,
+    "stop": 90.62,
     "stop_pct": 13.7
    },
    "owned": false,
@@ -1995,7 +1995,7 @@
    ],
    "triggers": [
     "Comprar entre 102,90 y 107,10",
-    "Salir si cierra en o por debajo de 90,61 (-13,7 %)"
+    "Salir si cierra en o por debajo de 90,62 (-13,7 %)"
    ]
   },
   "evitar|sin_posicion|puntuacion_desfavorable:cumple:decide": {
@@ -3280,7 +3280,7 @@
     "objetivo_pct": 27.4,
     "peso_bruto_pct": 7.3,
     "ratio": 2.0,
-    "stop": 90.61,
+    "stop": 90.62,
     "stop_pct": 13.7
    },
    "owned": false,
@@ -3346,7 +3346,7 @@
    ],
    "triggers": [
     "Reevaluar cuando vuelva a haber precio actual",
-    "Salir si cierra en o por debajo de 90,61 (-13,7 %)"
+    "Salir si cierra en o por debajo de 90,62 (-13,7 %)"
    ]
   },
   "vigilar|sin_posicion|puntuacion_favorable:cumple:a_favor|resultados_proximos:cumple:informa|tendencia_a_favor:desconocido:bloquea": {
@@ -3917,7 +3917,7 @@
     "objetivo_pct": 27.4,
     "peso_bruto_pct": 7.3,
     "ratio": 2.0,
-    "stop": 90.61,
+    "stop": 90.62,
     "stop_pct": 13.7
    },
    "owned": false,
@@ -3983,7 +3983,7 @@
    ],
    "triggers": [
     "Comprar cuando hayan publicado (16 sept 2026) y la puntuación aguante",
-    "Salir si cierra en o por debajo de 90,61 (-13,7 %)"
+    "Salir si cierra en o por debajo de 90,62 (-13,7 %)"
    ]
   }
  }

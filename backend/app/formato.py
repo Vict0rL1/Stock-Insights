@@ -54,8 +54,16 @@ def _cifra(valor) -> float | None:
     return v if math.isfinite(v) else None
 
 
-def _redondear(valor: float, decimales: int) -> Decimal:
-    return Decimal(repr(float(valor))).quantize(Decimal(1).scaleb(-decimales), rounding=ROUND_HALF_UP)
+def redondear(valor, decimales: int) -> Decimal:
+    """El redondeo con que se escribe toda cifra: a la mitad hacia arriba sobre la
+    representación decimal más corta del número (un `Decimal` se toma tal cual).
+
+    Público porque lo SERVIDO se redondea con él (`datos.redondear_precio`): con
+    `round()`, que mira el binario, el stop de 2,675 se servía 2,67 y se escribía
+    «2,68» (decisión de Victor, 30 nov). Una sola regla para lo que se sirve y lo
+    que se escribe."""
+    exacto = valor if isinstance(valor, Decimal) else Decimal(repr(float(valor)))
+    return exacto.quantize(Decimal(1).scaleb(-decimales), rounding=ROUND_HALF_UP)
 
 
 def _es_es(d: Decimal, decimales: int) -> str:
@@ -78,7 +86,7 @@ def fmt_num(valor, decimales: int = 2, *, signo: bool = False, ceros: bool = Tru
     valor = _cifra(valor)
     if valor is None:
         return GUION
-    d = _redondear(valor, decimales)
+    d = redondear(valor, decimales)
     texto = _es_es(d, decimales)
     if not ceros and decimales:
         texto = texto.rstrip("0").rstrip(",")
@@ -139,7 +147,7 @@ def fmt_precio(valor, moneda: str | None = None, *, signo: bool = False) -> str:
     if valor is None:
         return GUION
     decimales = decimales_precio(valor)
-    d = _redondear(valor, decimales)
+    d = redondear(valor, decimales)
     entera, _, fraccion = _es_es(d, decimales).partition(",")
     cifra = _con_signo(d, f"{entera},{fraccion.rstrip('0').ljust(2, '0')}", signo)
     return f"{cifra}{ESPACIO_DURO}{moneda}" if moneda else cifra

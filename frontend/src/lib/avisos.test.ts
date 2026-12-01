@@ -7,7 +7,7 @@
  * escriben en español.
  */
 import { describe, expect, it } from 'vitest'
-import type { AlternativaDecision, DailySignal, Decision, DecisionLevels, ReglaTraza, Shortlist, StopDePosicion, StopsDeCartera } from '../api/types'
+import type { AlternativaDecision, DailySignal, Decision, DecisionLevels, RecorteDelTamano, ReglaTraza, Shortlist, StopDePosicion, StopsDeCartera } from '../api/types'
 import {
   avisoDe,
   avisoDeLaFila,
@@ -74,6 +74,11 @@ const posicion = (p: Partial<StopDePosicion> & { symbol?: string }): StopDePosic
 const RECORTES_DXCM = [
   `DXCM: 10,9${D}% → 10,0${D}% (tope por posición). Un stop ceñido puede justificar aritméticamente mucho más, pero el modelo puede estar equivocado sobre esa empresa y entonces el tamaño no te salva el stop.`,
   `Ideas nuevas al 0${D}%: la cartera que YA tienes estima un 22,2${D}% de volatilidad, por encima del objetivo (12${D}%). No es que las ideas sean malas — es que no cabe más riesgo.`,
+]
+/** Los mismos, como los sirve el dimensionador: con las ideas a que afecta cada uno. */
+const RECORTES_IDEAS_DXCM: RecorteDelTamano[] = [
+  { texto: RECORTES_DXCM[0], limite: 'posición', ideas: ['DXCM'], todas: false },
+  { texto: RECORTES_DXCM[1], limite: 'volatilidad', ideas: ['DXCM', 'HSY'], todas: true },
 ]
 
 const comprar = (extra: Partial<Decision> = {}) => decision({ action: 'comprar', levels: NIVELES, ...extra })
@@ -546,7 +551,7 @@ describe('la cartera entera: el recuento «Para vender» sale de los mismos avis
 describe('el contexto de una fila de la lista', () => {
   const shortlist = {
     ideas: [{ symbol: 'DXCM', peso_final_pct: 0 }, { symbol: 'HSY', peso_final_pct: 4 }],
-    sizing: { recortes: RECORTES_DXCM },
+    sizing: { recortes: RECORTES_DXCM, recortes_ideas: RECORTES_IDEAS_DXCM },
   } as unknown as Shortlist
 
   it('su tamaño, si está en la lista corta, con los recortes que la tocan', () => {
@@ -554,6 +559,21 @@ describe('el contexto de una fila de la lista', () => {
     expect(tamanoDeLaLista('HSY', shortlist)).toEqual({ pesoFinalPct: 4, recortes: [RECORTES_DXCM[1]] })
     expect(tamanoDeLaLista('OTRA', shortlist)).toBeUndefined()
     expect(tamanoDeLaLista('DXCM', undefined)).toBeUndefined()
+  })
+
+  it('los recortes de cada idea son los que dice el dimensionador, no los que nombra el texto', () => {
+    // Decisión de Victor (30 nov): el texto del recorte de DXCM nombra también a
+    // HSY y el global no nombra a nadie; lo que cuenta es la lista estructurada.
+    const nombraOtra = `${RECORTES_DXCM[0]} Como HSY, que no se toca.`
+    const corta = {
+      ...shortlist,
+      sizing: { recortes: [nombraOtra], recortes_ideas: [{ ...RECORTES_IDEAS_DXCM[0], texto: nombraOtra }] },
+    } as unknown as Shortlist
+    expect(tamanoDeLaLista('HSY', corta)).toEqual({ pesoFinalPct: 4, recortes: [] })
+    expect(tamanoDeLaLista('DXCM', corta)).toEqual({ pesoFinalPct: 0, recortes: [nombraOtra] })
+    // Sin la lista estructurada (una respuesta de antes), no se adivina por el texto.
+    const antigua = { ...shortlist, sizing: { recortes: RECORTES_DXCM } } as unknown as Shortlist
+    expect(tamanoDeLaLista('DXCM', antigua)).toEqual({ pesoFinalPct: 0, recortes: [] })
   })
 
   it('fuera de la lista corta, sin tamaño; salvo que no quepa ninguna idea nueva', () => {
@@ -569,7 +589,7 @@ describe('el contexto de una fila de la lista', () => {
     // sitio… Para hacerle sitio tendrías que vender algo antes» de TODAS.
     const supuesto = {
       ...shortlist,
-      sizing: { recortes: RECORTES_DXCM, base_cartera: 'invertido' },
+      sizing: { recortes: RECORTES_DXCM, recortes_ideas: RECORTES_IDEAS_DXCM, base_cartera: 'invertido' },
       sin_hueco_de_riesgo: null,
     } as unknown as Shortlist
     for (const symbol of ['OTRA', 'DXCM']) {
@@ -581,7 +601,7 @@ describe('el contexto de una fila de la lista', () => {
       expect(leido).not.toContain('vender algo antes')
     }
     // Con una posición sin valorar, el efectivo anotado no se suma: también es un supuesto.
-    const parcial = { ...supuesto, sizing: { recortes: RECORTES_DXCM, base_cartera: 'invertido_parcial' } } as unknown as Shortlist
+    const parcial = { ...supuesto, sizing: { recortes: RECORTES_DXCM, recortes_ideas: RECORTES_IDEAS_DXCM, base_cartera: 'invertido_parcial' } } as unknown as Shortlist
     expect(tamanoDeLaLista('OTRA', parcial)?.supuesto).toMatch(/^Con una posición que la lista no valora/)
   })
 

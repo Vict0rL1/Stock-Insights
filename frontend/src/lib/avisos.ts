@@ -48,6 +48,7 @@ import type {
   Decision,
   ReglaTraza,
   Shortlist,
+  Sizing,
   StopDePosicion,
   StopsDeCartera,
   TodayResponse,
@@ -247,18 +248,18 @@ export function resumenDelRecorte(recorte: string): string {
   return m ? m[1] : recorte
 }
 
-/** Los recortes del tamaño que tocan a una idea: los que la nombran y los que
- *  no nombran a ninguna (valen para todas, como «Ideas nuevas al 0 %…»). La
- *  tarjeta decía «0,0 % · recortado desde 6,1 %» sin el porqué, que solo estaba
- *  en el panel del tamaño, cientos de píxeles más abajo: leída sola, una idea de
- *  compra al 0 % parecía un error (revisión 12, visual). */
-export function recortesDe(symbol: string, recortes: string[], ideas: string[]): string[] {
-  // Por palabra entera: «KO» no es parte de «KOF», ni «BRK.B» de «BRK.BX».
-  const nombra = (texto: string, s: string) => {
-    const literal = s.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')
-    return new RegExp(`(?<![A-Za-z0-9.])${literal}(?![A-Za-z0-9]|\\.[A-Za-z0-9])`).test(texto)
-  }
-  return recortes.filter((r) => nombra(r, symbol) || !ideas.some((otra) => nombra(r, otra)))
+/** Los recortes del tamaño que tocan a una idea: los que la recortan y los que
+ *  valen para todas (como «Ideas nuevas al 0 %…»), en el orden del
+ *  dimensionador. La tarjeta decía «0,0 % · recortado desde 6,1 %» sin el
+ *  porqué, que solo estaba en el panel del tamaño, cientos de píxeles más abajo:
+ *  leída sola, una idea de compra al 0 % parecía un error (revisión 12, visual).
+ *
+ *  A qué ideas afecta cada uno lo dice el dimensionador (`recortes_ideas`); aquí
+ *  se deducía del texto, buscando el símbolo en la frase, y un recorte que no
+ *  nombraba a ninguna se daba por global (decisión de Victor, 30 nov). Sin la
+ *  lista estructurada (una respuesta de antes), ninguno: no se adivina. */
+export function recortesDe(symbol: string, sizing: Pick<Sizing, 'recortes_ideas'> | undefined): string[] {
+  return (sizing?.recortes_ideas ?? []).filter((r) => r.todas || r.ideas.includes(symbol)).map((r) => r.texto)
 }
 
 /** El tamaño de una empresa de la lista corta, si lo es: para que su fila en la
@@ -279,7 +280,7 @@ export function tamanoDeLaLista(symbol: string, shortlist: Shortlist | null | un
   if (!idea && !sinHueco && !supuesto) return undefined
   return {
     pesoFinalPct: idea ? idea.peso_final_pct : null,
-    recortes: recortesDe(symbol, shortlist.sizing?.recortes ?? [], ideas.map((i) => i.symbol)),
+    recortes: recortesDe(symbol, shortlist.sizing),
     ...(sinHueco ? { sinHueco } : {}),
     ...(supuesto ? { supuesto } : {}),
   }

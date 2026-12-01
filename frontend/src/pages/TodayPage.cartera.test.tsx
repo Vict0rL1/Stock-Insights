@@ -9,14 +9,14 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import hoyCompleto from '../test/fixtures/hoy_completo.json'
-import type { StopDePosicion, StopsDeCartera, TodayResponse } from '../api/types'
+import type { RecorteDelTamano, StopDePosicion, StopsDeCartera, TodayResponse } from '../api/types'
 import { ideasSinSitio, TodayPage, miCartera, recortesDe, recuentos, textoDeIdeas, tonoDeVariacion } from './TodayPage'
 
 type Rutas = Record<string, { status: number; json: unknown }>
 type Hoy = {
   cartera?: StopsDeCartera
   signals: { symbol: string; decision: { action: string; label: string; owned: boolean } }[]
-  shortlist: { ideas: { symbol: string; price: { change_pct: number | null }; peso_final_pct: number | null; decision: { levels: { peso_bruto_pct: number | null } } }[]; sizing: { recortes: string[] } }
+  shortlist: { ideas: { symbol: string; price: { change_pct: number | null }; peso_final_pct: number | null; decision: { levels: { peso_bruto_pct: number | null } } }[]; sizing: { recortes: string[]; recortes_ideas?: RecorteDelTamano[] } }
 }
 
 afterEach(() => vi.unstubAllGlobals())
@@ -193,6 +193,10 @@ describe('las tarjetas de ideas', () => {
       idea.decision.levels.peso_bruto_pct = 6.1
       idea.peso_final_pct = 0
       hoy.shortlist.sizing.recortes = [...hoy.shortlist.sizing.recortes, global]
+      hoy.shortlist.sizing.recortes_ideas = [
+        ...(hoy.shortlist.sizing.recortes_ideas ?? []),
+        { texto: global, limite: 'volatilidad', ideas: hoy.shortlist.ideas.map((i) => i.symbol), todas: true },
+      ]
     })
     const cifra = await screen.findByText(/recortado desde 6,1/)
     const card = cifra.closest('li')!
@@ -213,18 +217,25 @@ describe('las tarjetas de ideas', () => {
     expect(within(fila).getByText('Sin sitio')).toBeInTheDocument()
   })
 
-  it('cada recorte va a las ideas que nombra; el que no nombra a ninguna, a todas', () => {
-    const recortes = [
-      'DXCM: 10,9 % → 10,0 % (tope por posición).',
-      '«Consumer Staples»: sin margen para ideas nuevas (tope por sector). Afecta a HSY.',
-      '«grupo FTV+KO»: sin margen (tope por correlación). Afecta a FTV.',
-      'Ideas nuevas al 0 %: la cartera que YA tienes estima un 22,2 % de volatilidad.',
+  it('cada recorte va a las ideas que dice el dimensionador; el de todas, a todas', () => {
+    // Decisión de Victor (30 nov): sin buscar el símbolo en el texto. «KO» está en
+    // «grupo FTV+KO» y no es «KOF»; el de correlación solo recorta a FTV.
+    const recortes_ideas: RecorteDelTamano[] = [
+      { texto: 'DXCM: 10,9 % → 10,0 % (tope por posición).', limite: 'posición', ideas: ['DXCM'], todas: false },
+      { texto: '«Consumer Staples»: sin margen para ideas nuevas (tope por sector). Afecta a HSY.', limite: 'sector', ideas: ['HSY'], todas: false },
+      { texto: '«grupo FTV+KO»: sin margen (tope por correlación). Afecta a FTV.', limite: 'correlación', ideas: ['FTV'], todas: false },
+      { texto: 'Ideas nuevas al 0 %: la cartera que YA tienes estima un 22,2 % de volatilidad.', limite: 'volatilidad', ideas: ['DXCM', 'HSY', 'FTV', 'KOF'], todas: true },
     ]
-    const ideas = ['DXCM', 'HSY', 'FTV', 'KOF']
-    expect(recortesDe('HSY', recortes, ideas)).toEqual([recortes[1], recortes[3]])
-    expect(recortesDe('FTV', recortes, ideas)).toEqual([recortes[2], recortes[3]])
-    // «KO» del grupo no es «KOF».
-    expect(recortesDe('KOF', recortes, ideas)).toEqual([recortes[3]])
+    const textos = recortes_ideas.map((r) => r.texto)
+    const sizing = { recortes_ideas }
+    expect(recortesDe('HSY', sizing)).toEqual([textos[1], textos[3]])
+    expect(recortesDe('FTV', sizing)).toEqual([textos[2], textos[3]])
+    expect(recortesDe('KOF', sizing)).toEqual([textos[3]])
+    // Una idea fuera de la lista corta: solo el que vale para todas.
+    expect(recortesDe('OTRA', sizing)).toEqual([textos[3]])
+    // Sin la lista estructurada, ninguno: no se deduce del texto.
+    expect(recortesDe('HSY', {})).toEqual([])
+    expect(recortesDe('HSY', undefined)).toEqual([])
   })
 })
 

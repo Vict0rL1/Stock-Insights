@@ -43,7 +43,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
-from app.formato import decimales_precio
+from app.formato import decimales_precio, redondear
 
 
 class Estado(str, Enum):
@@ -172,25 +172,36 @@ def redondear_precio(valor: Any, hacia: str | None = None) -> float | None:
     `round(x, 2)` hacía 0,0 del stop de 0,004 de una acción de céntimos, y
     0,0 del precio de 0,003: el stop no se perforaba nunca y la venta no salía
     (auditoría del 19 oct). Solo para lo que se SIRVE; lo que decide compara
-    con el valor sin redondear. Desde 1 da lo mismo que `round(x, 2)`.
+    con el valor sin redondear.
+
+    Al más cercano, con el redondeo del formateador (`formato.redondear`: a la
+    mitad hacia arriba sobre la representación decimal más corta), no con
+    `round()`, que mira el binario: el stop de 2,675 se servía 2,67 y se escribía
+    «2,68», y los textos escribían el valor servido para no contradecir la
+    tarjeta (revisión de A1). Lo servido y lo escrito son ahora la misma cifra
+    (decisión de Victor, 30 nov).
 
     `hacia` («arriba» o «abajo») lleva al tick en esa dirección un umbral que se
     escribe junto a «en o por encima de» o «en o por debajo de», para que lo
     escrito sea cierto: al más cercano, el umbral de entrada de 102,00408 se
-    servía como 102,00 y un cierre de 102,00 seguía en «vigilar» (revisión 4)."""
+    servía como 102,00 y un cierre de 102,00 seguía en «vigilar» (revisión 4).
+
+    Un `Decimal` se redondea tal cual, sin pasar por coma flotante: es como
+    llegan los umbrales exactos de la banda de tendencia (`decision._umbral_entrar`)."""
     f = numero(valor)
     if f is None:
         return None
     decimales = decimales_precio(f)
+    exacto = valor if isinstance(valor, Decimal) else Decimal(repr(f))
     if hacia is None:
-        return round(f, decimales)
+        return float(redondear(exacto, decimales))
     # En decimal, desde la representación más corta del número, sin multiplicar
     # en coma flotante: 1,1 × 100 es 110,00000000000001 y el techo daba 1,11; y
     # podar ese ruido redondeando a seis decimales podaba también el del propio
     # umbral, que la regla sí compara (14,280000000000001 se escribía 14,28 y un
     # cierre de 14,28 no compraba; revisión 5).
     paso = Decimal(1).scaleb(-decimales)
-    return float(Decimal(repr(f)).quantize(paso, rounding=ROUND_CEILING if hacia == "arriba" else ROUND_FLOOR))
+    return float(exacto.quantize(paso, rounding=ROUND_CEILING if hacia == "arriba" else ROUND_FLOOR))
 
 
 def porcentaje(valor: Any, maximo: float = 1000.0) -> float | None:
