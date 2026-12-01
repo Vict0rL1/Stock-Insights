@@ -1303,5 +1303,15 @@ rediseño, 48 de 48; el H1 del DCF, con visto bueno de Victor porque cambió el 
 decimoquinta, 25 de 25). Fase 3 hecha con el rediseño de la navegación del 24 nov. Lo siguiente es 2.2
 (`AvisoAgrupado`). El entorno de Python de desarrollo está en `backend/.venv` (Python 3.11).
 
-Decidido por Victor el 30 nov (ver «Sesión de decisiones»): aplicar los puntos 1–21 en PRs pequeños
-tras fusionar esta rama; quedan de Victor los 22–24.
+Decisiones del 30 nov (ver «Sesión de decisiones»): las 21 aplicadas y fusionadas el 1 dic, un PR por
+lote y cada uno con el CI en verde: A (#3: 1, 7, 8, 15), C (#4: 3, 4, 5, 6, 9, 19), D (#5: 11, 12),
+B (#6: 13, 14, 17 y 18 en `dcf_ficha`), B2 (#7: 16 y 18 en pantalla, con el visto bueno del 1 dic a
+`analisis` y `dcf_modulo`), F (#8: 20, 21) y E (#9: 10). Las migraciones llegan a la 0013.
+
+Quedan de Victor las tareas 22–24: `./start.sh validar` con claves (contrasta además la tabla
+`fx.RANGOS_30_ANOS`, escrita sin red, con FRED), volver a ejecutar el backtest
+(`scripts/run_rule_backtest.py --n 110`; hasta entonces las reglas se ven «sin calibrar») y activar
+los avisos por correo. Para confirmar, si quiere: los nombres de sector elegidos («Financiero»,
+«Industria», «Tecnología» para el de Yahoo), que un stop provisional no se congela solo al llegar
+el histórico (se recalcula y se ofrece «Fijar stop»), y que una regla «refutada» con el método viejo
+pase a «sin calibrar» diciendo que entonces salió refutada.
