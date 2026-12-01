@@ -78,6 +78,36 @@ def test_el_frontend_no_lo_escribe(termino):
     assert not malos, f"«{termino}» está prohibido por docs/GLOSARIO.md:\n  " + "\n  ".join(malos[:10])
 
 
+# --- Sectores (decisión de Victor, 30 nov) --------------------------------------
+#
+# Las dos tablas de «Sectores» del glosario (tres columnas: los parsers de arriba
+# solo leen las de cuatro) y `SECTORES` de `app/etiquetas.py` dicen lo mismo: la
+# tabla del código es la única que se usa, y esta es la que se lee.
+
+
+def filas_de_sectores() -> dict[str, str]:
+    """Sector (como lo trae la fuente) → término, de la sección «Sectores»."""
+    seccion = GLOSARIO.read_text(encoding="utf-8").split("\n## Sectores", 1)[1].split("\n## ", 1)[0]
+    salida = {}
+    for linea in seccion.splitlines():
+        if not linea.strip().startswith("|"):
+            continue
+        celdas = [c.strip() for c in linea.strip().strip("|").split("|")]
+        if len(celdas) == 3 and not celdas[0].startswith("Sector ") and not set(celdas[0]) <= {"-"}:
+            salida[celdas[0]] = celdas[1]
+    return salida
+
+
+def test_los_sectores_del_glosario_son_los_de_la_tabla_del_codigo():
+    from app.etiquetas import SECTORES
+
+    filas = filas_de_sectores()
+    assert len(filas) >= 11, filas  # que un cambio de forma no lo deje sin mirar nada
+    # Los nombres (las claves de ETF, en minúsculas, van con el mismo término: lo
+    # comprueba `test_etiquetas`).
+    assert filas == {k: v for k, v in SECTORES.items() if not k.islower()}
+
+
 # --- Las definiciones de la ficha (`frontend/src/lib/glosario.ts`) -------------
 #
 # Lo que la ficha explica al tocar un término nombra su fila de aquí por el

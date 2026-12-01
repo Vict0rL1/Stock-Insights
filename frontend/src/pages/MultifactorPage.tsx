@@ -8,7 +8,7 @@ import type {
   PercentilHistorico,
 } from '../api/types'
 import { BloqueDatos } from '../components/EstadoDato'
-import { etiqueta } from '../lib/etiquetas'
+import { etiqueta, nombreDeSector } from '../lib/etiquetas'
 import { fmtNum, fmtPct } from '../lib/formato'
 import { useDato } from '../lib/useDato'
 import { MarcoTabla } from '../components/MarcoTabla'
@@ -535,7 +535,7 @@ function FilaTabla({
             </span>
           )}
         </td>
-        <td className="px-3 py-2 text-xs text-slate-500">{fila.sector}</td>
+        <td className="px-3 py-2 text-xs text-slate-500">{nombreDeSector(fila.sector)}</td>
         <td className="px-3 py-2 text-right font-medium tabular-nums text-slate-900">
           {fmtNum(fila.score, 2, { signo: true })}
         </td>

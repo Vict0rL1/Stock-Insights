@@ -39,6 +39,7 @@ from __future__ import annotations
 import math
 
 from app import datos
+from app.etiquetas import nombre_de_sector
 from app.formato import fmt_fecha, fmt_frente, fmt_num, fmt_pct, plural
 from app.registro import log
 
@@ -750,12 +751,15 @@ def _recortar_por_grupo(
     salida = dict(pesos)
     avisos = []
     ocupado = ocupado or {}
-    for nombre, miembros in grupos.items():
+    for grupo, miembros in grupos.items():
+        # El grupo es la clave (el sector como lo trae la fuente: «Health Care»);
+        # el texto lo escribe en español (decisión de Victor, 30 nov).
+        nombre = nombre_de_sector(grupo) if etiqueta == "sector" else grupo
         presentes = [s for s in miembros if s in salida]
         nuevo = sum(salida[s] for s in presentes)
         if nuevo <= 0:
             continue
-        ya = ocupado.get(nombre, 0.0)
+        ya = ocupado.get(grupo, 0.0)
         disponible = max(0.0, tope - ya)
         if nuevo <= disponible:
             continue

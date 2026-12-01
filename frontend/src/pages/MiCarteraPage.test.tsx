@@ -156,6 +156,22 @@ describe('un solo bloque de exposición y uno de concentración', () => {
     expect(screen.queryByText(/KO representa el/)).toBeNull()
   })
 
+  it('el sector sale en español, con el término del glosario, en Riesgo y en la fila (decisión de Victor, 30 nov)', async () => {
+    // La respuesta trae el nombre GICS de la fuente («Consumer Staples»), y la
+    // pantalla lo escribía tal cual.
+    servir(rutasBase())
+    const { unmount } = pintar('/cartera?pestana=riesgo')
+    await screen.findByText('Apuestas independientes')
+    const exposicion = screen.getByRole('heading', { name: /exposición/i }).closest('section')!
+    expect(within(exposicion).getByText('Consumo básico')).toBeInTheDocument()
+    expect(screen.queryByText('Consumer Staples')).toBeNull()
+    unmount()
+    pintar()
+    await screen.findByRole('heading', { name: 'Posiciones abiertas' })
+    expect(screen.getAllByText('Consumo básico').length).toBeGreaterThan(0)
+    expect(screen.queryByText('Consumer Staples')).toBeNull()
+  })
+
   it('si el análisis no carga, el aviso de concentración por peso sigue ahí', async () => {
     // Ante la duda, avisar: la concentración real necesita histórico, el peso no.
     servir(rutasBase((_, rutas) => {

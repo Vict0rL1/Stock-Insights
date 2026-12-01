@@ -11,7 +11,7 @@ import type {
   SignalResponse,
 } from '../api/types'
 import { BloqueDatos } from '../components/EstadoDato'
-import { etiqueta } from '../lib/etiquetas'
+import { etiqueta, nombreDeSector } from '../lib/etiquetas'
 import { fmtFecha, fmtFrente, fmtNum, fmtPct, plural } from '../lib/formato'
 import { useLlmStatus } from '../lib/llm'
 import { listaDeSimbolos } from '../lib/simbolos'
@@ -91,7 +91,7 @@ function SignalCard({ signal, umbrales }: { signal: QuantSignal; umbrales?: numb
           </div>
           <div className="mt-0.5 text-xs text-slate-400">
             {signal.context.name ?? ''}
-            {signal.context.sector ? ` · ${signal.context.sector}` : ''}
+            {signal.context.sector ? ` · ${nombreDeSector(signal.context.sector) ?? ''}` : ''}
           </div>
         </div>
 

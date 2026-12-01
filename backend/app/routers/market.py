@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends
 
 from app.cache.cache import MarketDataService
 from app.deps import get_service
+from app.etiquetas import nombre_de_sector
 from app.providers.base import DataNotFoundError, ProviderError
 from app.providers.router import AllProvidersFailedError
 
@@ -30,18 +31,23 @@ INDEX_PROXIES = [
     ("^VIX", "VIX"),
 ]
 
+# Cada ETF SPDR sigue un sector GICS; el rótulo sale de la tabla de sectores de
+# `app/etiquetas.py`, la misma que traduce el de cada acción. Aquí había otra
+# traducción a mano, con «Utilities» en inglés y «Industriales» o
+# «Comunicaciones» donde el resto de la app dice otra cosa (decisión de Victor,
+# 30 nov: una sola tabla).
 SECTOR_ETFS = [
-    ("XLK", "Tecnología"),
-    ("XLF", "Financiero"),
-    ("XLV", "Salud"),
-    ("XLE", "Energía"),
-    ("XLI", "Industriales"),
-    ("XLY", "Consumo discrecional"),
-    ("XLP", "Consumo básico"),
+    ("XLK", "Information Technology"),
+    ("XLF", "Financials"),
+    ("XLV", "Health Care"),
+    ("XLE", "Energy"),
+    ("XLI", "Industrials"),
+    ("XLY", "Consumer Discretionary"),
+    ("XLP", "Consumer Staples"),
     ("XLU", "Utilities"),
-    ("XLB", "Materiales"),
-    ("XLRE", "Inmobiliario"),
-    ("XLC", "Comunicaciones"),
+    ("XLB", "Materials"),
+    ("XLRE", "Real Estate"),
+    ("XLC", "Communication Services"),
 ]
 
 YIELD_TENORS = [
@@ -86,12 +92,12 @@ def market_overview(service: MarketDataService = Depends(get_service)):
 def sector_performance(service: MarketDataService = Depends(get_service)):
     """Rendimiento del día por sector (ETFs SPDR como proxy)."""
     sectors = []
-    for symbol, label in SECTOR_ETFS:
+    for symbol, gics in SECTOR_ETFS:
         quote = _quote_or_none(service, symbol)
         sectors.append(
             {
                 "symbol": symbol,
-                "label": label,
+                "label": nombre_de_sector(gics),
                 "change_pct": quote.get("change_pct") if quote else None,
                 "quote": quote,
             }

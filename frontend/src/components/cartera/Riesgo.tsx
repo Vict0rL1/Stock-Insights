@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api } from '../../api/client'
 import type { ConcentracionReal, Estres, Portfolio, RiesgoDeCartera } from '../../api/types'
+import { nombreDeSector } from '../../lib/etiquetas'
 import { plural } from '../../lib/formato'
 import { useDato, type CargaConReintento } from '../../lib/useDato'
 import { BloqueDatos } from '../EstadoDato'
@@ -225,7 +226,7 @@ export function Riesgo({ cartera }: { cartera: CargaConReintento<Portfolio> }) {
           subtitulo="Dónde está el dinero cuando se suman todas las posiciones."
         >
           <div className="grid gap-6 md:grid-cols-2">
-            <Exposicion e={analisis.exposicion.sector} titulo="Por sector" />
+            <Exposicion e={analisis.exposicion.sector} titulo="Por sector" nombre={(s) => nombreDeSector(s) ?? s} />
             <Exposicion e={analisis.exposicion.geografia} titulo="Por geografía" />
           </div>
           <Aviso>{analisis.nota_geografia}</Aviso>

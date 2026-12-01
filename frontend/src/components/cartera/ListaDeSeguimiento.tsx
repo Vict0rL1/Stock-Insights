@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../../api/client'
 import { fmtPct, fmtPrecio } from '../../lib/formato'
+import { nombreDeSector } from '../../lib/etiquetas'
 import { useDato } from '../../lib/useDato'
 import { CompanyLogo } from '../CompanyLogo'
 import { BloqueDatos, EstadoDato } from '../EstadoDato'
@@ -88,7 +89,7 @@ export function ListaDeSeguimiento({ alCambiar }: { alCambiar?: () => void }) {
                       {item.symbol}
                     </Link>
                     <span className="ml-2 text-xs text-slate-400">
-                      {item.name ?? ''} {item.sector ? `· ${item.sector}` : ''}
+                      {item.name ?? ''} {item.sector ? `· ${nombreDeSector(item.sector) ?? ''}` : ''}
                     </span>
                   </div>
                   <Sparkline valores={item.spark} width={64} height={20} className="ml-1" />

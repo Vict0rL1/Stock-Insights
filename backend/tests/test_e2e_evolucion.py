@@ -73,7 +73,10 @@ def entorno(tmp_path):
         acme = Instrument(symbol="ACME", name="Acme", currency="USD")
         s.add_all([hold, acme])
         s.commit()
-        s.add(Position(instrument_id=hold.id, quantity=200, cost_basis=40.0, opened_at=T0 - timedelta(days=300)))
+        # Anotada el día de su compra: con el reloj real quedaba anotada después
+        # de T0 y los análisis de T0 no la verían (decisión de Victor, 30 nov).
+        s.add(Position(instrument_id=hold.id, quantity=200, cost_basis=40.0, opened_at=T0 - timedelta(days=300),
+                       registrado_en=T0 - timedelta(days=300)))
         t = Thesis(instrument_id=acme.id, title="Margen", body_md="El margen operativo aguanta por encima del 18 %.",
                    created_at=T0 - timedelta(days=40), updated_at=T0 - timedelta(days=40))
         s.add(t)

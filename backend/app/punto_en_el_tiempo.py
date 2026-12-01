@@ -167,6 +167,20 @@ def en_ventana(publicado, decision, ventana: timedelta, obtenido_en=None) -> boo
     return _dia(mp) >= _dia(inicio)
 
 
+def existia_en(creado, borrado, decision) -> bool:
+    """¿Existía en `decision` algo creado en `creado` y quitado en `borrado`
+    (None: sigue ahí)? Para lo que se puede quitar, como un punto de tesis.
+
+    Creado, con prueba (`disponible_en(...) is True`), como todo lo que entra en
+    una reconstrucción. Quitado, solo si la baja ya había ocurrido: antes se
+    borraba la fila y el punto desaparecía también de las reconstrucciones de
+    cuando existía (decisión de Victor, 30 nov). Una baja sin fecha legible no
+    lo saca: para un aviso es mejor mirarlo que saltárselo."""
+    if disponible_en(creado, decision) is not True:
+        return False
+    return borrado is None or disponible_en(borrado, decision) is not True
+
+
 def antiguedad_dias(publicado, decision) -> int | None:
     """Días de calendario (UTC) de `publicado` a `decision`; None si no se pueden
     fechar. Para decir «tipo de hace 12 días» sin restar fechas a mano."""

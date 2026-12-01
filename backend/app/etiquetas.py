@@ -187,18 +187,6 @@ _BASE: dict[str, str] = {
     "recompra_o_dividendo_al_alza": "recompra o dividendo al alza",
     "dilucion_o_ampliacion_de_capital": "dilución o ampliación de capital",
     "irrelevante_para_la_tesis": "irrelevante para la tesis",
-    # --- Sectores de un ETF (claves de yfinance) ---
-    "realestate": "inmobiliario",
-    "consumer_cyclical": "consumo cíclico",
-    "basic_materials": "materiales básicos",
-    "consumer_defensive": "consumo defensivo",
-    "technology": "tecnología",
-    "communication_services": "servicios de comunicación",
-    "financial_services": "servicios financieros",
-    "utilities": "servicios públicos",
-    "industrials": "industria",
-    "energy": "energía",
-    "healthcare": "salud",
     # --- Secciones y categorías ---
     "decision": "decisión",
     "mercado": "mercado",
@@ -295,10 +283,60 @@ _BASE: dict[str, str] = {
     "veces": "veces",
 }
 
+# --- Sectores ---
+#
+# UNA tabla para todos los nombres de sector que llegan de fuera (decisión de
+# Victor, 30 nov). Las acciones traen el nombre GICS en inglés —el de su
+# universo (`app/data/universe_*.csv`)— y salía tal cual: «Health Care»,
+# «Information Technology»; los ETF traen las claves de yfinance («healthcare»),
+# que ya se traducían aquí. Los términos son los de «Sectores» en
+# `docs/GLOSARIO.md`, y un test los compara con esta tabla.
+#
+# Es presentación: el dato guardado y servido sigue siendo el nombre de la
+# fuente. Con él se agrupa (topes por sector, exposición) y lo congelan las
+# instantáneas y el golden master; se traduce al escribirlo (`nombre_de_sector`).
+SECTORES: dict[str, str] = {
+    # Los once sectores GICS, como los traen los universos de acciones.
+    "Communication Services": "servicios de comunicación",
+    "Consumer Discretionary": "consumo discrecional",
+    "Consumer Staples": "consumo básico",
+    "Energy": "energía",
+    "Financials": "financiero",
+    "Health Care": "salud",
+    "Industrials": "industria",
+    "Information Technology": "tecnología de la información",
+    "Materials": "materiales",
+    "Real Estate": "inmobiliario",
+    "Utilities": "servicios públicos",
+    # El universo de cripto ya lo nombra en español.
+    "Cripto": "cripto",
+    # Los de Yahoo con otro nombre que GICS: el perfil de yfinance (el sector de
+    # una posición cuando Finnhub no responde) los trae así.
+    "Technology": "tecnología",
+    "Healthcare": "salud",
+    "Financial Services": "servicios financieros",
+    "Consumer Cyclical": "consumo cíclico",
+    "Consumer Defensive": "consumo defensivo",
+    "Basic Materials": "materiales básicos",
+    # Los mismos de Yahoo, como claves del desglose sectorial de un ETF.
+    "realestate": "inmobiliario",
+    "consumer_cyclical": "consumo cíclico",
+    "basic_materials": "materiales básicos",
+    "consumer_defensive": "consumo defensivo",
+    "technology": "tecnología",
+    "communication_services": "servicios de comunicación",
+    "financial_services": "servicios financieros",
+    "utilities": "servicios públicos",
+    "industrials": "industria",
+    "energy": "energía",
+    "healthcare": "salud",
+}
+
 # Las acciones del motor y las listas diarias ya tienen nombre donde se definen:
 # se toma de ahí, no se copia.
 ETIQUETAS: dict[str, str] = {
     **_BASE,
+    **SECTORES,
     **{codigo: texto.lower() for codigo, texto in ACCIONES.items()},
     **{codigo: m["name"] for codigo, m in MARKETS.items()},
 }
@@ -342,6 +380,21 @@ def etiqueta(codigo: str | None, mayuscula: bool = False) -> str:
     return _mayuscula(texto) if mayuscula else texto
 
 
+def nombre_de_sector(nombre: str | None) -> str | None:
+    """El nombre de un sector para una persona: «Health Care» → «Salud».
+
+    Con mayúscula inicial, como la app escribe los sectores («Tecnología» en el
+    mercado, «Salud y farmacéuticas» en los universos). Uno que no está en
+    `SECTORES` sale tal cual y sin aviso: es un dato de la fuente (la industria
+    de Finnhub del perfil, el «Tech» de un test), no un código, y escribirlo
+    «legible» como `etiqueta` lo estropearía («Banking» → «banking»). Sin
+    nombre, None: cada sitio dice a su manera que falta («Sin sector», «—»).
+    """
+    if nombre is None or nombre == "":
+        return None
+    return _mayuscula(SECTORES[nombre]) if nombre in SECTORES else nombre
+
+
 def etiqueta_origen(origen: str | None) -> str:
     """«analisis:03:09:37» → «análisis de las 03:09 UTC». La hora del origen de
     una instantánea se escribe en UTC al congelarla."""
@@ -367,12 +420,19 @@ CASOS = [
     ("media de 200 sesiones", True), ("deuda neta (parcial)", False),
 ]
 
+# Y los de `nombre_de_sector`: uno GICS, uno de Yahoo, una clave de ETF, el de cripto y
+# uno que no está en la tabla (sale tal cual, sin pasar por `etiqueta`).
+CASOS_SECTOR = ["Health Care", "Information Technology", "Financial Services", "realestate", "Cripto",
+                "Banking", "Sin sector"]
+
 
 def exportado() -> str:
     datos = {
         "_doc": "Generado por `python -m app.etiquetas` desde backend/app/etiquetas.py. No editar a mano.",
         "etiquetas": dict(sorted(ETIQUETAS.items())),
         "casos": [[c, m, etiqueta(c, mayuscula=m)] for c, m in CASOS],
+        "sectores": dict(sorted(SECTORES.items())),
+        "casos_sector": [[s, nombre_de_sector(s)] for s in CASOS_SECTOR],
     }
     return json.dumps(datos, ensure_ascii=False, indent=1) + "\n"
 

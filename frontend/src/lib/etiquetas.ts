@@ -46,6 +46,20 @@ export function etiqueta(codigo: string | null | undefined, { mayuscula = false 
   return mayuscula ? mayusculaInicial(texto) : texto
 }
 
+const SECTORES: Record<string, string> = datos.sectores
+
+/**
+ * El nombre de un sector para una persona: «Health Care» → «Salud», con
+ * mayúscula inicial (decisión de Victor, 30 nov). La tabla es la del backend
+ * (`SECTORES`). Uno que no está en ella sale tal cual, sin aviso: es un dato
+ * de la fuente («Banking», de Finnhub), no un código. El dato servido sigue
+ * siendo el de la fuente; esto es solo cómo se escribe.
+ */
+export function nombreDeSector(nombre: string | null | undefined): string | null {
+  if (nombre === null || nombre === undefined || nombre === '') return null
+  return Object.hasOwn(SECTORES, nombre) ? mayusculaInicial(SECTORES[nombre]) : nombre
+}
+
 /** «analisis:03:09:37» → «análisis de las 03:09 UTC». */
 export function etiquetaOrigen(origen: string | null | undefined): string {
   const m = ORIGEN.exec(origen ?? '')

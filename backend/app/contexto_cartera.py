@@ -26,6 +26,7 @@ from app.analysis import fx
 from app.analysis import historial as hist
 from app.analysis.decision import clase_del_simbolo, stop_guardado
 from app.db.models import Instrument, Position
+from app.formato import plural
 from app.snapshots import iso_utc
 
 INDICE_MERCADO = "SPY"
@@ -80,17 +81,61 @@ def agregar_lotes(lotes: list, stops: list[dict] | None = None, clase: str = "ac
     }
 
 
+def lote_abierto_en(lote: Position, ahora: datetime | None) -> bool:
+    """¿Estaba abierto el lote en `ahora` (None: hoy), con lo que la app sabía entonces?
+
+    Comprado ya (`opened_at`), ANOTADO ya (`registrado_en`) y sin cerrar. La
+    fecha de compra la escribe el usuario: sin la de registro, un lote anotado
+    hoy con fecha de hace un mes entraba en la reconstrucción de ayer, cuando la
+    app no sabía nada de él (decisión de Victor, 30 nov). Un lote anotado antes
+    de que existiera la columna (`registrado_en` NULL) no se puede comprobar y
+    entra como hasta ahora, por su fecha de compra; la reconstrucción lo dice
+    (`lotes_sin_registro`). La misma regla para decidir y para la cartera del
+    contexto: antes eran dos copias.
+    """
+    if ahora is None:
+        return lote.closed_at is None
+    if pit.disponible_en(lote.opened_at, ahora) is False or pit.disponible_en(lote.registrado_en, ahora) is False:
+        return False
+    return lote.closed_at is None or pit.disponible_en(lote.closed_at, ahora) is False
+
+
+def _es_reconstruccion(ahora: datetime | None) -> bool:
+    """¿Se reconstruye el pasado? Con el margen de lo que tarda el propio
+    cálculo, para que un análisis en vivo que empezó hace unos segundos no lo
+    parezca."""
+    return ahora is not None and pit.descargado_a_tiempo(datetime.now(timezone.utc), ahora) is False
+
+
+def sin_registro(lotes: list[Position], ahora: datetime | None) -> dict:
+    """Lo que una reconstrucción del pasado no pudo comprobar de estos lotes:
+    cuántos se anotaron antes de que la app guardara cuándo (`registrado_en`
+    NULL), con su aviso. Entran por su fecha de compra, como antes, pero quizá
+    se anotaron después de `ahora` (decisión de Victor, 30 nov: «se tratan como
+    hasta ahora, dicho»). En vivo, nada: lo anotado ya se sabe. Sin la clave,
+    la posición es la de antes (golden master)."""
+    n = sum(1 for lote in lotes if lote.registrado_en is None) if _es_reconstruccion(ahora) else 0
+    if not n:
+        return {}
+    return {
+        "lotes_sin_registro": n,
+        "aviso_registro": (
+            f"{n} {plural(n, 'lote anotado', 'lotes anotados')} antes de que la app guardara cuándo se anota "
+            f"cada uno: {plural(n, 'entra', 'entran')} por su fecha de compra, aunque quizá "
+            f"{plural(n, 'se anotó', 'se anotaron')} después de esta fecha."
+        ),
+    }
+
+
 def lotes_abiertos(session: Session, ahora: datetime | None = None) -> dict[str, list[Position]]:
-    """{símbolo: sus lotes} de lo abierto en `ahora` (por defecto, hoy)."""
+    """{símbolo: sus lotes} de lo abierto en `ahora` (por defecto, hoy), con
+    la regla de `lote_abierto_en`."""
     filas = session.execute(
         select(Position, Instrument.symbol).join(Instrument, Position.instrument_id == Instrument.id)
     ).all()
     por_simbolo: dict[str, list] = {}
     for lote, symbol in filas:
-        if ahora is not None and pit.disponible_en(lote.opened_at, ahora) is False:
-            continue
-        cerrada = lote.closed_at is not None and (ahora is None or pit.disponible_en(lote.closed_at, ahora) is not False)
-        if not cerrada:
+        if lote_abierto_en(lote, ahora):
             por_simbolo.setdefault(symbol, []).append(lote)
     return por_simbolo
 
@@ -109,7 +154,7 @@ def posiciones_para_decidir(session: Session, ahora: datetime | None = None, ser
     """
     from app.routers.portfolio import stop_del_lote
 
-    en_vivo = ahora is None or pit.descargado_a_tiempo(datetime.now(timezone.utc), ahora) is not False
+    en_vivo = not _es_reconstruccion(ahora)
     salida = {}
     for s, l in lotes_abiertos(session, ahora).items():
         clase = clase_del_simbolo(s)
@@ -117,7 +162,7 @@ def posiciones_para_decidir(session: Session, ahora: datetime | None = None, ser
                         for lote in l)
         stops = ([stop_del_lote(service, s, lote.stop, lote.cost_basis, lote.stop_provisional) for lote in l]
                  if service is not None and en_vivo and len(l) > 1 and sin_fijar else None)
-        salida[s] = agregar_lotes(l, stops, clase)
+        salida[s] = {**agregar_lotes(l, stops, clase), **sin_registro(l, ahora)}
     return salida
 
 
@@ -503,18 +548,18 @@ def construir(session: Session, service, *, descargar: bool = False, ahora: date
     ).all()
     agregadas: dict[str, dict] = {}
     for pos, inst in filas:
-        if pit.disponible_en(pos.opened_at, ahora) is False:
-            continue
-        # Cerrada en `ahora`, con la misma regla que `posiciones_para_decidir`.
-        # Antes se filtraba en SQL por `closed_at IS NULL`: en una reconstrucción,
-        # una posición abierta ese día y cerrada después desaparecía del capital
-        # y de los comparables, mientras el mismo análisis la daba por abierta
-        # (revisión de A5).
-        if pos.closed_at is not None and pit.disponible_en(pos.closed_at, ahora) is not False:
+        # Abierta en `ahora`, con la misma regla que `posiciones_para_decidir`
+        # (`lote_abierto_en`). Antes se filtraba en SQL por `closed_at IS NULL`:
+        # en una reconstrucción, una posición abierta ese día y cerrada después
+        # desaparecía del capital y de los comparables, mientras el mismo
+        # análisis la daba por abierta (revisión de A5).
+        if not lote_abierto_en(pos, ahora):
             continue
         a = agregadas.setdefault(inst.symbol, {"symbol": inst.symbol, "nombre": inst.name, "sector": inst.sector,
                                                "industria": inst.industry, "cantidad": 0.0, "coste": 0.0,
-                                               "stops": [], "abierta_desde": pos.opened_at, "instrument": inst})
+                                               "stops": [], "abierta_desde": pos.opened_at, "instrument": inst,
+                                               "lotes": []})
+        a["lotes"].append(pos)
         a["cantidad"] += pos.quantity
         a["coste"] += pos.quantity * pos.cost_basis
         # Como lo lee el Portafolio: en la rejilla y, el provisional, sin fijar.
@@ -527,9 +572,7 @@ def construir(session: Session, service, *, descargar: bool = False, ahora: date
     # consumía (revisión de 2f8d84b).
     cotizaciones = {s: _cotizacion(service, s) for s in agregadas}
     crudas, fallos = _historico_largo(service, list(agregadas) + [INDICE_MERCADO], descargar)
-    # ¿Se reconstruye el pasado? Con el margen de lo que tarda el propio cálculo,
-    # para que un análisis en vivo que empezó hace unos segundos no lo parezca.
-    reconstruccion = pit.descargado_a_tiempo(datetime.now(timezone.utc), ahora) is False
+    reconstruccion = _es_reconstruccion(ahora)
     sin_peso, valoradas = [], []
     monedas = set()
     for a in agregadas.values():
@@ -614,10 +657,12 @@ def construir(session: Session, service, *, descargar: bool = False, ahora: date
             "precio": a["precio"], "precio_estado": a["precio_estado"],
             "stop": max(a["stops"]) if a["stops"] and all(s is not None for s in a["stops"]) else None,
             "abierta_desde": iso_utc(a["abierta_desde"]),
+            **sin_registro(a["lotes"], ahora),
             **({"motivo": f"sin histórico: {fallos.get(a['symbol'])}"} if a["symbol"] not in series else {}),
         }
         for a in valoradas
-    ] + [{"symbol": x["symbol"], "peso": None, "motivo": x["motivo"]} for x in sin_peso]
+    ] + [{"symbol": x["symbol"], "peso": None, "motivo": x["motivo"],
+          **sin_registro(agregadas[x["symbol"]]["lotes"], ahora)} for x in sin_peso]
     return {
         "posiciones": posiciones,
         "series": series,

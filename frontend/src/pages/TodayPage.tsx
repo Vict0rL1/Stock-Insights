@@ -31,7 +31,7 @@ import {
   type Aviso,
   type TesisDeCartera,
 } from '../lib/avisos'
-import { etiqueta } from '../lib/etiquetas'
+import { etiqueta, nombreDeSector } from '../lib/etiquetas'
 import {
   fmtAntiguedad,
   fmtFecha,
@@ -616,7 +616,7 @@ function IdeaCard({
               <span className="text-sm text-slate-500">{signal.context.name}</span>
             </div>
             <div className="text-[11px] text-slate-400">
-              {signal.context.sector_name}
+              {nombreDeSector(signal.context.sector_name)}
             </div>
           </div>
         </div>
@@ -718,7 +718,7 @@ function AvoidList({
                 Technology…»; ítem 2.12). */}
             <span className="text-slate-500">{s.context.name} ·</span>
             <span className="text-xs text-slate-400">
-              {s.context.sector_name} · {s.conviction.resumen}
+              {nombreDeSector(s.context.sector_name)} · {s.conviction.resumen}
             </span>
           </li>
         ))}
@@ -987,7 +987,7 @@ function SignalRow({
                 perdía el orden global (revisión 3). */}
             <span className="ml-1.5 text-[10px] tabular-nums text-slate-400 sm:hidden">#{signal.rank}</span>
             <span className="block truncate text-xs text-slate-400">
-              {signal.context.name ?? signal.context.sector_name ?? '—'}
+              {signal.context.name ?? nombreDeSector(signal.context.sector_name) ?? '—'}
             </span>
           </span>
         </span>
@@ -1092,7 +1092,7 @@ function SignalRow({
             <div>
               <dt className="inline text-slate-400">Sector: </dt>
               <dd className="inline text-slate-700">
-                {signal.context.sector_name ?? '—'}
+                {nombreDeSector(signal.context.sector_name) ?? '—'}
               </dd>
             </div>
             <div>
@@ -1539,7 +1539,7 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
                         : 'text-slate-500 hover:bg-slate-100'
                     }`}
                   >
-                    {s.name}
+                    {nombreDeSector(s.name)}
                   </button>
                 ))}
             </div>

@@ -194,7 +194,13 @@ export function Concentracion({ c }: { c: ConcentracionReal }) {
   )
 }
 
-export function Exposicion({ e, titulo }: { e: ExposicionAgregada; titulo: string }) {
+/** `nombre`: cómo se escribe cada fila. Las de sector llegan como las trae la
+ *  fuente («Health Care») y se escriben en español (decisión de Victor, 30 nov). */
+export function Exposicion({ e, titulo, nombre = (x) => x }: {
+  e: ExposicionAgregada
+  titulo: string
+  nombre?: (etiqueta: string) => string
+}) {
   const max = e.filas[0]?.peso_pct ?? 1
   return (
     <div>
@@ -202,8 +208,8 @@ export function Exposicion({ e, titulo }: { e: ExposicionAgregada; titulo: strin
       <ul className="mt-2 space-y-1.5">
         {e.filas.map((f) => (
           <li key={f.etiqueta} className="flex items-center gap-2">
-            <span className="w-28 shrink-0 truncate text-xs text-slate-600" title={f.etiqueta}>
-              {f.etiqueta}
+            <span className="w-28 shrink-0 truncate text-xs text-slate-600" title={nombre(f.etiqueta)}>
+              {nombre(f.etiqueta)}
             </span>
             <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-slate-100">
               <div

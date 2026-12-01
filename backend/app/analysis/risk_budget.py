@@ -19,6 +19,7 @@ tienes un 12 % en riesgo y todo va en la misma dirección, pierdes un 12 %.
 
 from __future__ import annotations
 from app.analysis.decision import stop_perforado
+from app.etiquetas import nombre_de_sector
 from app.formato import fmt_frente, fmt_pct, plural
 
 # Topes. Convención habitual entre gestores; ajustables y discutibles.
@@ -101,8 +102,11 @@ def presupuesto_de_riesgo(posiciones: list[dict], total_cartera: float | None) -
 
     for grupo, riesgo in sorted(por_grupo.items(), key=lambda kv: -kv[1]):
         if riesgo > HEAT_GRUPO_MAXIMO_PCT:
+            # El grupo es el sector como lo trae la fuente; se escribe en español
+            # (decisión de Victor, 30 nov). «Sin sector» y el de cripto no están
+            # en la tabla y salen tal cual.
             avisos.append(
-                f"«{grupo}» concentra un {fmt_frente(riesgo / 100, HEAT_GRUPO_MAXIMO_PCT / 100, pct=True)} de riesgo. Las posiciones "
+                f"«{nombre_de_sector(grupo)}» concentra un {fmt_frente(riesgo / 100, HEAT_GRUPO_MAXIMO_PCT / 100, pct=True)} de riesgo. Las posiciones "
                 "de un mismo grupo caen juntas, así que cuentan como una sola "
                 f"apuesta grande, no como varias pequeñas (tope sugerido: "
                 f"{fmt_pct(HEAT_GRUPO_MAXIMO_PCT, 0, en_puntos=True)})."

@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from app import datos
 from app import punto_en_el_tiempo as pit
+from app.analisis_empresa import puntos_de_la_tesis
 from app.analysis import expectativas as ev
 from app.etiquetas import etiqueta
 from app.formato import fmt_fecha
@@ -36,7 +37,6 @@ from app.db.models import (
     Expectation,
     Instrument,
     Thesis,
-    ThesisTrigger,
 )
 from app.providers.base import DataNotFoundError
 from app.providers.router import AllProvidersFailedError
@@ -411,9 +411,10 @@ def _reglas_de_tesis(session: Session, symbol: str, trimestres: list[dict], ahor
     for tesis in session.execute(select(Thesis).where(Thesis.instrument_id == inst.id)).scalars():
         if pit.disponible_en(tesis.created_at, ahora) is False:
             continue
-        for t in session.execute(select(ThesisTrigger).where(ThesisTrigger.thesis_id == tesis.id,
-                                                             ThesisTrigger.activo.is_(True))).scalars():
-            if pit.disponible_en(t.created_at, ahora) is not True:
+        # Los que existían en `ahora`: creados ya y sin quitar (un punto quitado
+        # después seguía siendo la regla de entonces; decisión de Victor, 30 nov).
+        for t in puntos_de_la_tesis(session, tesis.id, ahora):
+            if not t.activo:
                 continue
             cfg = t.config or {}
             if t.kind != "metrica" or cfg.get("metrica") not in METRICAS_TESIS_TRIMESTRALES or cfg.get("op") not in INVERSO:
@@ -560,9 +561,9 @@ def evaluar(session: Session, evento: CatalystEvent, ahora: datetime | None = No
         for tesis in session.execute(select(Thesis).where(Thesis.instrument_id == inst.id)).scalars():
             if not _sabido(tesis.created_at, ahora):
                 continue
+            # Los de entonces, incluidos los que se quitaron después; hoy, los no quitados.
             disparadores += [{"id": t.id, "descripcion": t.descripcion, "tesis_id": tesis.id}
-                             for t in session.execute(select(ThesisTrigger).where(ThesisTrigger.thesis_id == tesis.id)).scalars()
-                             if _sabido(t.created_at, ahora)]
+                             for t in puntos_de_la_tesis(session, tesis.id, ahora)]
     return ev.evaluar_evento(
         serializar_evento(evento),
         [serializar_expectativa(x) for x in _expectativas(session, evento.id) if _sabido(x.registrado_en, ahora)],

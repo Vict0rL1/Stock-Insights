@@ -244,7 +244,10 @@ def test_el_analisis_de_empresa_dice_cuanto_riesgo_aporta_o_aportaria(session_fa
         inst = Instrument(symbol="KO", currency="USD")
         s.add(inst)
         s.commit()
-        s.add(Position(instrument_id=inst.id, quantity=10, cost_basis=50.0, opened_at=ahora - timedelta(days=90)))
+        # Anotada el día de su compra: con el reloj real quedaba anotada después
+        # de `ahora` y el análisis no la vería (decisión de Victor, 30 nov).
+        s.add(Position(instrument_id=inst.id, quantity=10, cost_basis=50.0, opened_at=ahora - timedelta(days=90),
+                       registrado_en=ahora - timedelta(days=90)))
         s.commit()
         fuera = analizar_y_congelar("AAPL", servicio, s, ahora=ahora, con_pares=False)["analisis"]["riesgo"]
         dentro = analizar_y_congelar("KO", servicio, s, ahora=ahora, con_pares=False)["analisis"]["riesgo"]

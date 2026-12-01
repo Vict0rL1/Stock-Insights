@@ -92,7 +92,9 @@ que llegue antes:
 - el resumen que entra en un análisis a una fecha (`resumen_para_analisis`) solo lee
   las expectativas, los resultados y los puntos de la tesis registrados entonces
   (`evaluar(..., ahora)`); un punto de la tesis añadido después tampoco fija una
-  expectativa de «reglas» antes de existir.
+  expectativa de «reglas» antes de existir, y uno quitado después sigue contando
+  hasta que se quitó (`analisis_empresa.puntos_de_la_tesis`, migración 0013; decisión
+  de Victor, 30 nov). Sin `ahora`, la lectura de hoy, solo los no quitados.
 
 ## Resultados reales
 

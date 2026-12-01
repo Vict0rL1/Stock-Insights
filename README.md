@@ -134,7 +134,7 @@ vez que arranca, y el backend la hace también antes de aplicar cualquier migrac
 (venga de `start.sh`, de un script o de un `alembic upgrade` a mano). Si la copia falla, no
 se migra. Para copiar a mano: `cd backend && .venv/bin/python -m app.db.copia`.
 
-Las migraciones son 0001–0011 y ninguna borra datos. Si encuentra posiciones imposibles (cantidad ≤ 0 o
+Las migraciones son 0001–0013 y ninguna borra datos. Si encuentra posiciones imposibles (cantidad ≤ 0 o
 coste negativo) se niega a seguir y dice cuáles: corrígelas y vuelve a
 arrancar. Para mirar o mover versiones a mano: `cd backend && alembic current`.
 
@@ -444,6 +444,17 @@ niveles concretos y de dónde sale la puntuación.
 | **NASDAQ — grandes cotizadas** | 310 | Las mayores del NASDAQ por bolsa y tamaño. **No se presenta como el índice Nasdaq-100**: no hay fuente pública de su composición que se pueda automatizar, y afirmar que lo es sería atribuirle una precisión que el dato no tiene. |
 | **Cripto — grandes por capitalización** | 20 | **Sin estados financieros no hay valor ni calidad: la puntuación es momentum y nada más.** La app lo avisa en pantalla antes de enseñar ninguna idea, y el motor de convicción penaliza sola una idea sostenida por un factor único. Lista curada por capitalización y liquidez — no viene de un índice publicado, a diferencia de los mercados de acciones. |
 | **Canadá — cotizadas en EE. UU.** | 44 | Grandes canadienses con cotización en NYSE/NASDAQ. **Se usan sus tickers estadounidenses a propósito**: esas empresas presentan formulario 40-F ante la SEC, así que tienen los mismos datos que una estadounidense. Con los tickers de Toronto habría que bajar a yfinance, que el proyecto solo admite como respaldo. |
+
+**Los sectores, en español** (decisión de Victor, 30 nov). Los universos traen el nombre GICS
+en inglés («Health Care», «Information Technology») y así se guarda, se sirve (`sector_name`,
+`sectors[].key` y `name`, `sector` de cada posición) y se agrupa; la pantalla y los textos que
+escribe el backend (los recortes del tamaño, el riesgo abierto por grupo, la nota de la
+exposición, los avisos del Multifactor) lo escriben con los términos de `docs/GLOSARIO.md`
+(«Salud», «Tecnología de la información»), con una sola tabla, `SECTORES` en
+`backend/app/etiquetas.py`: la misma que ya traducía el desglose de los ETF y que ahora rotula
+los sectores SPDR del tablero de mercado (`/api/market/sectors`, que tenía su propia traducción
+con «Utilities» en inglés). Un sector que no está en la tabla —la industria que da Finnhub en el
+perfil de una posición, como «Banking»— sale como lo trae la fuente.
 
 **Qué queda fuera, y por qué.** Los universos cubren empresas con cotización en
 NYSE o NASDAQ. Una canadiense que solo cotice en Toronto — Aritzia (ATZ.TO), por
@@ -1168,6 +1179,18 @@ confirmado, el que había (`umbral_sin_unidad`) y cuándo (`unidad_confirmada_en
 salida era quitarlo y crearlo de nuevo, y el nuevo nacía hoy: las reconstrucciones del pasado,
 que solo cuentan los puntos que ya existían, dejaban de verlo. A un punto sin esa duda responde
 409. La nota de la tesis solo dice «no se ha cruzado» de los puntos que sí se comprobaron.
+
+**Quitar un punto deja rastro** (decisión de Victor, 30 nov; migración 0013). `DELETE
+/api/theses/triggers/{id}` ya no borra la fila: la marca con la fecha de la baja
+(`thesis_triggers.borrado_en`). Desde ese momento no se vigila en ningún sitio (Vigilancia, la
+ficha de hoy, el registro de decisiones, las expectativas de hoy), pero el análisis de una
+fecha anterior lo sigue viendo, porque entonces existía: antes la reconstrucción del 12 de una
+tesis que vigilaba «demanda» salía sin ese punto. Todo el que lee los puntos pasa por
+`analisis_empresa.puntos_de_la_tesis` (con `punto_en_el_tiempo.existia_en`); un punto ya
+quitado responde 404 a quitarlo otra vez y a confirmar su unidad. Borrar una tesis quita sus
+puntos con la misma fecha: antes se quedaban huérfanos y vigentes, y como SQLite reutiliza el
+id de la última fila borrada, la tesis siguiente los heredaba en Vigilancia. Los puntos
+borrados antes de la 0013 no se pueden recuperar.
 
 **El ROIC lleva su impuesto supuesto dicho** (M16): se calcula con un 21 % fijo
 (`fundamentals.ROIC_TAX_RATE`), no con el tipo efectivo de la empresa, y un punto de ROIC
@@ -2739,7 +2762,23 @@ van marcados.
 Migraciones nuevas: **0007** (eventos, expectativas inmutables, resultados reales),
 **0008** (efectivo anotado) y **0009** (vacía la moneda «GBP» que el código anterior
 guardaba por los peniques «GBp» de Londres; se vuelve a aprender del proveedor). Se
-aplican solas al arrancar, como las anteriores.
+aplican solas al arrancar, como las anteriores. Después, **0010** (lo que ya avisó la
+vigilancia por correo), **0011** (stop provisional) y, con la decisión 20 de Victor (30 nov),
+dos que guardan qué sabía la app y cuándo: **0012** (`positions.registrado_en`, cuándo se
+anotó cada lote) y **0013** (`thesis_triggers.borrado_en`, el rastro de un punto de tesis
+quitado). Las dos son una columna nueva vacía y no tocan ninguna fila; solo se deshacen si
+no hay nada que perder (ningún lote con fecha de registro, ningún punto quitado).
+
+**Qué lotes había, y cuándo los sabía la app** (decisión de Victor, 30 nov). `opened_at` es la
+fecha de compra que escribes, y puede ser de hace un mes; `registrado_en` la pone la app al
+anotar el lote. Una reconstrucción del pasado (un análisis con `ahora` anterior, el contexto de
+cartera de esa fecha) solo cuenta los lotes comprados **y anotados** entonces
+(`contexto_cartera.lote_abierto_en`, la misma regla para decidir y para la cartera): un lote
+anotado hoy con fecha atrasada no estaba en la reconstrucción de ayer. Los lotes anotados antes
+de la 0012 no tienen fecha de registro (NULL, no se inventa): entran como hasta ahora, por su
+fecha de compra, y la reconstrucción lo dice en la posición (`lotes_sin_registro`, con su
+`aviso_registro`). En vivo nada cambia. La curva de evolución de la cartera sigue usando la
+fecha de compra: mide lo que valían tus posiciones, no lo que sabía la app.
 
 ## Estado
 
