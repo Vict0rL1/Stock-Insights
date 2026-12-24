@@ -306,7 +306,7 @@ def test_la_geografia_se_declara_como_domicilio_y_no_como_exposicion(client):
     c, _ = client()
     r = c.get("/api/portfolio/riesgo").json()
     assert "DOMICILIO" in r["nota_geografia"]
-    assert r["exposicion"]["geografia"]["filas"][0]["etiqueta"] == "US"
+    assert r["exposicion"]["geografia"]["filas"][0]["etiqueta"] == "Estados Unidos"
 
 
 def test_varios_lotes_del_mismo_simbolo_son_una_posicion(client, session_factory):

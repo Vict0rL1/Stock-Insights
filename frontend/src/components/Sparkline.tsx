@@ -204,6 +204,12 @@ export function Histograma({
   )
 }
 
+/** Si la curva acaba por encima de lo invertido: el color de su línea y de su leyenda. */
+export function carteraEnGanancia(puntos: { valor: number; invertido: number }[]): boolean {
+  const ultimo = puntos[puntos.length - 1]
+  return ultimo !== undefined && ultimo.valor >= ultimo.invertido
+}
+
 /** La curva de valor de la cartera contra lo invertido.
  *
  *  Dos líneas y no una: una curva de valor sola no dice si vas ganando. La
@@ -238,8 +244,7 @@ export function CurvaDeCartera({
       .map((p, i) => `${i === 0 ? 'M' : 'L'}${coord(i * dx)},${coord(y(p[campo]))}`)
       .join(' ')
 
-  const ultimo = puntos[puntos.length - 1]
-  const gana = ultimo.valor >= ultimo.invertido
+  const gana = carteraEnGanancia(puntos)
   const indiceDe = (f: string) => puntos.findIndex((p) => p.fecha >= f)
 
   return (

@@ -247,13 +247,16 @@ def numero_efectivo_de_apuestas(corr: list[list[float]]) -> dict:
         return {"disponible": False, "nota": "La matriz no tiene varianza que repartir."}
 
     pesos = autovalores / total
-    efectivo = 1.0 / float((pesos**2).sum())
+    # Redondeado una vez y para los dos: la frase lo escribía desde el valor entero
+    # y el recuadro desde el servido, y con 3,449 se leía «3,5» arriba y «se
+    # comportan como 3,4 apuestas» debajo (datos reales, 24 dic).
+    efectivo = round(1.0 / float((pesos**2).sum()), 2)
     primera = float(pesos[0])
 
     return {
         "disponible": True,
         "posiciones": n,
-        "apuestas_efectivas": round(efectivo, 2),
+        "apuestas_efectivas": efectivo,
         "primera_componente_pct": round(primera * 100, 1),
         "autovalores_pct": [round(float(p) * 100, 1) for p in pesos[: min(n, 5)]],
         "nota": (
@@ -271,7 +274,8 @@ def numero_efectivo_de_apuestas(corr: list[list[float]]) -> dict:
     }
 
 
-def look_through_etf(posiciones: list[dict], holdings: dict[str, list[dict]]) -> dict:
+def look_through_etf(posiciones: list[dict], holdings: dict[str, list[dict]],
+                     sin_mirar: list[str] | None = None) -> dict:
     """Tu exposición REAL a cada empresa: la directa más la que llevas dentro.
 
     Si tienes AAPL y también un ETF del S&P 500, tu exposición a Apple no es la
@@ -355,7 +359,12 @@ def look_through_etf(posiciones: list[dict], holdings: dict[str, list[dict]]) ->
             "así que esto ve la punta: lo que encuentra es real, lo que no sale "
             "puede existir igual."
             if etfs_vistos
-            else "No hay ETFs en la cartera, o no se pudo leer su composición."
+            else (
+                f"Falta por mirar si {', '.join(sin_mirar)} {plural(len(sin_mirar), 'es un fondo', 'son fondos')} y qué "
+                f"{plural(len(sin_mirar), 'lleva', 'llevan')} dentro: «Descargar histórico completo» lo pide."
+                if sin_mirar
+                else "Ninguna de tus posiciones es un ETF con composición publicada."
+            )
         ),
     }
 
@@ -895,8 +904,10 @@ def clusters_de_riesgo(
 
     from app.analysis.sizing import agrupar_por_correlacion
 
-    for i, miembros in enumerate(agrupar_por_correlacion(list(por_symbol), parejas, UMBRAL_CLUSTER_CORRELACION)):
-        grupo("correlacion", f"Se mueven juntas #{i + 1}", miembros,
+    # Sin número: «#3» era la posición en una lista que cuenta también los grupos de
+    # una sola empresa, que no se enseñan. Los miembros van al lado.
+    for miembros in agrupar_por_correlacion(list(por_symbol), parejas, UMBRAL_CLUSTER_CORRELACION):
+        grupo("correlacion", "Se mueven juntas", miembros,
               f"correlación ≥ {fmt_num(UMBRAL_CLUSTER_CORRELACION, 2, ceros=False)} con al menos otra del grupo")
     altas = [x["symbol"] for x in medidas if (x.get("beta_mercado") or 0) >= UMBRAL_BETA_ALTA]
     grupo("beta", "Muy sensibles al mercado", altas, f"beta frente al índice ≥ {fmt_num(UMBRAL_BETA_ALTA, 2, ceros=False)}")

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { CompanyLogo } from '../CompanyLogo'
 import { BloqueDatos } from '../EstadoDato'
-import { CurvaDeCartera, Sparkline } from '../Sparkline'
+import { carteraEnGanancia, CurvaDeCartera, Sparkline } from '../Sparkline'
 import { MarcoTabla } from '../MarcoTabla'
 import { api } from '../../api/client'
 import type { DivisasDeCartera, HistorialDeCartera, Portfolio, PortfolioPosition } from '../../api/types'
@@ -197,7 +197,9 @@ function Recorrido({ d, conCodigo = false }: { d: HistorialDeCartera; conCodigo?
       </div>
       <div className="mt-1 flex flex-wrap gap-x-4 text-[10px] text-slate-400">
         <span className="flex items-center gap-1">
-          <span className="inline-block h-0.5 w-4 bg-emerald-500" /> valor
+          {/* Del color de la línea: con la cartera en pérdidas, la leyenda verde
+              describía una línea roja. */}
+          <span className={`inline-block h-0.5 w-4 ${carteraEnGanancia(d.puntos ?? []) ? 'bg-emerald-500' : 'bg-red-500'}`} /> valor
         </span>
         <span className="flex items-center gap-1">
           <span className="inline-block h-0.5 w-4 bg-slate-400" /> invertido
@@ -626,7 +628,9 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
                                     <Sparkline valores={p.spark} width={64} height={20} />
                                   </td>
                                   <td className="px-2 py-1.5 text-xs text-slate-500">{nombreDeSector(p.sector)}</td>
-                                  <td className="px-2 py-1.5 tabular-nums">{fmtNum(p.quantity, 0)}</td>
+                                  <td className="px-2 py-1.5 tabular-nums">{/* Con sus decimales: 0,05 bitcoins se leían «0» y 1,5 acciones, «2». */}
+                                    {fmtNum(p.quantity, 8, { ceros: false })}
+                                  </td>
                                   <td className="px-2 py-1.5 tabular-nums">{fmtPrecio(p.cost_basis, monedaDe(p.currency))}</td>
                                   <td className="px-2 py-1.5 tabular-nums">
                                     {fmtPrecio(p.price, monedaDe(p.currency))}
