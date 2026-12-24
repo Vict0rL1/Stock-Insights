@@ -18,7 +18,7 @@ código nuevo, comentarios, mensajes de error, textos de UI, docs y commits.
 - Para matar servidores de desarrollo, por PID y excluyendo la propia shell
   (`$$`): un `pkill -f` con un patrón amplio mata la shell que lo ejecuta.
 
-## Principios (completos en README, «Principios de diseño»)
+## Principios (en el README, «Principios de diseño»)
 
 - **Ausente ≠ cero.** Un dato que falta viaja como `None` y se dice; nunca se
   rellena con 0, con un supuesto no declarado ni con `x or valor` (un 0,0 real es
@@ -52,6 +52,10 @@ código nuevo, comentarios, mensajes de error, textos de UI, docs y commits.
   descarga durante el propio cálculo, `descargado_a_tiempo`).
   No comparar fechas a mano. Un dato fechado por día el mismo día de una
   decisión con hora no está disponible salvo prueba (`obtenido_en`).
+- **Escala por acción:** el histórico de precios viene reescrito con cada desdoblamiento; lo
+  guardado por acción (coste, stop, alerta, precio congelado) y el BPA y las acciones de EDGAR, no.
+  Se llevan a la escala de hoy AL LEERLOS con `app/desdoblamientos.py`, sin reescribir nada. No
+  cruzar un precio con una cifra por acción sin pasar por ahí.
 - **El motor de decisión** es una lista de reglas con prioridad; su traza
   (`reglas`, `cambiaria`) ES la explicación. No crear sistemas de explicación
   paralelos. El tamaño se decide en `analysis/sizing.py`, no en `decision.py`.
@@ -79,7 +83,7 @@ cd frontend && npx tsc -b && npm run lint && npm test && npm run build  # tipos,
 
 `tsc -b`, nunca `tsc --noEmit`: el tsconfig raíz solo tiene referencias y `--noEmit` no comprueba
 nada. Golden master: `python -m tests.golden.generar --escribir` solo con visto bueno de Victor.
-Capturas: `cd frontend && npm run capturas -- <salida>`.
+Capturas: `cd frontend && npm run capturas -- <salida>` (con un Chromium ya instalado, `CHROMIUM=<ruta>`).
 
 Dobles de prueba: `session_factory` (SQLite en memoria) y
 `tests/fakes_empresa.py` (`ServicioFalso`, `periodo`, `trimestre`, `barras`).
@@ -91,10 +95,10 @@ inyectado, nunca con datos del usuario.
 
 ## Documentación
 
-`HANDOFF.md` (de dónde viene el repo), `docs/FIX_PLAN.md` y `docs/PROGRESS.md` (plan en curso),
-`docs/DECISION_REPLAY.md`, `docs/EXPECTATION_TRACKING.md`,
-`docs/PORTFOLIO_RISK.md`, `docs/RC1_CHECKLIST.md` y el README. Los documentos anteriores al
-2026-10-09 citan identificadores de commit del repositorio viejo: `docs/EQUIVALENCIAS_COMMITS.md`
-da el de aquí. Si un cambio
-altera una regla, un umbral o un contrato de la API, actualizar el documento
-que lo describe en el mismo commit.
+Un documento por tema, sin duplicar: el README es la puerta (arrancar, pantallas, principios y el
+índice), `docs/*.md` explica cómo funciona cada parte, `TODO.md` lo que falta y los límites, y
+`docs/HISTORIAL.md` qué se hizo y por qué. Los comentarios del código citan ese historial («ítem
+1.7», «revisión 14», «A7», «decisión de Victor, 30 nov»): al cerrar un trabajo, su entrada va ahí.
+Un plan o un informe que ya se cumplió no se guarda como documento: lo que siga valiendo pasa al
+documento de su tema, lo demás queda en git. Si un cambio altera una regla, un umbral o un contrato
+de la API, se actualiza el documento que lo describe en el mismo commit.

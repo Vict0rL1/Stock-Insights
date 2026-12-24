@@ -1,145 +1,63 @@
-# TODO — estado tras completar las cinco fases
+# Lo que falta
 
-> **Release Candidate 1**: la clasificación P0-P3 de estos puntos, y de los
-> fallos que la auditoría encontró fuera de esta lista, está en
-> `docs/RELEASE_CANDIDATE_AUDIT.md`. Lo que falta para el RC1 y lo que solo se
-> puede verificar a mano está en `docs/RC1_CHECKLIST.md`.
+Lo hecho y su porqué está en `docs/HISTORIAL.md`; cómo funciona cada cosa, en `docs/`.
 
-## ⚠️ Lo primero: verificar con datos reales
+## Solo lo puedes hacer tú
 
-Nada de esto se ha podido probar contra las APIs reales (el entorno donde se
-programó bloquea la salida a internet financiero). Antes de confiar en un
-número:
+Hace falta tu ordenador, tus claves o tu criterio.
 
-- [ ] Correr con tus keys y **contrastar 2-3 tickers contra tu broker**:
-      precio, P/E, márgenes, deuda neta.
-- [ ] Verificar que los estados financieros de EDGAR cuadran con el último
-      10-K de una empresa que conozcas bien. El parser XBRL elige la primera
-      etiqueta con datos anuales; empresas con contabilidad atípica pueden
-      mapear mal alguna partida.
-- [ ] Comprobar el DCF a mano una vez (los tests lo verifican, pero conviene
-      que veas el número salir en pantalla y te cuadre).
+- [ ] **Pasar `./start.sh validar` con tus claves** y mirar cada FAIL y cada UNKNOWN. Yahoo ya se
+      contrastó con datos reales (24 dic 2026: cotización, histórico, múltiplos, opciones, ETF,
+      desdoblamientos y tipos de cambio); **EDGAR, FRED, Finnhub y Twelve Data, no**: se
+      programaron sin acceso a ellas.
+- [ ] **Contrastar dos o tres empresas con tu bróker y con su último 10-K**: precio, PER, márgenes,
+      deuda neta, caja, capex y acciones en circulación. En los trimestres, el flujo operativo del
+      2.º y el 3.º (se deriva de acumulados) y el 4.º (año menos nueve meses).
+- [ ] **Volver a ejecutar el backtest de reglas**
+      (`cd backend && .venv/bin/python scripts/run_rule_backtest.py --n 110`). Hasta entonces las
+      reglas salen «sin calibrar»: los guardados antes del 30 nov medían otra cosa.
+- [ ] **Activar los avisos por correo** (`CORREO_*` en `.env`, `./start.sh vigilancia instalar` y
+      `probar`) y ver llegar el correo y el globo de escritorio, que aquí no se han podido ver.
+- [ ] **Anotar tu efectivo** en Mi cartera: sin él, el coste de oportunidad no puede concluir.
+- [ ] **Grabar respuestas reales** para los tests de contrato
+      (`scripts/validar_con_datos_reales.py --grabar`); mientras no las haya, se saltan.
 
-## Limitaciones conocidas
+## Límites que conviene conocer
 
-### Datos
-- [ ] **Sin intradía (1D/5D).** Los rangos van de 1M a 10A con barras diarias
-      o semanales. Añadirlo cuesta créditos de Twelve Data.
-- [ ] **EDGAR solo cubre empresas registradas en la SEC.** Una acción europea
-      o canadiense sin ADR no tendrá estados financieros ni filings.
-- [ ] **Composición de ETFs limitada a ~10 holdings** (única fuente gratuita).
-      El solapamiento calculado es una cota inferior; la UI lo advierte pero
-      conviene tenerlo presente al decidir.
-- [ ] **yfinance no distingue "símbolo inexistente" de "red caída"**: puede
-      mostrarse un 404 cuando en realidad falló la red. *Mitigado en el RC1*:
-      el router ya no corta la cadena cuando UNA fuente dice «no existe» —
-      solo si lo dicen todas—, y si una lo dice y otra está caída se trata como
-      fallo, no como inexistencia. Queda abierto cuando yfinance es la única
-      fuente que queda.
-- [ ] **Sin datos de propiedad institucional (13F).** EDGAR los publica pero
-      requiere parsear otro formato; hoy solo se listan los Forms 3/4/5 con
-      enlace, sin desglose de importes por transacción.
+### De los datos
+- **EDGAR solo cubre a quien presenta cuentas en la SEC.** Una empresa europea o canadiense sin
+  cotización en EE. UU. no tiene estados financieros ni documentos.
+- **De cada ETF solo se conocen los ~10 mayores valores.** El solapamiento es una cota inferior.
+- **Sin intradía.** Barras diarias o semanales, de un mes a diez años.
+- **Los céntimos no se convierten** (peniques de Londres, agorot, centavos de Sudáfrica): esas
+  posiciones quedan fuera de los totales, y se dice.
+- **Sin propiedad institucional (13F).** De los directivos se listan los formularios, sin importes.
 
-### Análisis
-- [ ] **Altman Z no aplica a bancos ni financieras.** Se avisa en la UI, pero
-      la app no lo bloquea: no interpretes el número en esos casos.
-- [ ] **ROIC usa una tasa impositiva fija del 21 %** (visible en la UI). Para
-      empresas con tasa efectiva muy distinta, el ROIC quedará sesgado.
-- [ ] **La beta se calcula siempre contra SPY.** Para una acción canadiense o
-      europea, ese benchmark no es el adecuado.
-- [ ] **SMA/RSI en rangos 5A/10A se calculan sobre barras semanales**, como
-      en las plataformas de charting. Documentado, pero revisa si prefieres
-      SMA diarias siempre.
-- [ ] **El registro de aciertos solo evalúa dirección y magnitud del error.**
-      Con pocas observaciones el azar domina — el propio resumen lo dice, pero
-      no calcula significancia estadística.
+### Del análisis
+- **El ROIC usa un impuesto fijo del 21 %** (visible en pantalla).
+- **La beta se mide siempre contra el SPY**, también la de una empresa canadiense o europea.
+- **Los múltiplos históricos usan beneficio y patrimonio anuales**, así que la serie va a
+  escalones: sirve para situar el percentil, no para compararla con un terminal profesional.
+- **Sin desglose por segmento ni por cliente**: la SEC no lo da estructurado.
+- **Los riesgos del informe salen de las cifras.** Competencia, regulación o gestión no; los que
+  declara la empresa en sus reportes sí se extraen, con su cita, en Análisis de reportes.
+- **El registro de aciertos no calcula significación.** Con pocas observaciones manda el azar.
 
-### Motor de señales
-- [ ] **El backtest tendrá pocas observaciones.** Con fundamentales anuales de
-      EDGAR, 8 empresas y 6 años salen ~150 observaciones repartidas en 5
-      rangos. Es probable que ningún rango llegue a las 30 necesarias y el
-      modelo siga sin calibrar. **Esto es correcto, no un fallo**: significa
-      que no hay evidencia suficiente para publicar probabilidades. Para
-      calibrarlo de verdad hacen falta 30-50 empresas y 10+ años.
-- [ ] **Universo pequeño = z-scores inestables.** Con 8 empresas, añadir o
-      quitar una cambia todas las puntuaciones. Es una comparación relativa,
-      no una medida absoluta.
-- [ ] **Sin ajuste por sector.** Comparar el P/E de un banco con el de una
-      tecnológica penaliza injustamente a la segunda. Lo correcto es puntuar
-      dentro de cada sector; requiere universos más grandes.
-- [ ] **El factor de sentimiento no está validado.** Entra en la señal en vivo
-      (10 % del peso) pero se excluye del backtest por falta de histórico, así
-      que su tasa de acierto es desconocida.
-- [x] ~~**Sin costes de transacción ni deslizamiento** en el backtest.~~
-      Hecho desde `8301e07` (comisión, horquilla, deslizamiento y divisa,
-      desagregados) y el TODO no se había actualizado. En el RC1 se añade el
-      coste TOTAL pagado a la comparación con los baselines.
-- [ ] **Sesgo de supervivencia**: el universo lo eliges tú hoy, con empresas
-      que existen hoy. Un backtest riguroso incluiría las que quebraron.
-
-### Informe de analista
-- [ ] **Los múltiplos históricos usan EPS y patrimonio ANUALES**, no TTM
-      trimestral: la serie de P/E es escalonada (salta al publicarse cada
-      10-K) en vez de suave. Suficiente para situar el percentil, no para
-      comparar con un terminal profesional.
-- [ ] **Sin desglose por segmento ni concentración de clientes**: EDGAR no lo
-      expone estructurado en companyfacts. Para eso hay que leer el 10-K.
-- [ ] **Riesgos solo cuantitativos.** Los umbrales detectan apalancamiento,
-      cobertura, compresión de márgenes y valoración exigente. Competencia,
-      regulación, calidad de la gestión o riesgo de disrupción no salen de las
-      cifras — la UI lo dice, pero no lo suple.
-- [ ] **Catalizadores limitados a lo que hay en los datos**: próximos
-      resultados, filings recientes y eventos de noticias clasificados. No
-      cubre vencimientos de patentes, litigios en curso ni días del inversor.
-- [ ] El DCF precargado acota el crecimiento al 15 % y usa WACC fijos por
-      escenario (9/10/12 %). Es un punto de partida, no una valoración
-      afinada: edítalo en la pestaña Valoración.
-
-### Producto
-- [x] ~~**Las alertas no notifican**: se evalúan cuando abres la pestaña.~~
-      Hecho: la evaluación salió del handler a `app/analysis/alertas.py`, y
-      `backend/scripts/revisar_alertas.py` la corre desde el cron (línea de
-      ejemplo en el README y en el docstring del propio guion). Avisa al
-      escritorio con `notify-send`/`osascript`/PowerShell y **siempre** imprime
-      por salida estándar, que es donde el aviso sobrevive aunque el escritorio
-      falle. Una alerta salta una vez y el sello se pone ANTES de notificar.
-      La pestaña dice si alguien está vigilando de verdad y desde cuándo, en vez
-      de afirmarlo o negarlo a ciegas.
-      **Pendiente de verificar en una máquina con escritorio**: aquí no hay
-      sesión gráfica, así que el globo de notificación no se ha visto aparecer.
-      Probado sí está lo demás — que el fallo del notificador no tumba la
-      pasada y que dice el motivo exacto.
-- [x] ~~**Las fechas de `positions` y `watchlist_items` se sirven sin zona.**~~
-      Hecho en el RC1 (`6eab884`).
-- [ ] **Una sola watchlist** ("Principal"). El esquema soporta varias.
-- [x] ~~**Sin divisas.**~~ Hecho. Todo se convierte a USD antes de sumar, con
-      tipos de FRED (gratis, 24 h de caché, una serie por divisa presente). Lo
-      que no se puede convertir queda FUERA del total y se nombra en pantalla.
-      **Pendiente de verificar con datos reales**: la dirección de cada serie de
-      FRED está escrita a mano con su título al lado y un test la comprueba,
-      pero nadie la ha contrastado contra un tipo real. Mira una vez que
-      1 USD ≈ 1,3-1,4 CAD y no ≈ 0,7.
-- [x] ~~**Sin historial de precios de la cartera.**~~ Hecho:
-      `GET /api/portfolio/historial` reconstruye el valor día a día desde la
-      primera compra, con la línea de lo invertido al lado y las ventas
-      marcadas. El rendimiento y la peor caída salen de un índice encadenado,
-      inmune a compras y ventas — sobre el valor bruto, vender contaba como
-      caída.
+### Del motor
+- **Las reglas son razonables, no están demostradas** hasta que el backtest diga algo.
+- **Sesgo de supervivencia**: el universo son empresas que existen hoy.
+- **El sentimiento no está validado.** Solo entra en Señales, si marcas la casilla; nunca en la
+  lista del día ni en el backtest.
 
 ## Mejoras pendientes
 
-- [x] ~~Limpieza periódica de `api_cache` y `api_call_log`.~~ Hecho en el RC1:
-      al arrancar y en cada pasada del cron. No borra lo recién caducado, que
-      es lo que sostiene el rescate de dato viejo.
-- [x] ~~Alembic.~~ Hecho en el RC1: migraciones 0001-0006, la app migra sola
-      al arrancar y no arranca si no puede. Ver `docs/RC1_CHECKLIST.md`.
-- [ ] WebSocket de Finnhub para cotizaciones en vivo sin gastar llamadas REST
-      (lo incluye el tier gratuito).
-- [x] ~~Paneles RSI/MACD como subgráficos bajo el precio.~~ Hecho, en panes de
-      lightweight-charts. El RSI con escala FIJA 0-100 y sus bandas 70/30; el
-      MACD con el histograma en verde/rojo según el signo.
-- [ ] Editar tesis existentes (hoy se crean y se borran).
-- [ ] Exportar el portafolio y las tesis a CSV/Markdown.
-- [ ] Detección de eventos en noticias (resultados, guidance, ratings) —
-      quedó fuera de la Fase 3 por coste de API.
-- [x] Arranque en una sola terminal (`./start.sh`).
+- [ ] Editar una tesis, y escribirla al anotar la compra (la API ya la admite).
+- [ ] Varias listas de seguimiento, con notas.
+- [ ] Exportar la cartera y las tesis.
+- [ ] Una vista de qué ha cambiado en todas tus posiciones a la vez.
+- [ ] Anotar a mano lo que esperas de unos resultados (la API ya lo admite).
+- [ ] Guardar tus propios filtros del screener.
+- [ ] Cotizaciones en directo por WebSocket de Finnhub.
+- [ ] Revisar la accesibilidad con una herramienta (axe) en cada pantalla.
+- [ ] Partir los ficheros más grandes (`routers/signals.py`, `routers/portfolio.py`,
+      `TodayPage.tsx`) sin cambiar su comportamiento, y tipos comprobados en el backend.
