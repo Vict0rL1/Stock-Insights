@@ -44,5 +44,7 @@ class ServicioPantallas(ServicioFalso):
         if tipo in ("price_history", "price_history_long"):
             r = {**r, "interval": kw.get("interval", "1day"), "symbol": symbol,
                  "bars": [{**b, "open": b["close"] * 0.998, "high": b["close"] * 1.006, "low": b["close"] * 0.992,
+                           # Como el proveedor de verdad: el cierre sin restar dividendos, aparte.
+                           "close_sin_dividendos": b["close"],
                            "volume": 1e6 * (1 + (i % 7) / 10)} for i, b in enumerate(r["bars"])]}
         return r

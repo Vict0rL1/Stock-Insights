@@ -639,6 +639,32 @@ def cimientos(periodos: list[dict]) -> dict:
     }
 
 
+def sin_activo_corriente(periodos: list[dict]) -> bool:
+    """Si el último balance no separa el activo corriente del que no lo es, que es
+    como presentan el suyo los bancos y las aseguradoras."""
+    return bool(periodos) and periodos[-1].get("current_assets") is None
+
+
+def aviso_de_financiera(periodos: list[dict], financiera: bool | None) -> str | None:
+    """El aviso que acompaña al rango del DCF de un banco o una aseguradora, o None.
+
+    Su flujo operativo mueve préstamos, depósitos y reservas, no caja libre: Capital
+    One salía «379 – 1.270» con el precio en 170,83, tan seguro como cualquier otro,
+    mientras su informe decía que el Altman Z no aplica a financieras (revisión del
+    24 dic). Solo avisa: no bloquea ni cambia el cálculo.
+
+    No basta con el sector (`health.es_financiera`): Visa, Mastercard y S&P Global
+    también lo son, Yahoo pone a Capital One en la misma industria que Visa y su DCF
+    sí tiene sentido. Lo que las separa es el balance (`sin_activo_corriente`)."""
+    if not financiera or not sin_activo_corriente(periodos):
+        return None
+    return (
+        "Es una financiera (banco, aseguradora o de crédito): su flujo de caja operativo mueve préstamos, "
+        "depósitos, provisiones y reservas, así que restarle el capex no da caja libre. Este rango sale del "
+        "mismo cálculo que el de una industrial y aquí no mide lo que vale la empresa; el DCF inverso, tampoco."
+    )
+
+
 def escenarios_por_defecto(crecimiento: dict, base_fcf: float | None = None) -> dict[str, dict]:
     """Propone bajista/base/alcista desde el crecimiento histórico real.
 

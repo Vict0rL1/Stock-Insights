@@ -63,6 +63,28 @@ type InformeR12 = {
   catalysts_sin_comprobar?: string[]
 }
 
+describe('informe a fondo, revisión del 24 dic', () => {
+  it('la historia de múltiplos dice desde cuándo hay, no los años que se pidieron', async () => {
+    // Quince meses en bolsa se rotulaban «15 observaciones · 10 años».
+    servirInforme((informe) => {
+      const valoracion = informe.valuation as { years_covered: number; multiples: Record<string, unknown> }
+      valoracion.years_covered = 1.1
+      valoracion.multiples.pe = { available: true, n: 15, current: 12, median: 11, min: 9, max: 14, percentile: 0.6,
+        desde: '2025-10-22', hasta: '2026-12-01' }
+    })
+    render(<MemoryRouter><DeepDiveSection symbol="ACME" /></MemoryRouter>)
+    expect(await screen.findByText('15 observaciones desde el 22 oct 2025', {}, { timeout: 3000 })).toBeInTheDocument()
+    expect(screen.queryByText(/10 años/)).toBeNull()
+  })
+
+  it('con patrimonio negativo, la casilla de deuda/capital no es un dato que falte', async () => {
+    const MOTIVO = 'patrimonio neto negativo: la deuda/capital no mide el apalancamiento'
+    servirInforme((informe) => Object.assign(informe.debt, { debt_to_equity: null, deuda_capital_motivo: MOTIVO }))
+    render(<MemoryRouter><DeepDiveSection symbol="ACME" /></MemoryRouter>)
+    expect(await screen.findByText('sin lectura', {}, { timeout: 3000 })).toHaveAttribute('title', MOTIVO)
+  })
+})
+
 describe('informe a fondo, revisión 12 (visual)', () => {
   it('el DCF dice que la cifra es el peso del valor terminal', async () => {
     // «terminal 63,8 %» se leía como el crecimiento terminal (2,0, 2,5 y 3,0

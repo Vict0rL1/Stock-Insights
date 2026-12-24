@@ -8,7 +8,28 @@ error de cálculo silencioso es el peor bug posible aquí.
 
 from __future__ import annotations
 
+from datetime import date
+
 import pandas as pd
+
+
+def primera_barra(fechas: list[date], meses: int | None, ano: int) -> int:
+    """La posición de la primera barra de un rango del gráfico, por FECHA y no
+    contando barras: con 252, el «1Y» de una cripto (siete días por semana) eran
+    ocho meses (revisión del 24 dic).
+
+    Se cuenta hacia atrás desde la última barra, no desde hoy: un histórico viejo
+    enseña su último mes entero. Con `meses=None` es lo que va de `ano`, desde el
+    último cierre del año anterior, que es su base; antes de la primera sesión del
+    año queda solo esa barra, no un gráfico vacío.
+    """
+    if not fechas:
+        return 0
+    if meses is None:
+        del_ano = sum(1 for f in fechas if f.year >= ano)
+        return max(len(fechas) - del_ano - 1, 0)
+    desde = (pd.Timestamp(fechas[-1]) - pd.DateOffset(months=meses)).date()
+    return next(i for i, f in enumerate(fechas) if f >= desde)
 
 
 def sma(close: pd.Series, window: int) -> pd.Series:

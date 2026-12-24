@@ -309,6 +309,23 @@ describe('ficha de una empresa', () => {
     expect(screen.queryByText('Gráfico de ACME')).not.toBeInTheDocument()
   })
 
+  it('el pie dice qué es la «SMA 200» del rango elegido: en 5Y son semanas, no la media con que decide la app', async () => {
+    // PEP a 139,70: la media de 200 sesiones quedaba por debajo (139,52) y la línea de 5Y por encima (146,27).
+    servir({
+      '/api/stocks/ACME/quote': ok(cotizacion('ACME', -1.2)),
+      '/api/stocks/ACME/profile': ok(perfil('ACME', 'Acme Corp')),
+      '/api/stocks/ACME/fundamentals': falla(404, 'sin fundamentales'),
+      '/api/stocks/ACME/history?range=1Y': ok(historico('ACME')),
+      '/api/stocks/ACME/history?range=5Y': ok({ ...historico('ACME'), interval: '1week', range: '5Y' }),
+    })
+    abrir('ACME')
+    await screen.findByText('Gráfico de ACME')
+    expect(screen.getByText(/La línea «SMA 200» es su/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '5Y' }))
+    expect(screen.getByText(/«SMA 200» es la media de 200 semanas, no la de/)).toBeInTheDocument()
+    expect(screen.queryByText(/La línea «SMA 200» es su/)).toBeNull()
+  })
+
   it('un cambio del día desconocido no se pinta en verde', async () => {
     servir({
       '/api/stocks/ACME/quote': ok(cotizacion('ACME', null)),

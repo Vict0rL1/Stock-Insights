@@ -44,6 +44,54 @@ function servir(rutas: Record<string, Respuesta>) {
 }
 
 describe('estados financieros y pares de la ficha', () => {
+  describe('ratios sin lectura', () => {
+    const PATRIMONIO = 'patrimonio neto negativo: la deuda/capital no mide el apalancamiento'
+    const CAPITAL = 'el capital invertido no es positivo: el ROIC no mide la rentabilidad'
+    const NEGATIVO = { debt_to_equity: PATRIMONIO, roe: PATRIMONIO }
+    const pintar = (sinLectura: Record<string, Record<string, string> | undefined>) => {
+      const anos = Object.keys(sinLectura)
+      servir({
+        '/api/stocks/ACME/financials': { status: 200, json: {
+          ...FINANCIEROS,
+          periods: anos.map((fiscal_year) => ({ fiscal_year })),
+          ratios: anos.map((fiscal_year) => ({
+            fiscal_year, debt_to_equity: 15, roe: 0.4, roic: null,
+            ...Object.fromEntries(Object.keys(sinLectura[fiscal_year] ?? {}).map((k) => [k, null])),
+            ...(sinLectura[fiscal_year] ? { sin_lectura: sinLectura[fiscal_year] } : {}),
+          })),
+        } },
+        '/api/stocks/ACME/peers': { status: 404, json: { detail: 'sin pares' } },
+      })
+      render(<FinancialsSection symbol="ACME" />)
+    }
+    const frases = () => screen.queryAllByText(/no es un dato que falte/).map((p) => p.textContent)
+
+    it('con patrimonio negativo, el «—» de ROE y deuda/capital no es una partida que falte', async () => {
+      pintar({ '2024': undefined, '2025': NEGATIVO })
+      expect((await screen.findAllByTitle(PATRIMONIO))[0]).toHaveTextContent('—')
+      // Sin el ROIC: sin deuda en el filing no hay capital invertido, y ese «—» sí es un dato que falta.
+      expect(frases()).toEqual([
+        'En 2025, el “—” de deuda/capital y ROE no es un dato que falte: el patrimonio neto no es positivo y el cociente no tiene lectura.',
+      ])
+    })
+
+    it('cada causa con sus ejercicios y sus ratios', async () => {
+      pintar({ '2021': { roic: CAPITAL }, '2022': undefined, '2023': NEGATIVO, '2024': NEGATIVO, '2025': { ...NEGATIVO, roic: CAPITAL } })
+      await screen.findAllByTitle(PATRIMONIO)
+      expect(frases()).toEqual([
+        'En 2021, el “—” de ROIC no es un dato que falte: el capital invertido no es positivo y el cociente no tiene lectura.',
+        'En 2023 y 2024, el “—” de deuda/capital y ROE no es un dato que falte: el patrimonio neto no es positivo y el cociente no tiene lectura.',
+        'En 2025, el “—” de deuda/capital, ROE y ROIC no es un dato que falte: el patrimonio neto y el capital invertido no son positivos y el cociente no tiene lectura.',
+      ])
+    })
+
+    it('un ROIC que falta sin más no dice nada', async () => {
+      pintar({ '2025': undefined })
+      await screen.findByText(/Estados financieros anuales/)
+      expect(frases()).toEqual([])
+    })
+  })
+
   it('unos pares que no cargan lo dicen; la sección no desaparece', async () => {
     servir({
       '/api/stocks/ACME/financials': { status: 200, json: FINANCIEROS },

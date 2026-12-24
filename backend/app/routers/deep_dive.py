@@ -17,7 +17,8 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.analysis.deep_dive import VENTANA_RESULTADOS_DIAS, assemble, frente
-from app.analysis.health import ALTMAN_RIESGO, ALTMAN_SEGURA
+from app.analysis.health import ALTMAN_RIESGO, ALTMAN_SEGURA, es_financiera
+from app.analysis.valuation import aviso_de_financiera
 from app.analysis.factors import build_raw_factors, composite_score, family_scores, zscores
 from app.analysis.fundamentals import derive_ratio_series, nota_deuda_parcial
 from app.analysis.signal import build_signal
@@ -177,6 +178,7 @@ def deep_dive(
         (history or {}).get("bars", []),
         (quote or {}).get("price"),
         years=history_years,
+        fuente_precios=(history or {}).get("source"),
     )
     sin_escala = base["motivo"] or periods[-1].get("sin_escala")
     if sin_escala:
@@ -234,6 +236,10 @@ def deep_dive(
                           base["motivo"]),
     )
     report["generated_at"] = datetime.now(timezone.utc).isoformat()
+    # El mismo aviso que el módulo Valoración junto al rango de un banco.
+    aviso = aviso_de_financiera(periods, es_financiera(profile.get("sector"), profile.get("industry")))
+    if aviso and report["dcf"]["disponible"]:
+        report["dcf"]["aviso_financiera"] = aviso
     return report
 
 
@@ -386,7 +392,8 @@ def _narrative_prompt(symbol: str, report: dict) -> str:
             val_lines.append(
                 f"- {label}: actual {fmt_num(entry.get('current'))}, mediana histórica "
                 f"{fmt_num(entry.get('median'))}, rango {fmt_num(entry.get('min'))}–{fmt_num(entry.get('max'))} "
-                f"(percentil {pct(entry.get('percentile'))}, {entry.get('n')} observaciones)"
+                f"(percentil {pct(entry.get('percentile'))}, {entry.get('n')} observaciones "
+                f"desde el {fmt_fecha(entry.get('desde'))})"
             )
 
     risks = "\n".join(
@@ -459,7 +466,7 @@ Bruto {pct(margins.get('current', {}).get('gross_margin'))} | Operativo {frente(
 Tendencia del margen operativo: {margins.get('trends', {}).get('operating_margin') or 'sin determinar'}
 
 DEUDA
-Deuda neta: {fmt_compacto(debt.get('net_debt'))} | Deuda/capital: {frente('debt_to_equity', debt.get('debt_to_equity'))}
+Deuda neta: {fmt_compacto(debt.get('net_debt'))} | Deuda/capital: {debt.get('deuda_capital_motivo') or frente('debt_to_equity', debt.get('debt_to_equity'))}
 Cobertura de intereses: {frente('interest_coverage', debt.get('interest_coverage'))}
 {linea_altman}
 Piotroski F: {_piotroski(debt.get('piotroski_f'))}
@@ -470,7 +477,7 @@ Conversión beneficio→caja: {frente('fcf_conversion', cash.get('current', {}).
 Intensidad de capex: {pct(cash.get('current', {}).get('capex_intensity'))}
 Tendencia del FCF: {cash.get('fcf_trend') or 'sin determinar'}
 
-VALORACIÓN FRENTE A SU PROPIA HISTORIA ({valuation.get('years_covered')} años)
+VALORACIÓN FRENTE A SU PROPIA HISTORIA
 {chr(10).join(val_lines) or '- Sin histórico suficiente'}
 Lectura: {valuation.get('reading')}
 

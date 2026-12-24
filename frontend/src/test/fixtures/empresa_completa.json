@@ -375,7 +375,7 @@
       }
      },
      "reading": "Sin histórico suficiente para situar la valoración actual.",
-     "years_covered": 10
+     "years_covered": 0.7
     },
     "verdict": {
      "alcance": "Lectura del ejercicio anual 2025, del trimestre 2026-Q2 (publicado después; solo puede restar) y de la valoración frente a su propia historia. El DCF precargado de más abajo no entra en ella: es un rango con supuestos, no un dato.",
@@ -1651,7 +1651,7 @@
       "estado": "sin_comprobar",
       "id": 1,
       "invalidacion": null,
-      "resumen": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
+      "resumen": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato, el ratio no tiene lectura o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
       "titulo": "El margen aguanta"
      },
      "valoracion": {
@@ -3281,7 +3281,7 @@
       "estado": "sin_comprobar",
       "id": 1,
       "invalidacion": null,
-      "resumen": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
+      "resumen": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato, el ratio no tiene lectura o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
       "titulo": "El margen aguanta"
      },
      "valoracion": {
@@ -7593,7 +7593,7 @@
       "estado": "sin_comprobar",
       "id": 1,
       "invalidacion": null,
-      "resumen": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
+      "resumen": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato, el ratio no tiene lectura o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
       "titulo": "El margen aguanta"
      },
      "valoracion": {
@@ -8850,7 +8850,7 @@
       "estado": "sin_comprobar",
       "id": 1,
       "invalidacion": null,
-      "resumen": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
+      "resumen": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato, el ratio no tiene lectura o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
       "titulo": "El margen aguanta"
      },
      "valoracion": {
@@ -13849,7 +13849,7 @@
          "titulares_revisados": 0
         }
        ],
-       "nota": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
+       "nota": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato, el ratio no tiene lectura o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
        "saltan": 0,
        "sin_medir": 1,
        "total": 2

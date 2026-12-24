@@ -350,24 +350,33 @@ class YFinanceProvider(DataProvider):
         yf_interval = _INTERVAL_MAP.get(interval, "1d")
         ticker = self._ticker(symbol)
         try:
+            # Sin ajustar, que trae las dos versiones en la misma descarga: `Close` (solo
+            # desdoblamientos) y `Adj Close` (también dividendos).
             df = ticker.history(
-                period="max", interval=yf_interval, auto_adjust=True
+                period="max", interval=yf_interval, auto_adjust=False
             )
         except Exception as exc:
             raise self._fallo_del_historico(ticker, exc, symbol, "histórico") from exc
         if df is None or df.empty:
             raise DataNotFoundError(f"yfinance: sin histórico para {symbol}")
         df = df.tail(outputsize)
+        # Las velas, el rendimiento, la volatilidad y la beta van con el ajustado, como
+        # con `auto_adjust=True`. El cierre sin restarle los dividendos va aparte, para
+        # los múltiplos: Verizon cerró a 56,96 el 1 mar 2019 y su PER de ese día salía
+        # con 36,76, así que hoy parecía cara frente a su historia (revisión del 24 dic).
+        ajustados = df["Adj Close"] if "Adj Close" in df.columns else df["Close"]
+        escalas = ajustados / df["Close"]
         bars = [
             {
                 "ts": ts.to_pydatetime().strftime("%Y-%m-%d %H:%M:%S"),
-                "open": float(row["Open"]),
-                "high": float(row["High"]),
-                "low": float(row["Low"]),
-                "close": float(row["Close"]),
+                "open": float(row["Open"] * escala),
+                "high": float(row["High"] * escala),
+                "low": float(row["Low"] * escala),
+                "close": float(ajustado),
+                "close_sin_dividendos": float(row["Close"]),
                 "volume": float(row["Volume"]) if not math.isnan(row["Volume"]) else None,
             }
-            for ts, row in df.iterrows()
+            for (ts, row), ajustado, escala in zip(df.iterrows(), ajustados, escalas)
         ]
         return {
             "symbol": symbol.upper(),

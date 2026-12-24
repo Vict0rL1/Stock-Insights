@@ -46,7 +46,7 @@ from app.analysis.factors import zscores
 from app.analysis.fundamentals import aviso_roic
 from app.analysis.valuation_history import percentile_rank
 from app.etiquetas import nombre_de_sector
-from app.formato import fmt_num
+from app.formato import fmt_num, plural
 
 # --- Las seis familias -------------------------------------------------------
 
@@ -121,7 +121,8 @@ def factores_crudos(
         "roic": metrics.get("roic"),
         "operating_margin": metrics.get("operating_margin"),
         "interest_coverage": metrics.get("interest_coverage"),
-        "low_leverage": -d_e if d_e is not None else None,
+        # Negativo es patrimonio negativo, no poca deuda: sin valor, como un múltiplo negativo.
+        "low_leverage": -d_e if d_e is not None and d_e >= 0 else None,
         # Momentum: llega ya calculado (12-1, saltándose el último mes).
         "momentum_12_1": momentum,
         # Crecimiento: CAGR reales de los estados financieros, no estimaciones.
@@ -418,6 +419,7 @@ def historia_de_la_empresa(
         "interest_coverage",
         "asset_turnover",
     ]
+    sin_lectura = (serie_anual[-1].get("sin_lectura") or {}) if serie_anual else {}
     salida = {}
     for metrica in metricas:
         # El valor actual NO entra en la serie contra la que se compara: un dato
@@ -427,7 +429,38 @@ def historia_de_la_empresa(
         if actual is None and serie_anual:
             actual = serie_anual[-1].get(metrica)
         salida[metrica] = percentil_de_metrica(serie, actual, metrica)
+        if actual is None and sin_lectura.get(metrica):
+            # «Sin valor actual con el que comparar» era falso: el dato está y lo que dice
+            # es que el patrimonio es negativo. Aparte, y solo cuando pasa, para que
+            # `resumen_historico` lo avise: la tabla no enseña lo que no se puede medir.
+            salida[metrica].update(motivo=sin_lectura[metrica], sin_lectura=True)
     return salida
+
+
+def _aviso_sin_lectura(historia: dict) -> list[dict]:
+    """El aviso de las métricas que este ejercicio no tienen lectura, o [].
+
+    Tras siete años con patrimonio, el paso a negativo borraba ROE y deuda/capital de
+    la tabla sin decir nada, y el aviso de deterioro salía vacío (revisión del 24 dic)."""
+    metricas = sorted(m for m, d in historia.items() if d.get("sin_lectura"))
+    if not metricas:
+        return []
+    causas = [
+        causa for causa, suyas in (
+            ("el patrimonio neto", {"roe", "debt_to_equity"}), ("el capital invertido", {"roic"}),
+        ) if suyas & set(metricas)
+    ]
+    return [
+        {
+            "tipo": "sin_lectura",
+            "metricas": metricas,
+            "advertencia": (
+                f"Sin lectura en el último ejercicio: {' y '.join(causas)} no "
+                f"{plural(len(causas), 'es positivo', 'son positivos')}. No falta el dato ni está dentro de su "
+                "rango normal: mira el balance antes de fiarte del resto de esta tabla."
+            ),
+        }
+    ]
 
 
 def resumen_historico(historia: dict) -> dict:
@@ -438,11 +471,14 @@ def resumen_historico(historia: dict) -> dict:
     lee en dos segundos.
     """
     medibles = [(m, d) for m, d in historia.items() if d.get("disponible")]
+    avisos = _aviso_sin_lectura(historia)
     if not medibles:
         return {
             "medidas": 0,
             "deteriorandose": [],
             "en_maximos": [],
+            # También con pocos ejercicios: una salida a bolsa con pérdidas acumuladas.
+            **({"avisos": avisos} if avisos else {}),
             "nota": (
                 "Sin histórico anual suficiente para situar ninguna métrica frente "
                 "a la propia empresa."
@@ -464,7 +500,6 @@ def resumen_historico(historia: dict) -> dict:
     # frase ya montada obliga a la UI a enseñar «asset_turnover, fcf_margin»
     # junto a una tabla que las llama «Rotación de activos» y «Margen FCF»: los
     # mismos datos con dos nombres en la misma pantalla.
-    avisos = []
     if deteriorando:
         avisos.append(
             {

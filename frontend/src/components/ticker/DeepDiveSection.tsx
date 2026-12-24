@@ -101,7 +101,11 @@ function ValuationBlock({ report }: { report: DeepDiveReport }) {
                 <span>
                   mín {key === 'fcf_yield' ? fmtPct(stats.min) : fmtNum(stats.min)}
                 </span>
-                <span>{stats.n} {plural(stats.n, 'observación', 'observaciones')} · {report.valuation.years_covered} {plural(report.valuation.years_covered, 'año', 'años')}</span>
+                {/* Desde cuándo hay de verdad: se rotulaban los 10 años pedidos, también
+                    con quince meses en bolsa (24 dic). */}
+                <span>
+                  {`${stats.n} ${plural(stats.n, 'observación', 'observaciones')}${stats.desde ? ` desde el ${fmtFecha(stats.desde)}` : ''}`}
+                </span>
                 <span>
                   máx {key === 'fcf_yield' ? fmtPct(stats.max) : fmtNum(stats.max)}
                 </span>
@@ -328,7 +332,14 @@ function Informe({
             </div>
             <div>
               <dt className="text-xs text-slate-400">Deuda/Capital</dt>
-              <dd className="tabular-nums">{frente('debt_to_equity', debt.debt_to_equity)}</dd>
+              {/* Con patrimonio negativo, «sin lectura» con su motivo, no un guion de dato que falta. */}
+              <dd className="tabular-nums">
+                {debt.deuda_capital_motivo ? (
+                  <span className="text-xs text-slate-500" title={debt.deuda_capital_motivo}>sin lectura</span>
+                ) : (
+                  frente('debt_to_equity', debt.debt_to_equity)
+                )}
+              </dd>
             </div>
             <div>
               <dt className="text-xs text-slate-400">Cobertura</dt>

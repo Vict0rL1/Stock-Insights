@@ -43,6 +43,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.analysis.fundamentals import nota_deuda_parcial
+from app.analysis.health import es_financiera
 from app.analysis.relative_value import (
     ajustar_por_crecimiento_y_calidad,
     rango_de_precio_implicito,
@@ -58,12 +59,14 @@ from app.analysis.valuation import (
     CRECIMIENTO_MAXIMO,
     CRECIMIENTO_MINIMO,
     CRECIMIENTO_SUPUESTO,
+    aviso_de_financiera,
     aviso_de_orden,
     base_de_acciones,
     cimientos,
     escenarios_con_rango,
     rango_global,
     sensibilidad_ordenada,
+    sin_activo_corriente,
     supuestos_con_procedencia,
 )
 from app.cache.cache import MarketDataService
@@ -115,6 +118,14 @@ def _traer(service: MarketDataService, tipo: str, **kw):
         return None
 
 
+def _aviso_de_financiera(service: MarketDataService, symbol: str, periodos: list[dict]) -> str | None:
+    """`aviso_de_financiera` con el sector del perfil, que solo se pide si el balance lo sugiere."""
+    if not sin_activo_corriente(periodos):
+        return None
+    perfil = _traer(service, "profile", symbol=symbol) or {}
+    return aviso_de_financiera(periodos, es_financiera(perfil.get("sector"), perfil.get("industry")))
+
+
 def _cimientos(service: MarketDataService, symbol: str) -> dict:
     """Los datos reales sobre los que se monta todo, con su procedencia."""
     # 404 solo si EDGAR no lo tiene; si no respondió, 502, como el informe
@@ -158,6 +169,7 @@ def _cimientos(service: MarketDataService, symbol: str) -> dict:
         # rotula el FCF de partida y la deuda neta. Una copia en caché de antes,
         # sin ella, la deja en None: no se supone (decisión de Victor, 30 nov).
         "moneda": financials.get("moneda"),
+        "aviso_financiera": _aviso_de_financiera(service, symbol, financials["periods"]),
     }
 
 
@@ -207,10 +219,15 @@ def _comparables(service: MarketDataService, symbol: str, precio: float | None, 
         else eps
     )
 
-    if ajuste.get("disponible") and ajuste.get("fiable") and ajuste.get("intervalo"):
-        salida["precio_implicito"] = rango_de_precio_implicito(
-            ajuste["intervalo"]["bajo"], ajuste["intervalo"]["alto"], eps_coherente, precio
-        )
+    if ajuste.get("disponible") and ajuste.get("fiable"):
+        # Fiable y sin intervalo (la relación da un múltiplo negativo para este perfil):
+        # no hay precio que dar, y la nota dice por qué. Caer a los cuartiles de abajo lo
+        # achacaba a un ajuste «no fiable» con R² 0,99 y cambiaba el lado: 250–341 para
+        # una acción a 90, «por debajo», cuando sus pares dicen que le toca muy poco.
+        if ajuste.get("intervalo"):
+            salida["precio_implicito"] = rango_de_precio_implicito(
+                ajuste["intervalo"]["bajo"], ajuste["intervalo"]["alto"], eps_coherente, precio
+            )
     elif ajuste.get("crudo") and eps_coherente:
         # Sin ajuste fiable, el rango sale de los cuartiles crudos de los pares y
         # se marca como NO ajustado. Enseñar el cuartil disfrazado de ajuste sería
@@ -311,6 +328,8 @@ def valorar(
     # Si tus escenarios no van de menos a más, se dice (revisión 15, H1). Solo
     # cuando pasa: lo propuesto siempre va en orden.
     aviso_orden = aviso_de_orden(escenarios, base_fcf)
+    # El de un banco, junto al rango. Con tu propio FCF no hay nada que avisar: manda el tuyo.
+    aviso_financiera = datos["aviso_financiera"] if request.base_fcf is None else None
     # La frase del intercambio, siempre que el bajista o el alcista que se usan
     # sean los propuestos e intercambiados, no solo sin cuerpo: «Recalcular con
     # mis supuestos» tras escribir la deuda neta la borraba con el bajista aún en
@@ -423,6 +442,7 @@ def valorar(
             + "".join(f" {n}" for n in (nota_escala, accion["aviso"]) if n)
         ),
         **({"aviso_orden": aviso_orden} if aviso_orden else {}),
+        **({"aviso_financiera": aviso_financiera} if aviso_financiera else {}),
         "disclaimer": (
             "Aquí no hay ningún precio objetivo, y no por estilo: no existe en el "
             "código un campo donde quepa uno. Los escenarios dan rangos, los "

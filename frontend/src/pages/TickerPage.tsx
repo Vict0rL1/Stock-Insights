@@ -471,8 +471,21 @@ export function TickerPage() {
                   {(h) => h && <PriceChart history={h} />}
                 </BloqueDatos>
                 <p className="mt-2 text-xs text-slate-500">
-                  La línea «SMA 200» es su <Termino clave="media_200">media de 200 sesiones</Termino>: con ella
-                  mide la app si el precio va al alza o a la baja.
+                  {/* En 5Y y 10Y las barras son semanales: el pie decía «200 sesiones»
+                      también ahí, y con PEP a 139,70 la media que mira la app estaba por
+                      debajo (139,52) y la línea por encima (146,27) (24 dic). */}
+                  {range === '5Y' || range === '10Y' ? (
+                    <>
+                      Aquí cada vela es una semana: la línea «SMA 200» es la media de 200 semanas, no la de{' '}
+                      <Termino clave="media_200">200 sesiones</Termino> con que mide la app si el precio va al alza o a
+                      la baja. Esa está en los rangos de un año o menos.
+                    </>
+                  ) : (
+                    <>
+                      La línea «SMA 200» es su <Termino clave="media_200">media de 200 sesiones</Termino>: con ella
+                      mide la app si el precio va al alza o a la baja.
+                    </>
+                  )}
                 </p>
               </section>
               {hayEmpresa && (

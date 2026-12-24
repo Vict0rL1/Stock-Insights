@@ -44,6 +44,9 @@ MIN_R2 = 0.30
 # (regla de Belsley): los coeficientes dejan de ser interpretables por separado.
 MAX_CONDICION = 30.0
 
+# Lo que acompaña a un intervalo cuyo extremo bajo caía por debajo de cero.
+SIN_SUELO = "Por abajo la muestra no pone límite: con tan pocos pares, cualquier múltiplo menor también cabe."
+
 # Valores críticos de la t de Student al 95 % bilateral, por grados de libertad.
 # Va una tabla en vez de scipy: la app no arrastra una dependencia de 30 MB por
 # doce números, y usar 1,96 con tres grados de libertad estrecharía el intervalo
@@ -78,6 +81,17 @@ def _cuartiles(valores: list[float]) -> dict:
         bajo, alto = math.floor(i), math.ceil(i)
         return orden[bajo] + (orden[alto] - orden[bajo]) * (i - bajo)
     return {"p25": q(0.25), "mediana": q(0.5), "p75": q(0.75), "min": orden[0], "max": orden[-1]}
+
+
+def _intervalo_util(intervalo: tuple[float, float]) -> tuple[float, float] | None:
+    """El intervalo sin la parte negativa: con seis pares, tres de cada diez ajustes
+    fiables bajaban de cero y la pantalla sugería «un P/E de -0,34–34,66» (revisión
+    del 24 dic). Un múltiplo negativo no es «más barato»: el propio módulo descarta
+    esos pares. None si entero queda por debajo de cero: no hay nada que leer.
+
+    Se trunca lo que se sirve; el ajuste, su R² y qué cuenta como fiable no cambian."""
+    bajo, alto = intervalo
+    return None if alto <= 0 else (max(bajo, 0.0), alto)
 
 
 def ajustar_por_crecimiento_y_calidad(
@@ -200,7 +214,7 @@ def ajustar_por_crecimiento_y_calidad(
         # término 1 + ... porque lo que se predice es una empresa concreta, no
         # el promedio de las empresas con ese crecimiento y esa calidad.
         margen = _t_critico(gl) * s * math.sqrt(1 + float(x0 @ XtX_inv @ x0))
-        intervalo = (predicho - margen, predicho + margen)
+        intervalo = _intervalo_util((predicho - margen, predicho + margen))
 
     dentro = (
         intervalo is not None
@@ -263,6 +277,12 @@ def _leer(
             "o que en este sector el múltiplo lo mande otra cosa. Mira la "
             "comparación cruda y trátala como lo que es — cruda."
         )
+    if intervalo is None and predicho <= 0:
+        return (
+            f"La relación de estos {n} pares entre múltiplo, crecimiento y calidad da un {etiqueta} negativo "
+            "para el perfil del objetivo: se parece demasiado poco a ellos para decir cuánto debería cotizar, así "
+            "que no se traduce a precio."
+        )
     if intervalo is None:
         return f"Ajuste calculado con {n} pares, pero sin dispersión para un intervalo."
 
@@ -270,11 +290,14 @@ def _leer(
     # el múltiplo con los dos decimales con que se sirven: con uno, 0,2996 era
     # «R² = 0,30» junto a «explican poco», y un múltiplo de 22,44 fuera de
     # 15,02–22,36 se leía «15,0–22,4. Cotiza a 22,4» (revisión 11).
+    sin_suelo = intervalo[0] <= 0
+    cuanto = f"hasta {fmt_num(intervalo[1])}" if sin_suelo else f"{fmt_num(intervalo[0])}–{fmt_num(intervalo[1])}"
     base = (
         f"Con {n} pares y {gl} grados de libertad, la relación entre múltiplo, "
         f"crecimiento y calidad (R² = {fmt_frente(r2, MIN_R2)}) sugiere un {etiqueta} de "
-        f"{fmt_num(intervalo[0])}–{fmt_num(intervalo[1])} para el perfil del objetivo. "
-        f"Cotiza a {fmt_num(objetivo['multiplo'])}. "
+        f"{cuanto} para el perfil del objetivo. "
+        + (f"{SIN_SUELO} " if sin_suelo else "")
+        + f"Cotiza a {fmt_num(objetivo['multiplo'])}. "
     )
     if dentro:
         return base + (
@@ -311,7 +334,8 @@ def rango_de_precio_implicito(
                 "múltiplo no se traduce a precio."
             ),
         }
-    bajo, alto = multiplo_bajo * valor_por_accion, multiplo_alto * valor_por_accion
+    # Una acción no puede costar −1,42: por debajo de cero la muestra no pone límite.
+    bajo, alto = max(multiplo_bajo, 0.0) * valor_por_accion, multiplo_alto * valor_por_accion
     salida = {
         "disponible": True,
         "precio_bajo": datos.redondear_precio(bajo),
@@ -325,7 +349,10 @@ def rango_de_precio_implicito(
             else "por debajo"
         )
         salida["nota"] = (
-            f"El intervalo de comparables da {fmt_precio(bajo)}–{fmt_precio(alto)}, y cotiza a "
+            f"El intervalo de comparables da hasta {fmt_precio(alto)}, y cotiza a "
+            f"{fmt_precio(precio_actual)} ({salida['posicion']}). {SIN_SUELO} No es un precio objetivo."
+            if bajo <= 0
+            else f"El intervalo de comparables da {fmt_precio(bajo)}–{fmt_precio(alto)}, y cotiza a "
             f"{fmt_precio(precio_actual)} ({salida['posicion']}). Es un intervalo, no un "
             "precio objetivo: los extremos valen tanto como cualquier punto de "
             "dentro."

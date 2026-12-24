@@ -65,6 +65,33 @@ describe('resultados del screener', () => {
   })
 })
 
+describe('un múltiplo negativo no es un múltiplo bajo', () => {
+  it.each([
+    // El recuento de arriba decía «les falta un dato» encima de «P/B negativo · P/B: -586,00».
+    { conRoe: true, fila: 'P/B negativo, falta ROE', recuento: 'falta un dato o un múltiplo sale negativo' },
+    { conRoe: false, fila: 'P/B negativo', recuento: 'un múltiplo sale negativo' },
+  ])('dice que sale negativo, no que falta: $fila', async ({ conRoe, fila, recuento }) => {
+    // McDonald's, con un P/B de −586, pasaba un «P/B ≤ 3».
+    const MOTIVO = 'sale negativo (pérdidas o patrimonio negativo): no es que sea bajo, es que no se puede comparar'
+    vi.stubGlobal('fetch', vi.fn(async (e: RequestInfo | URL) => {
+      const url = typeof e === 'string' ? e : e instanceof URL ? e.pathname + e.search : e.url
+      if (url === '/api/screener/presets') return new Response(JSON.stringify({ builtin: [PRESET], saved: [] }), { status: 200 })
+      return new Response(JSON.stringify({
+        results: [{ symbol: 'MCD', passes: false, estado: 'sin_comprobar', metrics: {}, source: 'prueba', cached: false,
+          checks: [{ metric: 'pb', op: 'lte', value: 3, actual: -586, passed: false, estado: 'sin_dato', motivo: MOTIVO },
+            ...(conRoe ? [{ metric: 'roe', op: 'gte', value: 0.1, actual: null, passed: false, estado: 'sin_dato' }] : [])] }],
+        unavailable: [], passed: 0, no_pasan: 0, sin_comprobar: 1, evaluated: 1, note: '',
+      }), { status: 200 })
+    }))
+    render(<MemoryRouter><ScreenerPage /></MemoryRouter>)
+    await screen.findByText('ROE alto y deuda baja.')
+    fireEvent.click(screen.getByRole('button', { name: 'Ejecutar screener' }))
+    expect(await screen.findByTitle(`P/B: ${MOTIVO}`)).toHaveTextContent('P/B: -586,00')
+    expect(screen.getByText(`Sin comprobar · ${fila}`)).toBeInTheDocument()
+    expect(screen.getByText(`1 sin comprobar (${recuento}; no es un suspenso)`)).toBeInTheDocument()
+  })
+})
+
 describe('un dato ausente no es un suspenso (revisión 12, visual)', () => {
   const VALUE = {
     name: 'Value', logic_md: 'P/E ≤ 18, deuda/capital ≤ 1, ratio corriente ≥ 1,2 y ROE ≥ 10 %.',

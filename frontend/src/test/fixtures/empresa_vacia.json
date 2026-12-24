@@ -277,7 +277,7 @@
       }
      },
      "reading": "Sin histórico suficiente para situar la valoración actual.",
-     "years_covered": 10
+     "years_covered": null
     },
     "verdict": {
      "alcance": "Lectura del ejercicio anual 2025 y de la valoración frente a su propia historia; la fuente no trae trimestres, así que no se sabe si hay alguno publicado después. El DCF precargado de más abajo no entra en ella: es un rango con supuestos, no un dato.",

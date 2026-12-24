@@ -126,11 +126,25 @@ def _closest_bar(history: list[tuple[date, dict]], target: date) -> dict | None:
     return candidates[-1] if candidates else None
 
 
+def cierre_para_multiplos(barra: dict) -> float:
+    """El precio con que se valoraba la empresa ese día: sin restarle los dividendos
+    que repartió después. Yahoo los resta de todo el histórico, y con ese cierre el
+    PER de Verizon de 2019 salía un 35 % más bajo de lo que fue (revisión del 24 dic).
+    Sin el dato (otra fuente, o una copia de antes), el cierre que haya."""
+    real = barra.get("close_sin_dividendos")
+    return barra["close"] if real is None else real
+
+
 def metrics_from_period(period: dict, price: float, shares: float | None) -> dict:
     """Métricas de valoración point-in-time a partir de un periodo anual.
 
     Los múltiplos se construyen con el precio de la fecha de rebalanceo y
     las cifras del último ejercicio publicado — no con el precio de hoy.
+
+    ROE y deuda/capital, como el P/B, solo con patrimonio positivo: con él
+    negativo cambian de signo, y las más endeudadas puntuaban como las de «menos
+    deuda» (McDonald's, la primera de su sector; Boeing con pérdidas, la primera
+    de 81 industriales en calidad; revisión del 24 dic).
     """
     from app.analysis.fundamentals import free_cash_flow, total_debt
 
@@ -147,14 +161,14 @@ def metrics_from_period(period: dict, price: float, shares: float | None) -> dic
         "pe_ttm": (price / eps) if eps and eps > 0 else None,
         "pb": (market_cap / equity) if market_cap and equity and equity > 0 else None,
         "fcf_yield": (fcf / market_cap) if fcf is not None and market_cap else None,
-        "roe": (net_income / equity) if net_income is not None and equity else None,
+        "roe": (net_income / equity) if net_income is not None and equity and equity > 0 else None,
         "operating_margin": (ebit / revenue) if ebit is not None and revenue else None,
         "interest_coverage": (
             ebit / period["interest_expense"]
             if ebit is not None and period.get("interest_expense")
             else None
         ),
-        "debt_to_equity": (debt / equity) if debt is not None and equity else None,
+        "debt_to_equity": (debt / equity) if debt is not None and equity and equity > 0 else None,
     }
 
 
@@ -229,7 +243,7 @@ def run_walk_forward(
             if momentum is None:
                 skipped["sin_momentum"] += 1
             metrics = metrics_from_period(
-                period, price_bar["close"], period.get("shares_outstanding")
+                period, cierre_para_multiplos(price_bar), period.get("shares_outstanding")
             )
             snapshot[symbol] = {
                 "raw": build_raw_factors(metrics, momentum=momentum, sentiment=None),

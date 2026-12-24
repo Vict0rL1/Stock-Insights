@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../api/client'
 import type {
+  AvisoHistorico,
   Familia,
   FilaMultifactor,
   MultifactorResult,
@@ -114,6 +115,24 @@ function BarraPercentil({ dato }: { dato: PercentilHistorico }) {
   )
 }
 
+const COLOR_AVISO: Record<AvisoHistorico['tipo'], string> = {
+  deterioro: 'text-red-700',
+  maximo: 'text-emerald-700',
+  // Ni malo ni bueno: no se puede medir (patrimonio negativo), y no hay que pasarlo por alto.
+  sin_lectura: 'text-amber-800',
+}
+
+function AvisosHistoricos({ avisos }: { avisos: AvisoHistorico[] }) {
+  return avisos.map((aviso) => (
+    <p key={aviso.tipo} className="text-xs leading-relaxed text-slate-600">
+      <span className={`font-medium ${COLOR_AVISO[aviso.tipo]}`}>
+        {aviso.metricas.map((m) => etiqueta(m, { mayuscula: true })).join(', ')}
+      </span>
+      : {aviso.advertencia}
+    </p>
+  ))
+}
+
 /** La tabla que separa «mejor que sus comparables hoy» de «normal en ellos».
  *
  *  Es la razón de ser de esta pantalla. Un ROE del 18 % puntúa bien contra el
@@ -123,9 +142,12 @@ function HistoriaPropia({ fila, avisoRoic }: { fila: Pick<FilaMultifactor, 'hist
   const h = fila.historia
   if (!h || h.medidas === 0) {
     return (
-      <p className="text-xs text-slate-400">
-        {h?.nota ?? 'Sin histórico anual suficiente para situar sus métricas.'}
-      </p>
+      <div className="space-y-1.5">
+        <p className="text-xs text-slate-400">
+          {h?.nota ?? 'Sin histórico anual suficiente para situar sus métricas.'}
+        </p>
+        <AvisosHistoricos avisos={h?.avisos ?? []} />
+      </div>
     )
   }
   const medibles = Object.entries(h.metricas).filter(([, d]) => d.disponible)
@@ -138,20 +160,7 @@ function HistoriaPropia({ fila, avisoRoic }: { fila: Pick<FilaMultifactor, 'hist
         {(h.avisos ?? []).length === 0 ? (
           <p className="text-xs text-slate-500">{h.nota}</p>
         ) : (
-          h.avisos!.map((aviso) => (
-            <p key={aviso.tipo} className="text-xs leading-relaxed text-slate-600">
-              <span
-                className={
-                  aviso.tipo === 'deterioro'
-                    ? 'font-medium text-red-700'
-                    : 'font-medium text-emerald-700'
-                }
-              >
-                {aviso.metricas.map((m) => etiqueta(m, { mayuscula: true })).join(', ')}
-              </span>
-              : {aviso.advertencia}
-            </p>
-          ))
+          <AvisosHistoricos avisos={h.avisos!} />
         )}
       </div>
       <MarcoTabla etiqueta="Métricas frente a su propia historia">

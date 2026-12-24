@@ -49,6 +49,7 @@ from app import punto_en_el_tiempo as pit
 from app.analysis.backtest import (
     _closest_bar,
     _to_date,
+    cierre_para_multiplos,
     metrics_from_period,
     momentum_12_1,
     point_in_time_period,
@@ -109,7 +110,10 @@ SESIONES_SMA = 200
 #      (6 nov) medían el stop con su propia volatilidad (`VOLATILIDAD_DEL_MOTOR_DESDE`).
 #   2  dentro de cada sector, con la misma función que la lista del día
 #      (`factors.puntuar_sector`; M10), la banda del motor y `vol_diaria_pct`.
-VERSION_METODO = 2
+#   3  ROE y deuda/capital sin valor con patrimonio negativo: antes las más
+#      endeudadas puntuaban como las de menos deuda (`backtest.metrics_from_period`).
+#      Y los múltiplos, con el cierre sin ajustar por dividendos.
+VERSION_METODO = 3
 
 # Cuándo entró en el backtest la volatilidad del motor (`vol_diaria_pct`, commit
 # 79a2f2d de la revisión 8). Lo guardado no dice con qué volatilidad se midió el
@@ -153,9 +157,9 @@ def desglose_de_costes(con_divisa: bool = True) -> dict:
     }
 
 
-def _serie(bars: list[dict]) -> list[tuple[date, float]]:
+def _serie(bars: list[dict], cierre=lambda b: b["close"]) -> list[tuple[date, float]]:
     salida = [
-        (d, b["close"])
+        (d, cierre(b))
         for b in bars
         if (d := _to_date(b.get("ts"))) is not None and b.get("close")
     ]
@@ -271,11 +275,13 @@ def _snapshot(
         )
         if barra is None:
             continue
+        de_multiplos = data.get("_serie_de_multiplos", serie)
         metrics = (
             {}
             if period is None
             else metrics_from_period(
-                period, barra["close"], period.get("shares_outstanding")
+                period, _closest_bar([(d, {"close": c}) for d, c in de_multiplos], as_of)["close"],
+                period.get("shares_outstanding"),
             )
         )
         crudo[symbol] = {
@@ -331,6 +337,8 @@ def run_rule_backtest(
     """
     for data in universe.values():
         data["_serie"] = _serie(data.get("bars", []))
+        # Solo para los múltiplos: la entrada, el stop y la salida van con la de arriba.
+        data["_serie_de_multiplos"] = _serie(data.get("bars", []), cierre_para_multiplos)
 
     coste_lado = costes_por_lado(con_divisa)
     operaciones: list[dict] = []

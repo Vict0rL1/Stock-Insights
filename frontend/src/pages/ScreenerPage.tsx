@@ -53,6 +53,26 @@ const ESTILO_FILA: Record<ScreenRow['estado'], string> = {
   no_pasa: 'text-slate-400',
 }
 
+/** «falta ROE», o «P/B negativo, falta ROE»: un múltiplo negativo (McDonald's, −586)
+ *  tiene su cifra al lado, y no falta: no se puede comparar con un máximo (24 dic). */
+function porQueSinComprobar(checks: ScreenCheck[]) {
+  const nombres = (conMotivo: boolean) =>
+    checks.filter((c) => c.estado === 'sin_dato' && !!c.motivo === conMotivo).map((c) => etiqueta(c.metric)).join(', ')
+  const [negativos, faltan] = [nombres(true), nombres(false)]
+  return [negativos && `${negativos} negativo`, faltan && `falta ${faltan}`].filter(Boolean).join(', ')
+}
+
+/** Lo mismo para el recuento de arriba: decía «les falta un dato» encima de «P/B negativo ·
+ *  P/B: -586,00». */
+function porQueQuedanSinComprobar(filas: ScreenRow[]) {
+  const checks = filas
+    .filter((f) => f.estado === 'sin_comprobar')
+    .flatMap((f) => f.checks.filter((c) => c.estado === 'sin_dato'))
+  const negativo = checks.some((c) => c.motivo)
+  if (!negativo) return 'les falta un dato'
+  return checks.some((c) => !c.motivo) ? 'falta un dato o un múltiplo sale negativo' : 'un múltiplo sale negativo'
+}
+
 /** `incrustada`: dentro de Explorar, con su título como subtítulo (h2) bajo el de la pantalla. */
 export function ScreenerPage({ incrustada = false }: { incrustada?: boolean } = {}) {
   // Si los presets no llegan se dice, con «Reintentar»: antes el fallo hacía
@@ -182,7 +202,7 @@ export function ScreenerPage({ incrustada = false }: { incrustada?: boolean } = 
               {[
                 result.no_pasan > 0 && `${result.no_pasan} no ${plural(result.no_pasan, 'pasa', 'pasan')}`,
                 result.sin_comprobar > 0 &&
-                  `${result.sin_comprobar} sin comprobar (les falta un dato; no es un suspenso)`,
+                  `${result.sin_comprobar} sin comprobar (${porQueQuedanSinComprobar(result.results)}; no es un suspenso)`,
               ]
                 .filter(Boolean)
                 .join(' · ')}
@@ -207,11 +227,7 @@ export function ScreenerPage({ incrustada = false }: { incrustada?: boolean } = 
                   </Link>
                   <span className={`text-xs font-medium ${ESTILO_FILA[row.estado]}`}>
                     {etiqueta(row.estado, { mayuscula: true })}
-                    {row.estado === 'sin_comprobar' &&
-                      ` · falta ${row.checks
-                        .filter((c) => c.estado === 'sin_dato')
-                        .map((c) => etiqueta(c.metric))
-                        .join(', ')}`}
+                    {row.estado === 'sin_comprobar' && ` · ${porQueSinComprobar(row.checks)}`}
                   </span>
                 </div>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -220,7 +236,7 @@ export function ScreenerPage({ incrustada = false }: { incrustada?: boolean } = 
                       key={check.metric}
                       title={`${etiqueta(check.metric, { mayuscula: true })}: ${
                         check.estado === 'sin_dato'
-                          ? etiqueta(check.estado)
+                          ? (check.motivo ?? etiqueta(check.estado))
                           : fmtMetric(check.metric, check.actual, check.value)
                       }`}
                       className={`rounded-full px-2 py-0.5 text-xs ${ESTILO_CHECK[check.estado]}`}

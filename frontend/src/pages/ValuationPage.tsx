@@ -16,7 +16,7 @@ import { fmtCompacto, fmtNum, fmtPct, fmtPrecio, fmtValorRedondo } from '../lib/
 import { Ventana } from '../components/Ventana'
 import { MarcoTabla } from '../components/MarcoTabla'
 import { DeudaParcial } from '../components/ticker/DeudaParcial'
-import { BarraRango, textoRango } from '../components/valoracion/ResumenDcf'
+import { AvisoFinanciera, BarraRango, textoRango } from '../components/valoracion/ResumenDcf'
 import { PARAM_SIMBOLO } from '../components/valoracion/ruta'
 
 const ESCENARIOS = ['bajista', 'base', 'alcista'] as const
@@ -30,12 +30,13 @@ const TONO: Record<NombreEscenario, string> = {
 
 const pct = (v: number | null | undefined, d = 1) => fmtPct(v, d)
 
-function RangoGlobalPanel({ g }: { g: RangoGlobal }) {
+function RangoGlobalPanel({ g, avisoFinanciera }: { g: RangoGlobal; avisoFinanciera?: string }) {
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4">
       <h2 className="text-sm font-semibold text-slate-800">
         Rango de valor, del escenario más pesimista al más optimista
       </h2>
+      <AvisoFinanciera texto={avisoFinanciera} />
       <div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <span className="text-2xl font-semibold tabular-nums text-slate-900">
           {textoRango(g.bajo, g.alto)}
@@ -319,7 +320,11 @@ function InversoPanel({ inv }: { inv: DcfInverso }) {
                 {pct(p.discount_rate, 0)}
               </span>
               {p.crecimiento_implicito === null ? (
-                <span className="text-xs text-amber-800">fuera de rango</span>
+                // Por qué lado se sale: «fuera de rango» no decía si el precio pide más
+                // de lo que mide el cálculo o descuenta un desplome (24 dic).
+                <span className="text-xs text-amber-800" title={p.motivo ?? undefined}>
+                  {p.texto ?? 'fuera de rango'}
+                </span>
               ) : (
                 <>
                   <div className="relative h-2 flex-1 rounded-full bg-slate-100">
@@ -381,7 +386,12 @@ export function ComparablesPanel({ c }: { c: Comparables }) {
             <span className="text-lg font-semibold tabular-nums text-slate-900">
               {/* Con los dos decimales con que se sirven: con uno, 22,44 fuera de
                   15,02–22,36 se leía «15,0 – 22,4 · cotiza a 22,4 (fuera)» (revisión 11). */}
-              {c.etiqueta_multiplo} {fmtNum(c.intervalo.bajo)} – {fmtNum(c.intervalo.alto)}
+              {/* Un extremo bajo en cero es que la muestra no pone límite por abajo
+                  (salía «P/E -0,34 – 34,66»; 24 dic), no un suelo. */}
+              {c.etiqueta_multiplo}{' '}
+              {c.intervalo.bajo > 0
+                ? `${fmtNum(c.intervalo.bajo)} – ${fmtNum(c.intervalo.alto)}`
+                : `hasta ${fmtNum(c.intervalo.alto)}`}
             </span>
             <span className="text-sm text-slate-500">
               cotiza a{' '}
@@ -788,7 +798,7 @@ export function ValuationPage() {
 
       {data && (
         <>
-          {data.rango_global && <RangoGlobalPanel g={data.rango_global} />}
+          {data.rango_global && <RangoGlobalPanel g={data.rango_global} avisoFinanciera={data.aviso_financiera} />}
           <SensibilidadPanel s={data.sensibilidad} />
           <Escenarios
             key={version}

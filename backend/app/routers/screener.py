@@ -142,7 +142,7 @@ def run_screen(
         )
 
     # Las que no se pudieron comprobar, entre las que pasan y las que suspenden:
-    # les falta un dato, no les sobra un defecto.
+    # les falta un dato (o un múltiplo sale negativo), no les sobra un defecto.
     orden = {PASA: 0, SIN_COMPROBAR: 1, NO_PASA: 2}
     rows.sort(key=lambda r: (orden[r["estado"]], r["symbol"]))
     return {
@@ -157,7 +157,8 @@ def run_screen(
         "note": (
             "El screener evalúa el universo que le das, no todo el mercado: los "
             "tiers gratuitos no permiten barridos masivos. Un dato ausente nunca "
-            "aprueba su filtro, ni lo suspende: la empresa queda sin comprobar."
+            "aprueba su filtro, ni lo suspende, y un múltiplo negativo frente a un "
+            "máximo tampoco: la empresa queda sin comprobar."
         ),
     }
 

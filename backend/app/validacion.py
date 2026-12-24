@@ -85,7 +85,7 @@ def _barras(payload: dict) -> dict:
             tiradas += 1
             continue
         fila = {**b, "close": cierre}
-        for campo in ("open", "high", "low"):
+        for campo in ("open", "high", "low", "close_sin_dividendos"):
             if campo in fila:
                 fila[campo] = datos.precio(fila[campo])
         if "volume" in fila:

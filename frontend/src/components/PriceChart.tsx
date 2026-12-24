@@ -339,7 +339,8 @@ export function PriceChart({ history }: { history: History }) {
           history.indicators[key].some((v) => v !== null) ? (
             <span key={key} className="flex items-center gap-1">
               <span className="h-0.5 w-4" style={{ backgroundColor: `var(--${token})` }} />
-              {label}
+              {/* En 5Y y 10Y las barras son semanas, y las medias también. */}
+              {history.interval === '1week' ? `${label} semanas` : label}
             </span>
           ) : null,
         )}

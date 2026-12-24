@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
@@ -11,13 +12,14 @@ from app import desdoblamientos
 from app.analysis.fundamentals import derive_ratio_series, growth_summary, nota_deuda_parcial
 from app.analysis.health import es_financiera, health_snapshot
 from app.analysis import logos
-from app.analysis.indicators import macd, rsi, sma
+from app.analysis.indicators import macd, primera_barra, rsi, sma
 from app.analysis.risk import annualized_volatility, beta, daily_returns, max_drawdown, ventana
+from app.analysis.screener import multiplo_sin_lectura
 from app.analysis.valuation import cimientos, scenario_set, sensitivity_grid
 from app.cache.cache import MarketDataService
 from app.config import settings
 from app.deps import get_service
-from app.formato import decimales_precio
+from app.formato import ZONA_MERCADO, decimales_precio
 from app.providers.base import DataNotFoundError
 from app.providers.router import AllProvidersFailedError
 from app.schemas.market import (
@@ -32,18 +34,25 @@ from app.simbolos import SimboloRuta, validar_simbolo
 router = APIRouter(prefix="/api/stocks", tags=["stocks"])
 
 
-# range -> (intervalo, nº de barras). 5A/10A usan barras semanales para
-# mantener el payload razonable; los indicadores se calculan sobre el
-# intervalo mostrado (convención de las plataformas de charting).
-_RANGES: dict[str, tuple[str, int]] = {
-    "1M": ("1day", 22),
-    "3M": ("1day", 66),
-    "6M": ("1day", 130),
-    "1Y": ("1day", 252),
-    "5Y": ("1week", 261),
-    "10Y": ("1week", 522),
+# range -> (intervalo, meses hacia atrás; None = lo que va de año). 5A/10A usan
+# barras semanales para mantener el payload razonable; los indicadores se
+# calculan sobre el intervalo mostrado (convención de las plataformas de charting).
+_RANGES: dict[str, tuple[str, int | None]] = {
+    "1M": ("1day", 1),
+    "3M": ("1day", 3),
+    "6M": ("1day", 6),
+    "YTD": ("1day", None),
+    "1Y": ("1day", 12),
+    "5Y": ("1week", 60),
+    "10Y": ("1week", 120),
 }
 
+# Cuántas barras se piden: el rango más largo de cada intervalo más las 199 que la
+# media de 200 necesita antes de la primera, que se recortan DESPUÉS de calcular.
+# Con las del rango a secas, el RSI 14 de BTC-USD era 44,3 en 1Y y 21,4 en 1M, y la
+# SMA 200 no existía por debajo del año (revisión del 24 dic). Un año de cripto son
+# 365 barras, no 252. El mismo número para todos los rangos: una sola descarga.
+_BARRAS = {"1day": 600, "1week": 730}
 
 
 def _fetch(service: MarketDataService, data_type: str, **kwargs) -> dict:
@@ -148,33 +157,35 @@ def get_history(
     service: MarketDataService = Depends(get_service),
 ):
     symbol = validar_simbolo(symbol)
-    if range == "YTD":
-        days = (datetime.now(timezone.utc) - datetime(
-            datetime.now(timezone.utc).year, 1, 1, tzinfo=timezone.utc
-        )).days
-        interval, outputsize = "1day", max(int(days * 5 / 7), 5)
-    else:
-        interval, outputsize = _RANGES[range]
-
+    interval, meses = _RANGES[range]
     payload = _fetch(
-        service, "price_history", symbol=symbol, interval=interval, outputsize=outputsize
+        service, "price_history", symbol=symbol, interval=interval, outputsize=_BARRAS[interval]
     )
 
-    closes = pd.Series([bar["close"] for bar in payload["bars"]], dtype="float64")
+    barras = payload["bars"]
+    closes = pd.Series([bar["close"] for bar in barras], dtype="float64")
     macd_df = macd(closes)
-    payload["range"] = range
-    payload["indicators"] = {
-        "sma20": _medias(sma(closes, 20)),
-        "sma50": _medias(sma(closes, 50)),
-        "sma200": _medias(sma(closes, 200)),
-        "rsi14": _nan_to_none(rsi(closes, 14)),
-        "macd": {
-            "macd": _nan_to_none(macd_df["macd"]),
-            "signal": _nan_to_none(macd_df["signal"]),
-            "histogram": _nan_to_none(macd_df["histogram"]),
+    # El año, el de la bolsa: a las 02:00 UTC del 1 de enero en Nueva York aún es el anterior.
+    desde = primera_barra(
+        [date.fromisoformat(str(bar["ts"])[:10]) for bar in barras], meses,
+        datetime.now(ZoneInfo(ZONA_MERCADO)).year,
+    )
+    return {
+        **payload,
+        "range": range,
+        "bars": barras[desde:],
+        "indicators": {
+            "sma20": _medias(sma(closes, 20)[desde:]),
+            "sma50": _medias(sma(closes, 50)[desde:]),
+            "sma200": _medias(sma(closes, 200)[desde:]),
+            "rsi14": _nan_to_none(rsi(closes, 14)[desde:]),
+            "macd": {
+                "macd": _nan_to_none(macd_df["macd"][desde:]),
+                "signal": _nan_to_none(macd_df["signal"][desde:]),
+                "histogram": _nan_to_none(macd_df["histogram"][desde:]),
+            },
         },
     }
-    return payload
 
 
 # ---------------------------------------------------------------------------
@@ -410,13 +421,18 @@ def get_peers(symbol: SimboloRuta, service: MarketDataService = Depends(get_serv
         "debt_to_equity", "dividend_yield", "revenue_growth_5y", "beta",
     ]
     percentiles = {}
+    hay_negativos = False
     if target_metrics:
         for key in comparison_keys:
-            values = [
+            con_dato = [
                 r["metrics"].get(key) for r in rows if r["metrics"].get(key) is not None
             ]
+            # Un múltiplo negativo no es el más bajo de la muestra: ni tiene percentil ni
+            # cuenta para el de los demás, tampoco para el mínimo de tres.
+            values = [v for v in con_dato if not multiplo_sin_lectura(key, v)]
+            hay_negativos = hay_negativos or len(values) < len(con_dato)
             target = target_metrics.get(key)
-            if target is None or len(values) < 3:
+            if target is None or multiplo_sin_lectura(key, target) or len(values) < 3:
                 percentiles[key] = None
                 continue
             below = sum(1 for v in values if v <= target)
@@ -429,7 +445,9 @@ def get_peers(symbol: SimboloRuta, service: MarketDataService = Depends(get_serv
         "source": peers_payload["source"],
         "as_of": peers_payload["as_of"],
         "cached": peers_payload.get("cached", False),
-        "note": "Percentil = % de la muestra (empresa + pares) con valor ≤ al de la empresa.",
+        "note": "Percentil = % de la muestra (empresa + pares) con valor ≤ al de la empresa."
+        + (" Un múltiplo negativo (pérdidas o patrimonio negativo) queda fuera: no es que sea bajo, es que no se "
+           "puede comparar." if hay_negativos else ""),
     }
 
 
@@ -441,7 +459,8 @@ SESIONES_RIESGO = 252
 def get_risk(symbol: SimboloRuta, service: MarketDataService = Depends(get_service)):
     """Beta vs. SPY, volatilidad anualizada y máximo drawdown (1 año).
 
-    Reutiliza el histórico ya cacheado del gráfico: coste marginal cero.
+    Reutiliza el histórico de un año que ya descarga el análisis de la ficha (la
+    misma entrada de caché): coste marginal cero.
     """
     symbol = validar_simbolo(symbol)
     history = _fetch(service, "price_history", symbol=symbol, interval="1day", outputsize=SESIONES_RIESGO)

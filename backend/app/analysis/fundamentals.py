@@ -35,6 +35,32 @@ def _div(a: float | None, b: float | None) -> float | None:
     return a / b
 
 
+def _sobre_positivo(a: float | None, b: float | None) -> float | None:
+    """`a / b` solo si `b` es positivo: con un denominador negativo el cociente
+    cambia de signo y dice lo contrario. McDonald's, con 40 mil millones de deuda
+    y −1,8 mil millones de patrimonio, salía con una deuda/capital de −22 («baja»)
+    y Boeing, con pérdidas y patrimonio negativo, con un ROE de +302 % (revisión
+    del 24 dic)."""
+    return _div(a, b) if b is not None and b > 0 else None
+
+
+def _sin_lectura(equity: float | None, invested: float | None) -> dict[str, str]:
+    """Por qué ROE, deuda/capital o ROIC no tienen lectura aunque los datos estén.
+
+    Un None a secas decía «falta deuda/capital», y no falta: lo que pasa es peor
+    que un ratio alto. El motivo va aparte para que la tesis y el informe lo
+    digan en vez de callarse (revisión del 24 dic)."""
+    motivos = {}
+    if equity is not None and equity <= 0:
+        cual = "patrimonio neto negativo" if equity < 0 else "patrimonio neto de cero"
+        motivos["roe"] = f"{cual}: el ROE no mide la rentabilidad"
+        motivos["debt_to_equity"] = f"{cual}: la deuda/capital no mide el apalancamiento"
+    if invested is not None and invested <= 0:
+        motivos["roic"] = ("el capital invertido (patrimonio más deuda menos efectivo) no es positivo: "
+                           "el ROIC no mide la rentabilidad")
+    return motivos
+
+
 def _sub(a: float | None, b: float | None) -> float | None:
     if a is None or b is None:
         return None
@@ -108,7 +134,10 @@ def partida(periodo: dict, campo: str, obtenido_en: str | None = None) -> dict:
 
 
 def derive_ratio_series(periods: list[dict]) -> list[dict]:
-    """Serie anual de ratios; cada elemento conserva el año y el fin de periodo."""
+    """Serie anual de ratios; cada elemento conserva el año y el fin de periodo.
+
+    Con el patrimonio negativo, ROE y deuda/capital van a None, y `sin_lectura`
+    dice por qué (`_sin_lectura`); la clave solo existe cuando pasa."""
     out = []
     for p in periods:
         revenue = p.get("revenue")
@@ -120,6 +149,7 @@ def derive_ratio_series(periods: list[dict]) -> list[dict]:
         invested = None
         if equity is not None and debt is not None:
             invested = equity + debt - (p.get("cash") or 0.0)
+        sin_lectura = _sin_lectura(equity, invested)
         out.append(
             {
                 "fiscal_year": p["fiscal_year"],
@@ -133,14 +163,15 @@ def derive_ratio_series(periods: list[dict]) -> list[dict]:
                 "net_margin": _div(p.get("net_income"), revenue),
                 "fcf_margin": _div(fcf, revenue),
                 "roa": _div(p.get("net_income"), assets),
-                "roe": _div(p.get("net_income"), equity),
-                "roic": _div(
+                "roe": _sobre_positivo(p.get("net_income"), equity),
+                "roic": _sobre_positivo(
                     ebit * (1 - ROIC_TAX_RATE) if ebit is not None else None, invested
                 ),
                 "current_ratio": _div(p.get("current_assets"), p.get("current_liabilities")),
-                "debt_to_equity": _div(debt, equity),
+                "debt_to_equity": _sobre_positivo(debt, equity),
                 "interest_coverage": _div(ebit, p.get("interest_expense")),
                 "asset_turnover": _div(revenue, assets),
+                **({"sin_lectura": sin_lectura} if sin_lectura else {}),
             }
         )
     return out

@@ -115,7 +115,10 @@ export interface FinancialPeriod {
 
 export interface RatioPeriod {
   fiscal_year: string
-  [key: string]: string | number | null | undefined
+  /** Por qué ROE, ROIC o deuda/capital van sin cifra teniendo los datos: patrimonio
+   *  o capital invertido no positivo. Ausente si no pasa. */
+  sin_lectura?: Record<string, string>
+  [key: string]: string | number | null | undefined | Record<string, string>
 }
 
 export interface Financials extends Sourced {
@@ -328,6 +331,8 @@ export interface ScreenCheck {
   passed: boolean
   /** «sin_dato» no es un suspenso: falta el dato (revisión 12, visual). */
   estado: 'pasa' | 'no_pasa' | 'sin_dato'
+  /** Un múltiplo negativo frente a un máximo: hay cifra, pero no se puede comparar. */
+  motivo?: string
 }
 
 export interface ScreenRow {
@@ -1163,6 +1168,9 @@ export interface CalendarioMercado {
 export interface MultipleStats {
   available: boolean
   n: number
+  /** Primera y última observación (ISO): cada múltiplo empieza cuando puede. */
+  desde?: string
+  hasta?: string
   reason?: string
   current?: number | null
   median?: number
@@ -1180,7 +1188,8 @@ export interface ValuationHistory {
   multiples: Record<string, MultipleStats>
   cheapness_score: number | null
   reading: string
-  years_covered: number
+  /** Los años medidos entre la primera y la última observación, no los pedidos. */
+  years_covered: number | null
   caveats: string[]
 }
 
@@ -1274,6 +1283,8 @@ export interface DeepDiveReport {
     total_debt: number | null
     cash: number | null
     debt_to_equity: number | null
+    /** Por qué `debt_to_equity` va sin cifra con patrimonio negativo; ausente si no pasa. */
+    deuda_capital_motivo?: string
     interest_coverage: number | null
     altman_z: AltmanZ
     piotroski_f: { score: number | null; max_possible: number; signals: PiotroskiSignal[] }
@@ -1476,6 +1487,9 @@ export interface PercentilHistorico {
   n: number
   actual: number | null
   motivo?: string
+  /** Solo cuando pasa: el dato está, pero con patrimonio o capital invertido no
+   *  positivo el cociente no dice nada (`motivo`). */
+  sin_lectura?: true
   percentil?: number | null
   percentil_favorable?: number | null
   orientacion?: 'alto_mejor' | 'bajo_mejor'
@@ -1487,7 +1501,7 @@ export interface PercentilHistorico {
 }
 
 export interface AvisoHistorico {
-  tipo: 'deterioro' | 'maximo'
+  tipo: 'deterioro' | 'maximo' | 'sin_lectura'
   metricas: string[]
   advertencia: string
 }
@@ -1789,6 +1803,8 @@ export interface DcfInverso {
       discount_rate: number
       crecimiento_implicito: number | null
       motivo: string | null
+      /** Solo sin solución: «más del 60 %» o «una caída de más del 50 %». */
+      texto?: string
     }[]
     rango?: { bajo: number; alto: number }
     nota: string
@@ -1871,6 +1887,8 @@ export interface Valoracion {
    *  con escenarios tuyos pensados para un FCF del otro signo. Lo propuesto
    *  siempre va en orden (revisión 15, H1). */
   aviso_orden?: string
+  /** Solo en un banco o una aseguradora: su flujo operativo no es caja libre. */
+  aviso_financiera?: string
   disclaimer: string
   computed_by: string
 }
@@ -1883,6 +1901,8 @@ export type DcfDelInforme = (ResumenValoracion & { disponible: true }) | { dispo
  *  `Valoracion` que trae también el `dcf` del informe completo. Una sola forma
  *  para las dos vistas; aquí la deuda neta puede faltar (el informe no da 422). */
 export interface ResumenValoracion {
+  /** Como en `Valoracion`. */
+  aviso_financiera?: string
   escenarios: Record<string, EscenarioValoracion>
   rango_global: RangoGlobal | null
   entradas: {

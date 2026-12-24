@@ -237,14 +237,23 @@ def debt_section(periods: list[dict], ratios: list[dict], market_cap: float | No
         {"year": p.get("fiscal_year"), "total_debt": total_debt(p), "cash": p.get("cash")}
         for p in periods
     ]
-    leverage_trend = _trend([r.get("debt_to_equity") for r in ratios])
     latest_ratio = ratios[-1] if ratios else {}
+    # Con patrimonio negativo el cociente cambia de signo: MCD (−22,33) salía «(bajo)
+    # … el apalancamiento viene bajando» (revisión del 24 dic). Con un solo año así
+    # tampoco hay tendencia: los años que quedan se saltan justo el peor.
+    sin_lectura = _deuda_capital_sin_lectura(latest_ratio)
+    leverage_trend = (
+        None if any(_deuda_capital_sin_lectura(r) for r in ratios)
+        else _trend([r.get("debt_to_equity") for r in ratios])
+    )
 
     return {
         "net_debt": health.get("net_debt"),
         "total_debt": total_debt(latest),
         "cash": latest.get("cash"),
         "debt_to_equity": latest_ratio.get("debt_to_equity"),
+        # Solo cuando pasa: por qué la casilla va sin cifra teniendo los datos.
+        **({"deuda_capital_motivo": sin_lectura} if sin_lectura else {}),
         "interest_coverage": health.get("interest_coverage"),
         "altman_z": health.get("altman_z"),
         "piotroski_f": health.get("piotroski_f"),
@@ -258,8 +267,19 @@ def debt_section(periods: list[dict], ratios: list[dict], market_cap: float | No
             net_debt=health.get("net_debt"), altman=(health.get("altman_z") or {}).get("score"),
             deuda_parcial=health.get("deuda_parcial"),
             altman_aplica=(health.get("altman_z") or {}).get("aplica") is not False,
+            sin_lectura=sin_lectura,
         ),
     }
+
+
+def _deuda_capital_sin_lectura(ratio: dict) -> str | None:
+    """El motivo por el que la deuda/capital de ese ejercicio no tiene lectura
+    (`fundamentals.derive_ratio_series`), o None si la tiene o falta el dato."""
+    return (ratio.get("sin_lectura") or {}).get("debt_to_equity")
+
+
+def _frase(texto: str) -> str:
+    return texto[0].upper() + texto[1:]
 
 
 def _lista(nombres: list[str]) -> str:
@@ -268,7 +288,8 @@ def _lista(nombres: list[str]) -> str:
 
 def _debt_reading(d_e: float | None, coverage: float | None, trend: str | None, *,
                   net_debt: float | None = None, altman: float | None = None,
-                  deuda_parcial: list[str] | None = None, altman_aplica: bool = True) -> str:
+                  deuda_parcial: list[str] | None = None, altman_aplica: bool = True,
+                  sin_lectura: str | None = None) -> str:
     """La lectura de «Deuda y solidez».
 
     Antes decía «Sin datos de endeudamiento» en cuanto faltaban deuda/capital y
@@ -276,13 +297,18 @@ def _debt_reading(d_e: float | None, coverage: float | None, trend: str | None, 
     contradicción en dos líneas. Ahora «sin datos» solo si faltan TODOS los datos
     de la sección; si no, dice lo que hay y nombra lo que falta."""
     campos = {"deuda neta": net_debt, "deuda/capital": d_e, "cobertura de intereses": coverage}
+    if sin_lectura:
+        # No «falta»: los datos están y lo que dicen es peor que un ratio alto.
+        del campos["deuda/capital"]
     # En una financiera la Z no «falta»: no se aplica, y se dice al final (M16).
     if altman_aplica:
         campos["Altman Z"] = altman
     faltan = [nombre for nombre, v in campos.items() if v is None]
-    if len(faltan) == len(campos):
+    if len(faltan) == len(campos) and not sin_lectura:
         return "Sin datos de endeudamiento." + ("" if altman_aplica else " El Altman Z no aplica a financieras.")
     parts = []
+    if sin_lectura:
+        parts.append(_frase(sin_lectura))
     if d_e is not None:
         parts.append(
             # Cada cifra, de su lado de los umbrales que la clasifican: 2,004 y
@@ -401,7 +427,20 @@ def _riesgos(
     latest_ratio = ratios[-1] if ratios else {}
 
     d_e = latest_ratio.get("debt_to_equity")
-    if d_e is None:
+    sin_lectura = _deuda_capital_sin_lectura(latest_ratio)
+    if sin_lectura:
+        # Comprobado, y es un riesgo: con el cociente en negativo, MCD salía sin
+        # riesgos y sin nada «sin comprobar» (revisión del 24 dic).
+        risks.append(
+            {
+                "type": "Patrimonio negativo",
+                "severity": "alto",
+                "evidence": _frase(sin_lectura),
+                "why": ("No queda colchón contable: lo que debe se apoya solo en la caja que genere. Pasa por "
+                        "pérdidas acumuladas o por recompras con deuda; mira cuál de las dos es."),
+            }
+        )
+    elif d_e is None:
         sin_comprobar.append("deuda/capital")
     if d_e is not None and d_e > 2:
         risks.append(
