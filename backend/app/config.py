@@ -29,7 +29,6 @@ class Settings(BaseSettings):
 
     finnhub_api_key: str = ""
     twelvedata_api_key: str = ""
-    alphavantage_api_key: str = ""
     fred_api_key: str = ""
     anthropic_api_key: str = ""
     # El modelo de Claude (ítem 1.11). Sonnet 5.5 basta para extraer con forma
@@ -120,7 +119,6 @@ CACHE_TTL_SECONDS: dict[str, int] = {
 PROVIDER_RATE_LIMITS: dict[str, tuple[tuple[int, int], ...]] = {
     "finnhub": ((60, 60),),                       # 60 llamadas / minuto
     "twelvedata": ((8, 60), (800, 24 * 3600)),    # 8/min y 800 créditos/día
-    "alphavantage": ((25, 24 * 3600),),           # 25/día — no se usa por defecto
     "fred": ((120, 60),),                         # generoso; límite nominal
     "edgar": ((300, 60),),                        # SEC pide <=10 req/s; margen amplio
     "yfinance": ((60, 60),),                      # no oficial: autolimitación prudente

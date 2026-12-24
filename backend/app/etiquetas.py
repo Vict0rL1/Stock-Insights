@@ -339,7 +339,6 @@ FUENTES: dict[str, str] = {
     "yfinance": "Yahoo Finance",
     "finnhub": "Finnhub",
     "twelvedata": "Twelve Data",
-    "alphavantage": "Alpha Vantage",
     "edgar": "SEC EDGAR",
     "fred": "FRED",
 }

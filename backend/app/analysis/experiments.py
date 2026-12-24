@@ -337,21 +337,6 @@ def corregir_multiples(pvalores: dict[str, float], alfa: float = 0.05) -> dict:
     }
 
 
-def pvalor_desde_bootstrap(diferencias: list[float]) -> float:
-    """p-valor a dos colas de una distribución bootstrap de diferencias.
-
-    No se asume normalidad: se cuenta directamente qué proporción de la
-    distribución queda al otro lado del cero. Los retornos financieros tienen
-    colas gordas y asumir normalidad aquí estrecharía el resultado.
-    """
-    if not diferencias:
-        return 1.0
-    n = len(diferencias)
-    por_debajo = sum(1 for d in diferencias if d <= 0) / n
-    por_encima = sum(1 for d in diferencias if d >= 0) / n
-    return min(1.0, 2 * min(por_debajo, por_encima))
-
-
 # --- El registro --------------------------------------------------------------
 
 

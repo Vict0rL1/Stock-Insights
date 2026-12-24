@@ -46,7 +46,6 @@ from app.analysis.experiments import (  # noqa: E402
     historial,
     corte_fijo,
     partir_con_corte,
-    pvalor_desde_bootstrap,
     registrar,
     sharpe_deflactado,
 )

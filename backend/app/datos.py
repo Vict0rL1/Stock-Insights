@@ -25,10 +25,10 @@ se calcula un tamaño sobre un supuesto que nadie declaró.
 
 ## Por qué así y no con un tipo envolvente en todas partes
 
-Este módulo NO pretende que toda la app pase a manejar `Dato`. Eso sería una
-refactorización enorme para un beneficio que se consigue en dos sitios: la
-frontera de entrada (donde el dato llega del proveedor) y los puntos donde se
-decide (donde la ausencia tiene consecuencias). En medio, `None` sigue valiendo.
+El beneficio se consigue en dos sitios: la frontera de entrada (donde el dato
+llega del proveedor) y los puntos donde se decide (donde la ausencia tiene
+consecuencias). En medio, `None` sigue valiendo, así que un dato lleva su `Estado`
+al lado y no va envuelto. (Hubo un tipo `Dato` para eso; nadie llegó a usarlo.)
 
 Lo que sí es de uso general son los saneadores: `numero()` y `precio()`. Son
 la respuesta a que `NaN` sea *truthy* y a que `float("inf")` pase cualquier
@@ -39,7 +39,6 @@ from __future__ import annotations
 
 import math
 from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
-from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
@@ -61,74 +60,6 @@ class Estado(str, Enum):
     # serlo, texto donde iba un número. Se separa de DESCONOCIDO porque exige
     # una acción distinta: DESCONOCIDO se reintenta, ERROR se investiga.
     ERROR = "error"
-
-
-@dataclass(frozen=True)
-class Dato:
-    """Un valor con su procedencia y su estado. Inmutable a propósito.
-
-    Cumple el principio «toda cifra lleva fuente y fecha» haciéndolo difícil de
-    incumplir: para construir un `Dato` válido hay que decir de dónde salió.
-    """
-
-    valor: Any
-    estado: Estado = Estado.VALIDO
-    motivo: str | None = None
-    fuente: str | None = None
-    fecha: str | None = None
-
-    # --- Constructores, que se leen mejor que el constructor por defecto ---
-
-    @classmethod
-    def valido(cls, valor: Any, fuente: str | None = None, fecha: str | None = None) -> Dato:
-        return cls(valor, Estado.VALIDO, None, fuente, fecha)
-
-    @classmethod
-    def desconocido(cls, motivo: str, fuente: str | None = None) -> Dato:
-        return cls(None, Estado.DESCONOCIDO, motivo, fuente, None)
-
-    @classmethod
-    def viejo(
-        cls, valor: Any, motivo: str, fuente: str | None = None, fecha: str | None = None
-    ) -> Dato:
-        return cls(valor, Estado.VIEJO, motivo, fuente, fecha)
-
-    @classmethod
-    def error(cls, motivo: str, fuente: str | None = None) -> Dato:
-        return cls(None, Estado.ERROR, motivo, fuente, None)
-
-    # --- Consultas ---
-
-    @property
-    def hay_valor(self) -> bool:
-        """¿Hay un número con el que operar? VIEJO cuenta: viejo no es ausente."""
-        return self.estado in (Estado.VALIDO, Estado.VIEJO) and self.valor is not None
-
-    @property
-    def es_fiable(self) -> bool:
-        """Solo VALIDO. Para decisiones que no deben tomarse con dato viejo."""
-        return self.estado is Estado.VALIDO and self.valor is not None
-
-    def o(self, defecto: Any, porque: str) -> Any:
-        """El valor, o un defecto que hay que JUSTIFICAR por escrito.
-
-        El segundo argumento es obligatorio a propósito. Todos los fallos de
-        esta familia empezaron con un `or 0` que nadie escribió conscientemente;
-        tener que redactar el motivo obliga a mirar si el defecto es de verdad
-        neutro. Casi nunca lo es.
-        """
-        if not porque:
-            raise ValueError("Un valor por defecto sin motivo escrito no se acepta.")
-        return self.valor if self.hay_valor else defecto
-
-    def a_json(self) -> dict:
-        return {
-            "valor": self.valor,
-            "estado": self.estado.value,
-            "motivo": self.motivo,
-            "fuente": self.fuente,
-            "fecha": self.fecha,
-        }
 
 
 # --- Saneadores. Aquí es donde se paran NaN e infinito. --------------------
@@ -214,11 +145,6 @@ def porcentaje(valor: Any, maximo: float = 1000.0) -> float | None:
     if f is None or f < 0 or f > maximo:
         return None
     return f
-
-
-def todos_finitos(*valores: Any) -> bool:
-    """¿Se puede operar con todos? Una guarda para fórmulas de varios términos."""
-    return all(numero(v) is not None for v in valores)
 
 
 # --- Lo que falta, contado y con nombre ------------------------------------

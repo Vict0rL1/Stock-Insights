@@ -14,14 +14,11 @@ import math
 import pytest
 
 from app.datos import (
-    Dato,
-    Estado,
     faltantes,
     indeterminado,
     numero,
     porcentaje,
     precio,
-    todos_finitos,
 )
 
 NAN = float("nan")
@@ -83,61 +80,6 @@ def test_porcentaje_rechaza_negativos_y_disparates():
 def test_porcentaje_acepta_cero():
     """Cero es un porcentaje legítimo: una empresa puede no crecer."""
     assert porcentaje(0) == 0.0
-
-
-# --- todos_finitos() ------------------------------------------------------
-
-
-def test_todos_finitos():
-    assert todos_finitos(1, 2.5, "3")
-    assert not todos_finitos(1, NAN)
-    assert not todos_finitos(1, None)
-
-
-# --- Dato -----------------------------------------------------------------
-
-
-def test_un_dato_valido_lleva_fuente_y_fecha():
-    d = Dato.valido(150.0, fuente="finnhub", fecha="2026-09-29T10:00:00+00:00")
-    assert d.es_fiable and d.hay_valor
-    assert d.a_json()["fuente"] == "finnhub"
-
-
-def test_desconocido_no_tiene_valor_y_explica_por_que():
-    d = Dato.desconocido("la API no respondió")
-    assert not d.hay_valor and not d.es_fiable
-    assert d.estado is Estado.DESCONOCIDO
-    assert "no respondió" in d.motivo
-
-
-def test_viejo_si_tiene_valor_pero_no_es_fiable():
-    """Viejo no es ausente: un precio de hace diez minutos sirve, diciéndolo."""
-    d = Dato.viejo(150.0, "de hace 3 horas", fecha="2026-09-29T07:00:00+00:00")
-    assert d.hay_valor           # se puede operar con él
-    assert not d.es_fiable       # pero no callándoselo
-
-
-def test_error_se_distingue_de_desconocido():
-    """DESCONOCIDO se reintenta; ERROR se investiga. No son el mismo caso."""
-    assert Dato.error("vino un NaN").estado is Estado.ERROR
-    assert Dato.desconocido("sin respuesta").estado is Estado.DESCONOCIDO
-
-
-def test_el_valor_por_defecto_exige_un_motivo_escrito():
-    """La guarda contra el `or 0` involuntario.
-
-    Todos los fallos de esta familia empezaron con un defecto que nadie escribió
-    a conciencia. Tener que redactar el porqué obliga a mirar si el defecto es
-    de verdad neutro — y en una cartera casi nunca lo es.
-    """
-    d = Dato.desconocido("sin dato")
-    assert d.o(0.0, porque="aquí cero sí es neutro") == 0.0
-    with pytest.raises(ValueError):
-        d.o(0.0, porque="")
-
-
-def test_un_dato_valido_devuelve_su_valor_no_el_defecto():
-    assert Dato.valido(42.0).o(0.0, porque="da igual") == 42.0
 
 
 # --- faltantes() e indeterminado() ----------------------------------------

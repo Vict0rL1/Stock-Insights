@@ -189,15 +189,6 @@ export function fmtCifras(valor: Num, cifras = 3): string {
   return fmtNum(valor, Math.max(0, cifras - 1 - exponente), { ceros: false })
 }
 
-/**
- * El valor de un `<input type="number">`: el navegador lo exige con punto
- * decimal y sin miles («12.5»), sea cual sea el idioma. No es texto para leer;
- * está aquí para que sea el único `toFixed` del código.
- */
-export function valorDeCampo(valor: number, decimales: number): string {
-  return valor.toFixed(decimales)
-}
-
 /** Hasta `max` decimales, sin ceros a la derecha: 400,0 → «400». */
 const corto = (valor: number, max: number) => fmtNum(valor, max, { ceros: false })
 

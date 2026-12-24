@@ -231,17 +231,6 @@ def test_un_fichero_vacio_no_cuenta_como_logo(tmp_path: Path):
     assert logos.buscar_en_disco(tmp_path, "AAPL") is None
 
 
-# --- El monograma -------------------------------------------------------------
-
-
-def test_las_iniciales_siempre_dan_algo():
-    """Un hueco en blanco en una tabla se lee como error, no como «sin logo»."""
-    assert logos.iniciales("AAPL") == "AA"
-    assert logos.iniciales("F") == "F"
-    assert logos.iniciales("") == "?"
-    assert logos.iniciales("brk.b") == "BR"
-
-
 # --- El endpoint --------------------------------------------------------------
 
 
