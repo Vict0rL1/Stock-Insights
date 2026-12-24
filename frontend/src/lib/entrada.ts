@@ -31,3 +31,18 @@ export function leerNumero(texto: string): number | null {
 export function textoDeCampo(valor: number | null | undefined, decimales: number): string {
   return valor === null || valor === undefined || !Number.isFinite(valor) ? '' : fmtNum(valor, decimales)
 }
+
+/** El día de hoy de quien usa la app («2026-12-24»), como lo entrega un
+ *  `<input type="date">`. El local y no el de UTC: a la una de la madrugada en
+ *  Madrid, UTC aún va por el día anterior y el campo no dejaría escribir «hoy». */
+export function hoyEnCampo(ahora: Date = new Date()): string {
+  const dos = (n: number) => String(n).padStart(2, '0')
+  return `${ahora.getFullYear()}-${dos(ahora.getMonth() + 1)}-${dos(ahora.getDate())}`
+}
+
+/** Un día escrito en un campo que dice «vacío = hoy»: `undefined` si es hoy o no
+ *  se escribió. El backend fecha entonces con la hora de ahora; el día suelto lo
+ *  fecharía a medianoche, antes de la compra o la venta de verdad. */
+export function diaSiNoEsHoy(texto: string): string | undefined {
+  return texto === '' || texto === hoyEnCampo() ? undefined : texto
+}

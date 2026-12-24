@@ -773,6 +773,11 @@ def _fecha_de_apertura(valor: str | None) -> datetime | None:
         ) from None
     if fecha.tzinfo is None:
         fecha = fecha.replace(tzinfo=timezone.utc)
+    if fecha.year < 1970:
+        # «26» en el campo de fecha llega como 0026: se guardaba, el stop quedaba
+        # provisional por falta de histórico «de entonces» y el recorrido de la
+        # cartera empezaba el primer día que hubiera (24 dic).
+        raise ValueError(f"El {fmt_fecha(fecha.date())} es de antes de 1970: escribe el año con sus cuatro cifras.")
     ahora = datetime.now(timezone.utc)
     if len(valor) == 10 and fecha.date() == ahora.date() + timedelta(days=1):
         # El día suelto de mañana en UTC solo puede ser el hoy de alguien al este:

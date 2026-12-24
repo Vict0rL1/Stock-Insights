@@ -74,7 +74,13 @@ import type {
   YieldCurve,
   CostePreguntaIA,
   RespuestaPreguntaIA,
+  ComparacionResult,
+  CosteDeComparar,
+  PosicionNueva,
+  PosicionCreada,
+  VentaAnotada,
 } from './types'
+import { textoDeRechazo } from '../lib/validacion'
 
 /** Un error de validación de FastAPI (un 422 cuyo `detail` es una lista): qué
  *  campo (`loc`), qué límite (`ctx`) y lo que llegó (`input`). */
@@ -100,10 +106,17 @@ export class ApiError extends Error {
      *  decía «la del filing» junto al 422 que decía que no la trae (revisión 15,
      *  H8). */
     public datoQueFalta: string | null = null,
+    /** El `codigo` del cuerpo, si el backend le puso uno para distinguirlo de los
+     *  demás errores del mismo estado («posicion_duplicada» entre los 409): la
+     *  pantalla puede ofrecer la salida sin leer la frase (24 dic). */
+    public codigo: string | null = null,
   ) {
     super(message)
   }
 }
+
+/** El `codigo` del 409 de una compra igual a otra recién anotada. */
+export const POSICION_DUPLICADA = 'posicion_duplicada'
 
 /** La cabecera con que el módulo de valoración dice qué dato no trae el filing. */
 export const CABECERA_DATO_QUE_FALTA = 'X-Dato-Que-Falta'
@@ -125,18 +138,20 @@ export const SCAN_TIMEOUT_MS = 300_000
 
 /** El `detail` de FastAPI, legible. En los 422 de validación es una LISTA de
  *  errores, y antes se mostraba solo «Error HTTP 422»: mensajes como «el stop
- *  tiene que estar por debajo del coste» no llegaban nunca a la pantalla. */
+ *  tiene que estar por debajo del coste» no llegaban nunca a la pantalla. Los de
+ *  Pydantic se traducen (`lib/validacion.ts`): salían en inglés y sin el campo. */
 function textoDeError(detail: unknown): string | null {
   if (typeof detail === 'string') return detail
-  if (Array.isArray(detail)) {
-    const textos = detail
-      .map((e) => (e && typeof e === 'object' && 'msg' in e ? String(e.msg) : null))
-      .filter((m): m is string => Boolean(m))
-      // Pydantic antepone «Value error, » a los mensajes de los validadores.
-      .map((m) => m.replace(/^Value error, /, ''))
-    return textos.length ? textos.join(' · ') : null
-  }
+  if (esValidacion(detail)) return textoDeRechazo(detail)
   return null
+}
+
+function esValidacion(detail: unknown): detail is ErrorDeValidacion[] {
+  return (
+    Array.isArray(detail) &&
+    detail.length > 0 &&
+    detail.every((e) => e !== null && typeof e === 'object' && 'msg' in e && 'type' in e && Array.isArray((e as { loc?: unknown }).loc))
+  )
 }
 
 async function fetchJson<T>(path: string, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<T> {
@@ -186,8 +201,11 @@ async function conectar(path: string, init: RequestInit): Promise<Response> {
 async function errorDe(resp: Response): Promise<ApiError> {
   const generico = `Error HTTP ${resp.status}`
   let detail: unknown
+  let codigo: unknown
   try {
-    detail = ((await resp.json()) as { detail?: unknown }).detail
+    const cuerpo = (await resp.json()) as { detail?: unknown; codigo?: unknown }
+    detail = cuerpo.detail
+    codigo = cuerpo.codigo
     // eslint-disable-next-line no-restricted-syntax -- un cuerpo que no es JSON no es otro fallo: el fallo es el código HTTP, y se lanza igual.
   } catch {
     return new ApiError(resp.status, generico)
@@ -197,6 +215,7 @@ async function errorDe(resp: Response): Promise<ApiError> {
     textoDeError(detail) ?? generico,
     Array.isArray(detail) ? (detail as ErrorDeValidacion[]) : null,
     resp.headers.get(CABECERA_DATO_QUE_FALTA),
+    typeof codigo === 'string' ? codigo : null,
   )
 }
 
@@ -329,6 +348,14 @@ export const api = {
     postJson<AnalisisResponse>(`/api/earnings/${encodeURIComponent(symbol)}/analizar`, body),
   earningsHistorial: (symbol: string) =>
     fetchJson<EarningsHistorial>(`/api/earnings/${encodeURIComponent(symbol)}`),
+  /** Con qué reporte se compararía uno ya analizado y cuánto costaría, sin gastar nada. */
+  costeDeComparar: (symbol: string, accession: string) =>
+    fetchJson<CosteDeComparar>(
+      `/api/earnings/${encodeURIComponent(symbol)}/comparar?accession_no=${encodeURIComponent(accession)}`,
+    ),
+  /** Compara dos reportes ya analizados, sin releer ni repagar ninguno. */
+  compararEarnings: (symbol: string, accession: string) =>
+    postJson<ComparacionResult>(`/api/earnings/${encodeURIComponent(symbol)}/comparar`, { accession_no: accession }),
   // El único DCF (ítem 3.3): el módulo, la pestaña Valoración de la ficha y el
   // informe. Las entradas que mandes sustituyen a las del filing; sin ellas, las
   // del filing (`/api/stocks/{s}/valuation/{defaults,dcf}` son alias obsoletos).
@@ -381,21 +408,17 @@ export const api = {
     fetchJson<HistorialDeCartera>(`/api/portfolio/historial?descargar=${descargar}`),
   riesgoDeCartera: (descargar: boolean) =>
     fetchJson<RiesgoDeCartera>(`/api/portfolio/riesgo?descargar=${descargar}`),
-  addPosition: (body: { symbol: string; quantity: number; cost_basis: number }) =>
-    postJson<{ id: number; symbol: string; thesis_id?: number | null; stop_por_clase?: boolean; stop_provisional?: boolean }>(
-      '/api/portfolio/positions',
-      body,
-    ),
+  addPosition: (body: PosicionNueva) => postJson<PosicionCreada>('/api/portfolio/positions', body),
   /** Fija o SUBE el stop de una posición abierta. Bajarlo lo rechaza el servidor. */
   fijarStop: (id: number, stop: number) =>
     postJson<{ id: number; stop: number; anterior: number | null }>(
       `/api/portfolio/positions/${id}/stop`,
       { stop },
     ),
-  closePosition: (id: number, exitPrice: number) =>
-    postJson<{ id: number; realized_pnl: number }>(`/api/portfolio/positions/${id}/close`, {
-      exit_price: exitPrice,
-    }),
+  /** Anota una venta: el lote entero o, con `quantity`, una parte (el resto sigue abierto). */
+  closePosition: (id: number, venta: { exit_price: number; quantity?: number; closed_at?: string }) =>
+    postJson<VentaAnotada>(`/api/portfolio/positions/${id}/close`, venta),
+  /** Quita un lote anotado por error, abierto o cerrado: no es una venta. */
   deletePosition: (id: number) =>
     deleteJson<{ deleted: number }>(`/api/portfolio/positions/${id}`),
   alerts: () =>

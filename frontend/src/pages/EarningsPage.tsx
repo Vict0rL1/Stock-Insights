@@ -1,10 +1,11 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { api } from '../api/client'
 import { AtajosWatchlist } from '../components/AtajosWatchlist'
 import type {
   AnalisisResponse,
   Comparacion,
   ConCita,
+  CosteDeComparar,
   CosteEstimado,
   EarningsDisponibles,
   EarningsHistorial,
@@ -15,6 +16,7 @@ import type {
 import { etiqueta } from '../lib/etiquetas'
 import { fmtDinero, fmtFecha, fmtNum, fmtPct } from '../lib/formato'
 import { useLlmEstado } from '../lib/llm'
+import { mensajeDeError } from '../lib/useDato'
 import { MarcoTabla } from '../components/MarcoTabla'
 
 /** Enlace al documento en la SEC. Cada dato de esta pantalla sale de uno, y sin
@@ -87,8 +89,10 @@ function FichaTrimestre({ e }: { e: Extraccion }) {
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
+        {/* Con la empresa: sin ella, un análisis fuera de su lista se leía como el
+            de la que estuviera encima. */}
         <h3 className="text-sm font-semibold text-slate-800">
-          {e.form_type} · {fmtFecha(e.filed_at)}
+          {e.symbol}: {e.form_type} · {fmtFecha(e.filed_at)}
         </h3>
         <EnlaceSEC url={e.source_url}>Documento en la SEC</EnlaceSEC>
       </div>
@@ -170,16 +174,27 @@ function FichaTrimestre({ e }: { e: Extraccion }) {
   )
 }
 
+/** `contra` dice con qué reporte se comparó, con su tipo y su fecha: es el anterior
+ *  de los que analizaste, y puede haber otros en medio. Una comparación guardada
+ *  antes de anotarlo no lo trae, y se dice. El enlace leía `contra.url` y el backend
+ *  manda `source_url`: no llevaba a ningún sitio (24 dic). */
 function FichaComparacion({ c }: { c: Comparacion }) {
   const d = c.datos
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-sm font-semibold text-slate-800">
-          Qué cambió desde {fmtFecha(c.contra.filed_at)}
+          {c.contra
+            ? `Qué cambió desde el ${c.contra.form_type} del ${fmtFecha(c.contra.filed_at)}`
+            : 'Qué cambió desde un reporte anterior'}
         </h3>
-        <EnlaceSEC url={c.contra.source_url}>Trimestre anterior ({c.contra.form_type})</EnlaceSEC>
+        {c.contra && <EnlaceSEC url={c.contra.source_url}>Trimestre anterior ({c.contra.form_type})</EnlaceSEC>}
       </div>
+      {!c.contra && (
+        <p className="mt-1 text-[11px] text-amber-800">
+          No consta con qué reporte se comparó: se hizo antes de que la app lo guardara.
+        </p>
+      )}
       <p className="mt-2 text-sm leading-relaxed text-slate-600">
         {d.resumen_del_cambio}
       </p>
@@ -267,7 +282,7 @@ function FichaComparacion({ c }: { c: Comparacion }) {
           titulo="Temas que APARECEN"
           items={d.cambios_de_tema.filter((t) => t.estado === 'aparece')}
           tono="text-emerald-700"
-          vacio="Ningún tema nuevo respecto al trimestre anterior."
+          vacio="Ningún tema nuevo respecto al reporte anterior."
         />
         <ListaTemas
           titulo="Temas que DESAPARECEN"
@@ -394,15 +409,78 @@ function SerieEnElTiempo({ series }: { series: SerieGuidance[] }) {
   )
 }
 
+/** Lo que se ve de un análisis: el recién hecho o uno guardado. */
+type Analisis = Pick<AnalisisResponse, 'extraccion' | 'comparacion' | 'disclaimer'>
+
+/** Un análisis ya guardado, con su comparación si la tiene. */
+function guardado(h: EarningsHistorial | null, accession: string): Analisis | null {
+  const extraccion = h?.extracciones.find((e) => e.accession_no === accession)
+  if (!h || !extraccion) return null
+  const comparacion = h.comparaciones.find((c) => c.accession_no === accession) ?? null
+  return { extraccion, comparacion, disclaimer: h.disclaimer }
+}
+
+/** El reporte ya analizado con el que se puede comparar este y aún no se ha
+ *  comparado: `null` si no hay ninguno, si ya es el de su comparación o si la
+ *  lista dice que hay que volver a analizarlo. */
+function porComparar(d: EarningsDisponibles | null, h: EarningsHistorial | null, accession: string) {
+  const anterior = h?.extracciones.find((e) => e.accession_no === accession)?.comparable_con ?? null
+  if (!anterior || d?.filings.some((f) => f.accession_no === anterior.accession_no && !f.analizado)) return null
+  const hecha = h?.comparaciones.find((c) => c.accession_no === accession)
+  return hecha?.contra?.accession_no === anterior.accession_no ? null : anterior
+}
+
+/** Los reportes de la SEC y, detrás, los analizados que ya no salen en su lista
+ *  (trae los ocho últimos, y los 8-K la llenan en unos meses). */
+function reportes(d: EarningsDisponibles | null, h: EarningsHistorial | null): FilingRef[] {
+  const lista = d?.filings ?? []
+  const deAntes = (h?.extracciones ?? []).filter((e) => !lista.some((f) => f.accession_no === e.accession_no))
+  return [
+    ...lista,
+    ...deAntes.map((e) => ({ type: e.form_type, filed_at: e.filed_at, accession_no: e.accession_no, url: e.source_url, analizado: true })),
+  ]
+}
+
+function CifrasDeCoste({ c }: { c: CosteEstimado['coste'] }) {
+  return (
+    <>
+      <div>
+        <dt className="text-[10px] uppercase tracking-wide text-sky-700">Tokens de entrada</dt>
+        <dd className="tabular-nums text-sky-900">{fmtNum(c.tokens_entrada, 0)}</dd>
+      </div>
+      <div>
+        <dt className="text-[10px] uppercase tracking-wide text-sky-700">Coste estimado</dt>
+        <dd className="tabular-nums text-sky-900">{fmtDinero(c.usd_estimado, 'USD', 3)}</dd>
+      </div>
+    </>
+  )
+}
+
 export function EarningsPage() {
+  // La empresa de la lista que se ve.
   const [symbol, setSymbol] = useState('')
   const [entrada, setEntrada] = useState('')
   const [disponibles, setDisponibles] = useState<EarningsDisponibles | null>(null)
   const [historial, setHistorial] = useState<EarningsHistorial | null>(null)
   const [coste, setCoste] = useState<CosteEstimado | null>(null)
-  const [resultado, setResultado] = useState<AnalisisResponse | null>(null)
-  const [busy, setBusy] = useState<string | null>(null)
+  const [costeComparar, setCosteComparar] = useState<CosteDeComparar | null>(null)
+  const [resultado, setResultado] = useState<Analisis | null>(null)
+  const [cargando, setCargando] = useState(false)
+  const [calculando, setCalculando] = useState<string | null>(null)
+  // El análisis de pago en curso, con su empresa: tarda decenas de segundos y se
+  // puede mirar otra mientras, pero no lanzar otro.
+  const [gastando, setGastando] = useState<{ symbol: string; accession: string; que: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // Lo que acabó de una empresa que ya no es la que se ve: está pagado, así que
+  // se dice en vez de descartarlo en silencio.
+  const [aviso, setAviso] = useState<{ symbol: string; texto: string } | null>(null)
+  // La empresa elegida y el turno de la última lista o coste pedidos. Las
+  // respuestas escribían en la pantalla sin mirar si seguía siendo la suya: con
+  // ACME analizándose y OTRA elegida, al acabar salía la lista de ACME bajo la
+  // caja de OTRA, y el siguiente «Ver qué costaría» pedía un reporte de ACME a
+  // OTRA (24 dic).
+  const vigente = useRef('')
+  const turno = useRef(0)
   // La extracción la hace la IA. Con la IA apagada la pantalla no lo decía (la
   // barra lateral, que a 390 px ni se ve, era el único aviso) y «Ver qué
   // costaría» acababa en «Error HTTP 500» (revisión 12, visual). Como en
@@ -418,58 +496,94 @@ export function EarningsPage() {
         : null
 
   const cargar = useCallback(async (s: string) => {
-    setBusy('cargando')
+    vigente.current = s
+    const mio = ++turno.current
+    setCargando(true)
+    setCalculando(null)
     setError(null)
     setCoste(null)
+    setCosteComparar(null)
     setResultado(null)
-    try {
-      const [d, h] = await Promise.all([
-        api.earningsDisponibles(s),
-        api.earningsHistorial(s),
-      ])
-      setDisponibles(d)
-      setHistorial(h)
-      setSymbol(s)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Error')
-      setDisponibles(null)
-      setHistorial(null)
-    } finally {
-      setBusy(null)
-    }
+    setAviso((a) => (a?.symbol === s ? null : a))
+    // Cada una por su lado: con EDGAR caído, o una empresa que ya no está en la
+    // SEC, los análisis guardados (y pagados) se siguen pudiendo leer.
+    const [d, h] = await Promise.allSettled([api.earningsDisponibles(s), api.earningsHistorial(s)])
+    if (mio !== turno.current) return
+    setDisponibles(d.status === 'fulfilled' ? d.value : null)
+    setHistorial(h.status === 'fulfilled' ? h.value : null)
+    setSymbol(s)
+    // Otra vez: mientras cargaba seguía en pantalla la lista de antes, con su «Ver
+    // análisis». El de ACME, abierto entonces, se quedaba bajo «Reportes de OTRA». El
+    // de esta misma empresa no se toca: puede ser uno recién pagado que acaba de llegar.
+    setResultado((r) => (r?.extraccion.symbol === s ? r : null))
+    const fallo = [d, h].find((r) => r.status === 'rejected')
+    if (fallo) setError(mensajeDeError(fallo.reason))
+    setCargando(false)
   }, [])
 
-  const verCoste = async (f: FilingRef) => {
-    setBusy(`coste-${f.accession_no}`)
+  /** Un coste, antes de gastar: el de analizar un reporte o el de comparar dos. */
+  const calcular = async <T,>(accession: string, pedir: () => Promise<T>, guardar: (dato: T) => void) => {
+    const mio = ++turno.current
+    setCalculando(accession)
     setError(null)
+    setCoste(null)
+    setCosteComparar(null)
     try {
-      setCoste(await api.earningsCoste(symbol, f.accession_no))
+      const dato = await pedir()
+      if (mio === turno.current) guardar(dato)
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Error')
+      if (mio === turno.current) setError(mensajeDeError(e))
     } finally {
-      setBusy(null)
+      if (mio === turno.current) setCalculando(null)
     }
   }
+  const verCoste = (accession: string) => calcular(accession, () => api.earningsCoste(symbol, accession), setCoste)
+  const verCosteDeComparar = (accession: string) =>
+    calcular(accession, () => api.costeDeComparar(symbol, accession), setCosteComparar)
 
-  const analizar = async (accession: string) => {
-    setBusy('analizando')
+  /** Una llamada de pago, de la empresa `de` aunque mientras se elija otra. */
+  const gastar = async (de: string, accession: string, que: string, pedir: () => Promise<Analisis | null>) => {
+    setGastando({ symbol: de, accession, que })
     setError(null)
     try {
-      const r = await api.analizarEarnings(symbol, {
-        accession_no: accession,
-        comparar: true,
-      })
+      const r = await pedir()
+      if (vigente.current !== de) {
+        setAviso({ symbol: de, texto: `${que} de ${de} ha terminado y se ha guardado: elige ${de} y pulsa «Ver análisis».` })
+        return
+      }
       setResultado(r)
-      setCoste(null)
-      setHistorial(await api.earningsHistorial(symbol))
-      setDisponibles(await api.earningsDisponibles(symbol))
+      setCoste((c) => (c?.filing.accession_no === accession ? null : c))
+      setCosteComparar((c) => (c?.actual.accession_no === accession ? null : c))
+      // Está pagado y guardado: la fila no lo vuelve a ofrecer aunque la lista de la
+      // SEC no se pueda recargar. Cada una por su lado, como en `cargar`: con las dos a
+      // una, EDGAR caído se llevaba también el historial y su «Ver análisis».
+      setDisponibles(
+        (d) => d && { ...d, filings: d.filings.map((f) => (f.accession_no === accession ? { ...f, analizado: true } : f)) },
+      )
+      const [h, d] = await Promise.allSettled([api.earningsHistorial(de), api.earningsDisponibles(de)])
+      if (vigente.current !== de) return
+      if (h.status === 'fulfilled') setHistorial(h.value)
+      if (d.status === 'fulfilled') setDisponibles(d.value)
+      const fallo = [h, d].find((r) => r.status === 'rejected')
+      if (fallo) setError(`${que} se ha guardado, pero la pantalla no se pudo actualizar entera: ${mensajeDeError(fallo.reason)}`)
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Error')
+      if (vigente.current === de) setError(mensajeDeError(e))
+      else setAviso({ symbol: de, texto: `${que} de ${de} ha fallado: ${mensajeDeError(e)}` })
     } finally {
-      setBusy(null)
+      setGastando(null)
     }
   }
+  const analizar = (de: string, accession: string) =>
+    gastar(de, accession, 'El análisis', () => api.analizarEarnings(de, { accession_no: accession, comparar: true }))
+  const comparar = (de: string, accession: string) =>
+    gastar(de, accession, 'La comparación', async () => {
+      const comparacion = await api.compararEarnings(de, accession)
+      if (!comparacion.disponible) throw new Error(comparacion.nota)
+      const previo = guardado(historial, accession)
+      return previo && { ...previo, comparacion }
+    })
 
+  const filas = reportes(disponibles, historial)
   const comparacion = resultado?.comparacion
   return (
     <div className="space-y-4">
@@ -478,7 +592,7 @@ export function EarningsPage() {
       </h1>
       <p className="text-xs leading-relaxed text-slate-500">
         Extrae guidance, riesgos y temas del 10-Q/10-K y los compara con el
-        trimestre anterior. <strong>Son hechos citados del documento, no
+        reporte anterior que hayas analizado. <strong>Son hechos citados del documento, no
         recomendaciones</strong>: el esquema de salida no tiene ningún campo donde
         quepa una. Cada dato lleva la frase que lo respalda, y esa frase se busca
         en el original.
@@ -506,10 +620,10 @@ export function EarningsPage() {
           />
           <button
             type="submit"
-            disabled={busy !== null}
+            disabled={cargando}
             className="rounded-lg bg-slate-900 px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50"
           >
-            {busy === 'cargando' ? 'Cargando…' : 'Ver reportes'}
+            {cargando ? 'Cargando…' : 'Ver reportes'}
           </button>
           {error && <span className="text-sm text-red-600">{error}</span>}
         </form>
@@ -523,73 +637,91 @@ export function EarningsPage() {
         />
       </section>
 
-      {disponibles && (
-        <>
-          <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900">
-            {disponibles.limitacion_transcripciones}
-          </p>
+      {gastando && (
+        <p role="status" className="text-xs text-slate-500">
+          {gastando.que} de {gastando.symbol} está en marcha: tarda unas decenas de segundos.
+        </p>
+      )}
+      {aviso && (
+        <p role="status" className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
+          {aviso.texto}
+        </p>
+      )}
 
-          <section className="rounded-xl border border-slate-200 bg-white p-4">
-            <h2 className="text-sm font-semibold text-slate-700">
-              Reportes de {disponibles.symbol}
-            </h2>
-            <ul className="mt-2 divide-y divide-slate-100">
-              {disponibles.filings.map((f) => (
-                <li
-                  key={f.accession_no}
-                  className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm"
-                >
+      {disponibles && (
+        <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900">
+          {disponibles.limitacion_transcripciones}
+        </p>
+      )}
+      {(disponibles || filas.length > 0) && (
+        <section className="rounded-xl border border-slate-200 bg-white p-4">
+          <h2 className="text-sm font-semibold text-slate-700">Reportes de {symbol}</h2>
+          <ul className="mt-2 divide-y divide-slate-100">
+            {filas.map((f) => {
+              const analisis = guardado(historial, f.accession_no)
+              const abierto = resultado?.extraccion.accession_no === f.accession_no
+              const anterior = porComparar(disponibles, historial, f.accession_no)
+              const calculandoEste = calculando === f.accession_no
+              const sinCoste = cargando || calculando !== null || !iaEncendida
+              const porQue = sinIa ?? (iaEncendida ? undefined : 'Comprobando si la IA está encendida…')
+              return (
+                <li key={f.accession_no} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm">
                   <span className="w-14 font-medium text-slate-800">{f.type}</span>
                   <span className="w-24 tabular-nums text-slate-500">{fmtFecha(f.filed_at)}</span>
                   <EnlaceSEC url={f.url}>
                     <span className="text-xs">SEC</span>
                   </EnlaceSEC>
-                  {f.analizado ? (
+                  {f.analizado && (
                     <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] text-emerald-700">
                       analizado
                     </span>
-                  ) : (
+                  )}
+                  {/* Está pagado y guardado: se relee sin gastar nada, también con la
+                      IA apagada. La fila decía «analizado» y no había nada que pulsar
+                      (24 dic). */}
+                  {analisis && (
                     <button
-                      onClick={() => verCoste(f)}
-                      disabled={busy !== null || !iaEncendida}
-                      title={sinIa ?? (iaEncendida ? undefined : 'Comprobando si la IA está encendida…')}
+                      onClick={() => setResultado(abierto ? null : analisis)}
+                      className="text-xs text-sky-700 hover:underline"
+                    >
+                      {abierto ? 'Ocultar análisis' : 'Ver análisis'}
+                    </button>
+                  )}
+                  {f.analizado && anterior && (
+                    <button
+                      onClick={() => void verCosteDeComparar(f.accession_no)}
+                      disabled={sinCoste}
+                      title={porQue ?? `Con el ${anterior.form_type} del ${fmtFecha(anterior.filed_at)}, también analizado.`}
                       className="text-xs text-sky-700 hover:underline disabled:opacity-50"
                     >
-                      {busy === `coste-${f.accession_no}`
-                        ? 'Calculando…'
-                        : 'Ver qué costaría'}
+                      {calculandoEste ? 'Calculando…' : 'Comparar con el anterior'}
+                    </button>
+                  )}
+                  {!f.analizado && (
+                    <button
+                      onClick={() => void verCoste(f.accession_no)}
+                      disabled={sinCoste}
+                      title={porQue}
+                      className="text-xs text-sky-700 hover:underline disabled:opacity-50"
+                    >
+                      {calculandoEste ? 'Calculando…' : 'Ver qué costaría'}
                     </button>
                   )}
                 </li>
-              ))}
-            </ul>
-          </section>
-        </>
+              )
+            })}
+          </ul>
+        </section>
       )}
 
       {/* El LLM no se llama solo: primero el coste, luego el botón. */}
       {coste && (
         <section className="rounded-xl border border-sky-200 bg-sky-50 p-4">
           <h3 className="text-sm font-semibold text-sky-900">
-            Antes de gastar: {coste.filing.type} del {fmtFecha(coste.filing.filed_at)}
+            Antes de gastar: {coste.symbol}, {coste.filing.type} del {fmtFecha(coste.filing.filed_at)}
           </h3>
           <dl className="mt-2 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
-            <div>
-              <dt className="text-[10px] uppercase tracking-wide text-sky-700">
-                Tokens de entrada
-              </dt>
-              <dd className="tabular-nums text-sky-900">
-                {fmtNum(coste.coste.tokens_entrada, 0)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-[10px] uppercase tracking-wide text-sky-700">
-                Coste estimado
-              </dt>
-              <dd className="tabular-nums text-sky-900">
-                {fmtDinero(coste.coste.usd_estimado, 'USD', 3)}
-              </dd>
-            </div>
+            <CifrasDeCoste c={coste.coste} />
             <div>
               <dt className="text-[10px] uppercase tracking-wide text-sky-700">
                 Secciones
@@ -609,11 +741,33 @@ export function EarningsPage() {
           )}
           <p className="mt-2 text-[11px] text-sky-800">{coste.coste.nota}</p>
           <button
-            onClick={() => analizar(coste.filing.accession_no)}
-            disabled={busy !== null || !coste.presupuesto.cabe}
+            onClick={() => void analizar(coste.symbol, coste.filing.accession_no)}
+            disabled={gastando !== null || !coste.presupuesto.cabe}
             className="mt-3 rounded-lg bg-sky-800 px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50"
           >
-            {busy === 'analizando' ? 'Analizando…' : 'Analizar este reporte'}
+            {gastando?.accession === coste.filing.accession_no ? 'Analizando…' : 'Analizar este reporte'}
+          </button>
+        </section>
+      )}
+      {costeComparar && (
+        <section className="rounded-xl border border-sky-200 bg-sky-50 p-4">
+          <h3 className="text-sm font-semibold text-sky-900">
+            Antes de gastar: {costeComparar.symbol}, comparar el {costeComparar.actual.form_type} del{' '}
+            {fmtFecha(costeComparar.actual.filed_at)} con el {costeComparar.contra.form_type} del{' '}
+            {fmtFecha(costeComparar.contra.filed_at)}
+          </h3>
+          <dl className="mt-2 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
+            <CifrasDeCoste c={costeComparar.coste} />
+          </dl>
+          <p className="mt-2 text-[11px] text-sky-800">
+            {costeComparar.coste.nota} Se comparan los dos análisis guardados: no se vuelve a leer ningún documento.
+          </p>
+          <button
+            onClick={() => void comparar(costeComparar.symbol, costeComparar.actual.accession_no)}
+            disabled={gastando !== null}
+            className="mt-3 rounded-lg bg-sky-800 px-4 py-1.5 text-sm font-medium text-white disabled:opacity-50"
+          >
+            {gastando?.accession === costeComparar.actual.accession_no ? 'Comparando…' : 'Comparar estos dos reportes'}
           </button>
         </section>
       )}

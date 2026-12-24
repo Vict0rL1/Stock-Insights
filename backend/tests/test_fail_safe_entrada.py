@@ -110,6 +110,20 @@ def test_una_compra_en_el_futuro_se_rechaza(api):
     assert r.status_code == 422
 
 
+@pytest.mark.parametrize("fecha", ["0026-03-02", "0001-01-01T00:00:00+02:00"])
+def test_el_ano_a_dos_cifras_se_rechaza_y_se_dice(api, fecha):
+    # «26» en el campo de fecha del navegador es el año 0026 y lo da por bueno: la
+    # compra se guardaba, con el stop provisional y el recorrido desde el primer dato
+    # (24 dic). La segunda reventaba con un 500: en UTC no hay año 0.
+    c, factory = api
+    r = c.post("/api/portfolio/positions",
+               json={"symbol": "AAPL", "quantity": 10, "cost_basis": 100.0, "opened_at": fecha})
+    assert r.status_code == 422, r.text
+    assert "escribe el año con sus cuatro cifras" in r.json()["detail"][0]["msg"]
+    with factory() as s:
+        assert s.query(Position).count() == 0
+
+
 def test_una_fecha_sin_zona_se_guarda_como_utc(api):
     c, factory = api
     r = c.post("/api/portfolio/positions",

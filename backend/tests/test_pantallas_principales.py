@@ -407,7 +407,7 @@ def test_los_resultados_de_berkshire_se_encuentran_se_escriba_como_se_escriba(mo
 
     c, *_ = montar(Finnhub([{**_evento("BRK.B", 4), "eps_estimate": 5.0}]))
     servicio = app.dependency_overrides[get_service]()
-    _, proximo, _ = _fechas_de_resultados(servicio, tuyo, HOY)
+    _, proximo = _fechas_de_resultados(servicio, tuyo, HOY)
     assert proximo == HOY + timedelta(days=4)
     r = c.post(f"/api/expectativas/{tuyo}/proximos-resultados")
     assert r.status_code == 200, r.text

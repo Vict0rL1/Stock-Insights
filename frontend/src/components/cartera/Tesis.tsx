@@ -95,7 +95,7 @@ function TrackRecordPanel({ record }: { record: TrackRecord }) {
           <table className="w-full min-w-[640px] text-sm">
             <thead>
               <tr className="border-b border-slate-200 text-left text-xs text-slate-400">
-                {['Ticker', 'Escenario', 'Creado', 'Precio ancla', 'Estimado', 'Precio hoy', 'Movimiento', 'Resultado'].map(
+                {['Ticker', 'Escenario', 'Creado', 'Precio ancla', 'Estimado', 'Último precio', 'Movimiento', 'Resultado'].map(
                   (h) => (
                     <th key={h} className="px-2 py-1 font-normal">
                       {h}
@@ -162,6 +162,9 @@ export function MisTesis({ tesis, alCambiar }: { tesis: CargaConReintento<Thesis
   const [showForm, setShowForm] = useState(false)
   const [form, setForm] = useState({ symbol: '', title: '', body: '', invalidation: '' })
   const [error, setError] = useState<string | null>(null)
+  // Guardar tarda (busca el perfil y la cotización de la empresa) y nada lo decía:
+  // un segundo clic guardaba dos tesis iguales (24 dic).
+  const [guardando, setGuardando] = useState(false)
   // Borrar y «+ Escenario» hacían `await` sin capturar: un rechazo no decía
   // nada y la tesis seguía ahí como si no se hubiera pedido (revisión del 2.1).
   const [fallo, setFallo] = useState<string | null>(null)
@@ -176,6 +179,8 @@ export function MisTesis({ tesis, alCambiar }: { tesis: CargaConReintento<Thesis
 
   const create = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (guardando) return
+    setGuardando(true)
     setError(null)
     try {
       await api.createThesis({
@@ -189,6 +194,8 @@ export function MisTesis({ tesis, alCambiar }: { tesis: CargaConReintento<Thesis
       load()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error')
+    } finally {
+      setGuardando(false)
     }
   }
 
@@ -287,8 +294,11 @@ export function MisTesis({ tesis, alCambiar }: { tesis: CargaConReintento<Thesis
             value={form.invalidation}
             onChange={(e) => setForm({ ...form, invalidation: e.target.value })}
           />
-          <button className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">
-            Guardar tesis
+          <button
+            disabled={guardando}
+            className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50"
+          >
+            {guardando ? 'Guardando…' : 'Guardar tesis'}
           </button>
           {error && <span className="ml-3 text-sm text-red-600">{error}</span>}
         </form>
@@ -321,7 +331,8 @@ export function MisTesis({ tesis, alCambiar }: { tesis: CargaConReintento<Thesis
                       </h3>
                       <div className="text-xs text-slate-400">
                         Escrita el {fmtFecha(thesis.created_at, { hora: true })} · {fmtAntiguedad(thesis.created_at)}
-                        {thesis.current_price !== null && ` · precio hoy ${fmtPrecio(thesis.current_price)}`}
+                        {/* Sin «hoy»: en fin de semana es el cierre del viernes (24 dic). */}
+                        {thesis.current_price !== null && ` · último precio ${fmtPrecio(thesis.current_price)}`}
                       </div>
                     </div>
                     <div className="flex shrink-0 gap-2">

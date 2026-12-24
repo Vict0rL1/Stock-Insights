@@ -20,7 +20,7 @@ import { CalidadSection } from '../components/ticker/CalidadSection'
 import { HistorialSection } from '../components/ticker/HistorialSection'
 import { QueDiceLaApp } from '../components/ticker/QueDiceLaApp'
 import { AvisoDeTesis, CifrasClaveExplicadas, LoQueCompruebaLaApp } from '../components/ticker/ResumenFicha'
-import { decimalesPrecio, fmtCompacto, fmtNum, fmtPct, fmtPrecio, signoLeido } from '../lib/formato'
+import { decimalesPrecio, fmtCompacto, fmtFecha, fmtNum, fmtPct, fmtPrecio, signoLeido, ZONA_MERCADO } from '../lib/formato'
 import {
   NOMBRE_MAS_DETALLE,
   PESTANAS,
@@ -67,6 +67,20 @@ function cambioDelDia(q: Quote) {
   const delCambio = signoLeido(cambio)
   const signo = delCambio !== 0 ? delCambio : signoLeido(pct)
   return { cambio, pct, tono: signo === 0 ? 'text-slate-500' : signo > 0 ? 'text-emerald-600' : 'text-red-600' }
+}
+
+/** De qué sesión son el máximo y el mínimo: «En la sesión del 23 dic 2026». Decía
+ *  «Hoy, entre…» un jueves antes de abrir, un domingo y en Navidad, y la fecha de
+ *  verdad solo estaba en el `title` de la insignia, que en un móvil no se ve
+ *  (24 dic). Con el día del mercado. */
+function sesionDe(as_of: string | null | undefined): string {
+  return as_of ? `En la sesión del ${fmtFecha(as_of, { zona: ZONA_MERCADO })}` : 'En la última sesión'
+}
+
+/** El retraso de la fuente solo describe una cotización de ahora: de noche,
+ *  «retrasado ~15 min» acompañaba a un precio de hacía doce horas. */
+function retrasoDe(q: Quote): Quote['freshness'] | undefined {
+  return Date.now() - Date.parse(q.as_of) < 60 * 60_000 ? q.freshness : undefined
 }
 
 /** Las cuatro pestañas en una fila y, al lado, «Más detalle». Teclado como en
@@ -387,11 +401,15 @@ export function TickerPage() {
                               {fmtPrecio(q.price)}
                               <span className="ml-1 text-base font-normal text-slate-500">{moneda ?? ''}</span>
                             </span>
-                            <span className="whitespace-nowrap">
-                              <span className={`text-lg font-medium tabular-nums ${c.tono}`}>
+                            {/* Las cifras no se parten; el rótulo baja de línea si no cabe
+                                (a 390 px se salía de la tarjeta). */}
+                            <span>
+                              <span className={`whitespace-nowrap text-lg font-medium tabular-nums ${c.tono}`}>
                                 {c.cambio} ({c.pct})
                               </span>
-                              <span className="ml-1 text-sm text-slate-500">hoy</span>
+                              {/* Sin «hoy»: antes de abrir, en fin de semana o en festivo el cambio es
+                                  de la última sesión (24 dic). Como en Mercado. */}
+                              <span className="ml-1 text-sm text-slate-500">sobre el cierre anterior</span>
                             </span>
                           </>
                         )
@@ -402,12 +420,12 @@ export function TickerPage() {
               </div>
               <div className="flex flex-col items-start gap-1 sm:items-end sm:text-right">
                 {/* La fuente y su retraso: «finnhub · retrasado ~15 min». */}
-                {quote && <EstadoDato data={quote} freshness={quote.freshness} />}
+                {quote && <EstadoDato data={quote} freshness={retrasoDe(quote)} />}
                 <div className="text-xs text-slate-500">
                   {quote && (
                     <>
-                      Cierre anterior: {fmtPrecio(quote.prev_close)} · Hoy, entre {fmtPrecio(quote.day_low)} y{' '}
-                      {fmtPrecio(quote.day_high)}
+                      Cierre anterior: {fmtPrecio(quote.prev_close)} · {sesionDe(quote.as_of)}, entre{' '}
+                      {fmtPrecio(quote.day_low)} y {fmtPrecio(quote.day_high)}
                     </>
                   )}
                   {cap !== null && (

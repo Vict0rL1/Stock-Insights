@@ -434,9 +434,44 @@ export interface PortfolioPosition {
   stop_precio?: PrecioDelStop | null
   /** Ganancia/pérdida en la base causada solo por el tipo de cambio. */
   efecto_divisa_base?: number | null
+  /** «se desdobló 10×1 el 10 jun 2024», si pasó después de comprarla: las acciones,
+   *  el coste y el stop de la fila van ya en la escala de hoy. */
+  desdoblamiento?: string | null
   /** `viejo` = precio rescatado de caché porque todas las fuentes fallaron. */
   precio_estado?: 'valido' | 'viejo' | 'desconocido'
   precio_antiguedad_segundos?: number | null
+}
+
+/** Lo que se manda al anotar una compra. */
+export interface PosicionNueva {
+  symbol: string
+  quantity: number
+  cost_basis: number
+  /** «AAAA-MM-DD»; ausente, ahora. */
+  opened_at?: string
+  /** Repetir la que el servidor rechazó por igual a otra recién anotada. */
+  confirmar_duplicado?: boolean
+}
+
+export interface PosicionCreada {
+  id: number
+  symbol: string
+  thesis_id?: number | null
+  stop_por_clase?: boolean
+  stop_provisional?: boolean
+  /** Lo tecleado estaba en la escala de antes de un desdoblamiento y se guardó en
+   *  la de hoy: qué se anotó y por qué. */
+  aviso_desdoblamiento?: string | null
+}
+
+export interface VentaAnotada {
+  id: number
+  realized_pnl: number
+  /** Acciones del lote que siguen abiertas: 0 si se cerró entero. */
+  restante?: number
+  /** Como al anotar una compra, si se vendió antes de un desdoblamiento. También
+   *  cuando no se pudo comprobar si lo hubo. */
+  aviso_desdoblamiento?: string | null
 }
 
 export interface DivisasDeCartera {
@@ -1709,12 +1744,19 @@ export interface DatosComparacion {
   variaciones_calculadas: VariacionCalculada[]
 }
 
+/** Lo justo para nombrar y enlazar un reporte ya analizado. */
+export interface ReporteAnalizado {
+  accession_no: string
+  form_type: string
+  filed_at: string
+  source_url: string
+}
+
 export interface Comparacion extends Omit<Extraccion, 'datos'> {
   disponible: true
   datos: DatosComparacion
-  /** El reporte anterior del mismo tipo. Estaba declarado como `FilingRef` y el
-   *  backend manda otra forma: el enlace leía `url`, que no existe. */
-  contra: { accession_no: string; form_type: string; filed_at: string; source_url: string }
+  /** `null` en una comparación guardada antes de anotar contra cuál se hizo. */
+  contra: ReporteAnalizado | null
   nota: string
 }
 
@@ -1737,6 +1779,13 @@ export interface CosteEstimado {
   secciones_ausentes: string[]
   presupuesto: { cabe: boolean; tokens_estimados: number; nota: string | null }
   coste: { tokens_entrada: number | null; usd_estimado: number | null; nota: string }
+}
+
+export interface CosteDeComparar {
+  symbol: string
+  actual: ReporteAnalizado
+  contra: ReporteAnalizado
+  coste: CosteEstimado['coste']
 }
 
 export interface EarningsDisponibles {
@@ -1762,11 +1811,13 @@ export interface SerieGuidance {
 
 export interface EarningsHistorial {
   symbol: string
-  extracciones: Extraccion[]
-  comparaciones: Extraccion[]
+  /** `comparable_con`: el analizado inmediatamente anterior, si lo hay. */
+  extracciones: (Extraccion & { comparable_con: ReporteAnalizado | null })[]
+  comparaciones: Comparacion[]
   trimestres: number
   serie_guidance: SerieGuidance[]
   nota: string
+  disclaimer: string
 }
 
 // ---------------------------------------------------------------------------

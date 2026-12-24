@@ -10,7 +10,7 @@
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DecisionesResponse, VigilanciaResponse } from '../../api/types'
 import { TesisYVigilancia } from './TesisYVigilancia'
 
@@ -78,7 +78,12 @@ const BASE: Record<string, Respuesta> = {
 
 const pintar = () => render(<MemoryRouter><TesisYVigilancia /></MemoryRouter>)
 
-afterEach(() => vi.unstubAllGlobals())
+// «quitar» pide confirmación (24 dic).
+beforeEach(() => vi.spyOn(window, 'confirm').mockReturnValue(true))
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 describe('Vigilancia (revisión del 2.1)', () => {
   it('si la vigilancia no carga, lo dice con su motivo y se puede reintentar', async () => {

@@ -79,8 +79,26 @@ class AnalizarRequest(BaseModel):
     accession_no: str | None = Field(
         None, description="Filing concreto; por defecto, el más reciente sin analizar"
     )
-    comparar: bool = Field(True, description="Comparar con el trimestre anterior ya analizado")
+    comparar: bool = Field(True, description="Comparar con el reporte anterior ya analizado")
 
+
+class CompararRequest(BaseModel):
+    accession_no: str = Field(description="Reporte ya analizado que se compara con el anterior")
+
+
+DISCLAIMER = (
+    "Extraído por IA de un documento registrado en la SEC, enlazado arriba. "
+    "Son hechos y cambios citados del documento, NO una recomendación: el "
+    "esquema de salida no tiene ningún campo donde quepa una. Cada dato "
+    "lleva la cita que lo respalda y esa cita se ha buscado en el texto "
+    "original; las que no aparecieron están marcadas."
+)
+NOTA_COMPARACION = (
+    "La comparación se hace sobre los dos JSON extraídos, no sobre los dos "
+    "documentos: es más barata y, sobre todo, auditable — sus entradas "
+    "están guardadas y se pueden volver a leer. Las variaciones numéricas "
+    "las calcula el código, no el modelo."
+)
 
 
 def _exigir_ia(llm: LLMProvider | None) -> LLMProvider:
@@ -216,6 +234,30 @@ def _serializar(r: EarningsAnalysis) -> dict:
         "created_at": r.created_at.isoformat(),
         "generado_por": "ia",
     }
+
+
+def _referencia(r: EarningsAnalysis) -> dict:
+    """Lo justo para nombrar y enlazar otro reporte."""
+    return {
+        "accession_no": r.accession_no,
+        "form_type": r.form_type,
+        "filed_at": r.filed_at,
+        "source_url": r.source_url,
+    }
+
+
+def _serializar_comparacion(r: EarningsAnalysis) -> dict:
+    """Una comparación, recién hecha o guardada, con la misma forma.
+
+    Contra qué reporte se hizo va guardado en `datos`: solo lo decía la respuesta
+    de «Analizar», y el historial la servía sin él, así que la pantalla no podía
+    volver a pintarla (24 dic). Una de antes de guardarlo sale con
+    `contra: null`: volver a deducirlo hoy nombraría un reporte que quizá se
+    analizó después.
+    """
+    datos = dict(r.datos or {})
+    contra = datos.pop("contra", None)
+    return {"disponible": True, **_serializar(r), "datos": datos, "contra": contra, "nota": NOTA_COMPARACION}
 
 
 # ---------------------------------------------------------------------------
@@ -385,13 +427,7 @@ def analizar(
         "secciones_analizadas": list(secciones["secciones"]),
         "secciones_ausentes": secciones["faltan"],
         "comparacion": None,
-        "disclaimer": (
-            "Extraído por IA de un documento registrado en la SEC, enlazado arriba. "
-            "Son hechos y cambios citados del documento, NO una recomendación: el "
-            "esquema de salida no tiene ningún campo donde quepa una. Cada dato "
-            "lleva la cita que lo respalda y esa cita se ha buscado en el texto "
-            "original; las que no aparecieron están marcadas."
-        ),
+        "disclaimer": DISCLAIMER,
     }
 
     if request.comparar:
@@ -421,31 +457,40 @@ def _anterior_comparable(session: Session, symbol: str, actual: EarningsAnalysis
     return next((r for r in anteriores if se_leyo_su_comunicado(r)), None)
 
 
-def _comparar_con_anterior(
-    session: Session, llm: LLMProvider, symbol: str, actual: EarningsAnalysis
-) -> dict | None:
-    """Compara con el reporte analizado inmediatamente anterior del mismo tipo, si lo hay."""
-    anterior = _anterior_comparable(session, symbol, actual)
-    if anterior is None:
-        return {
-            "disponible": False,
-            "nota": (
-                "No hay ningún trimestre anterior analizado con el que comparar "
-                "(un 8-K se compara con otro 8-K; un 10-Q o un 10-K, entre sí). "
-                "Analiza el reporte previo y la comparación aparecerá sola: el "
-                "primer trimestre de una serie no tiene contra qué compararse, y "
-                "fingir un cambio necesita dos puntos."
-            ),
-        }
 
-    prompt = prompt_comparacion(
+# Decía «Analiza el reporte previo y la comparación aparecerá sola», y no aparecía:
+# el previo, al analizarlo después, solo se compara con el suyo (24 dic).
+SIN_ANTERIOR = (
+    "No hay ningún trimestre anterior analizado con el que comparar "
+    "(un 8-K se compara con otro 8-K; un 10-Q o un 10-K, entre sí). "
+    "Analiza el reporte previo y pulsa después «Comparar con el anterior» en este: "
+    "el primer trimestre de una serie no tiene contra qué compararse, y "
+    "fingir un cambio necesita dos puntos."
+)
+
+
+def _prompt_de_comparacion(anterior: EarningsAnalysis, actual: EarningsAnalysis) -> str:
+    return prompt_comparacion(
         anterior.datos,
         actual.datos,
         {"tipo": anterior.form_type, "fecha": anterior.filed_at},
         {"tipo": actual.form_type, "fecha": actual.filed_at},
     )
+
+
+def _comparar_con_anterior(
+    session: Session, llm: LLMProvider, symbol: str, actual: EarningsAnalysis
+) -> dict:
+    """Compara con el reporte analizado inmediatamente anterior, si lo hay.
+
+    No descarga ni relee nada: sus entradas son las dos extracciones guardadas.
+    """
+    anterior = _anterior_comparable(session, symbol, actual)
+    if anterior is None:
+        return {"disponible": False, "nota": SIN_ANTERIOR}
+
     try:
-        resultado = llm.extract(SYSTEM, prompt, Comparacion)
+        resultado = llm.extract(SYSTEM, _prompt_de_comparacion(anterior, actual), Comparacion)
     except LLMUnavailableError as exc:
         return {"disponible": False, "nota": f"No se pudo comparar: {exc}"}
 
@@ -453,6 +498,7 @@ def _comparar_con_anterior(
     # La aritmética la hace Python: cuando los dos trimestres dan cifras para la
     # misma métrica, la variación no se le pregunta a nadie.
     datos["variaciones_calculadas"] = variaciones_numericas(anterior.datos, actual.datos)
+    datos["contra"] = _referencia(anterior)
 
     registro = _guardar(
         session,
@@ -468,22 +514,66 @@ def _comparar_con_anterior(
         model=resultado["model"],
         usage=resultado.get("usage"),
     )
+    return _serializar_comparacion(registro)
+
+
+def _ya_analizado(session: Session, symbol: str, accession_no: str) -> EarningsAnalysis:
+    analisis = session.execute(
+        select(EarningsAnalysis).where(
+            EarningsAnalysis.symbol == symbol,
+            EarningsAnalysis.kind == "extraccion",
+            EarningsAnalysis.accession_no == accession_no,
+        )
+    ).scalar_one_or_none()
+    if analisis is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"El reporte {accession_no} no está analizado: analízalo antes de compararlo.",
+        )
+    return analisis
+
+
+@router.get("/{symbol}/comparar")
+def coste_de_comparar(
+    symbol: SimboloRuta,
+    accession_no: str,
+    session: Session = Depends(get_session),
+    llm: LLMProvider | None = Depends(get_llm),
+):
+    """Con qué reporte se compararía este y cuánto costaría. Sin llamar al modelo:
+    como en `/coste`, se ve antes de gastarlo."""
+    symbol = validar_simbolo(symbol)
+    llm = _exigir_ia(llm)
+    actual = _ya_analizado(session, symbol, accession_no)
+    anterior = _anterior_comparable(session, symbol, actual)
+    if anterior is None:
+        raise HTTPException(status_code=409, detail=SIN_ANTERIOR)
     return {
-        "disponible": True,
-        **_serializar(registro),
-        "contra": {
-            "accession_no": anterior.accession_no,
-            "form_type": anterior.form_type,
-            "filed_at": anterior.filed_at,
-            "source_url": anterior.source_url,
-        },
-        "nota": (
-            "La comparación se hace sobre los dos JSON extraídos, no sobre los dos "
-            "documentos: es más barata y, sobre todo, auditable — sus entradas "
-            "están guardadas y se pueden volver a leer. Las variaciones numéricas "
-            "las calcula el código, no el modelo."
-        ),
+        "symbol": symbol,
+        "actual": _referencia(actual),
+        "contra": _referencia(anterior),
+        "coste": _estimar(llm, _prompt_de_comparacion(anterior, actual)),
     }
+
+
+@router.post("/{symbol}/comparar")
+def comparar(
+    symbol: SimboloRuta,
+    request: CompararRequest,
+    session: Session = Depends(get_session),
+    llm: LLMProvider | None = Depends(get_llm),
+):
+    """Compara un reporte YA analizado con el anterior, sin releerlo ni repagarlo.
+
+    `analizar` solo compara el recién analizado hacia atrás. Quien empezaba por
+    el último —el primero de la lista— pagaba los dos y no podía pedir nunca lo
+    que cambió de uno a otro: la única vía era volver a analizar el nuevo, que
+    repite la llamada cara (24 dic). Una llamada al modelo.
+    """
+    symbol = validar_simbolo(symbol)
+    llm = _exigir_ia(llm)
+    actual = _ya_analizado(session, symbol, request.accession_no)
+    return _comparar_con_anterior(session, llm, symbol, actual)
 
 
 @router.get("/{symbol}")
@@ -500,11 +590,17 @@ def historial(symbol: SimboloRuta, session: Session = Depends(get_session)):
         .order_by(EarningsAnalysis.filed_at.desc(), EarningsAnalysis.id.desc())
     ).scalars().all()
 
-    extracciones = [_serializar(r) for r in filas if r.kind == "extraccion"]
+    extracciones = []
+    for r in filas:
+        if r.kind == "extraccion":
+            # Con cuál se puede comparar: la pantalla lo ofrece si no es el de la
+            # comparación que ya tiene.
+            anterior = _anterior_comparable(session, symbol, r)
+            extracciones.append({**_serializar(r), "comparable_con": _referencia(anterior) if anterior else None})
     return {
         "symbol": symbol,
         "extracciones": extracciones,
-        "comparaciones": [_serializar(r) for r in filas if r.kind == "comparacion"],
+        "comparaciones": [_serializar_comparacion(r) for r in filas if r.kind == "comparacion"],
         "trimestres": len(extracciones),
         "serie_guidance": _serie_guidance(extracciones),
         "nota": (
@@ -513,6 +609,7 @@ def historial(symbol: SimboloRuta, session: Session = Depends(get_session)):
             if extracciones
             else "Todavía no hay ningún reporte analizado para esta empresa."
         ),
+        "disclaimer": DISCLAIMER,
     }
 
 

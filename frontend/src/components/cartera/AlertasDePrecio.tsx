@@ -161,6 +161,8 @@ export function AlertasDePrecio() {
   // que no había ninguno (ítem 2.1). Ahora el fallo se dice, con su motivo.
   const alertas = useDato(() => api.alerts(), 'alertas')
   const load = alertas.refrescar
+  // Mientras se guarda, un segundo clic no crea otra (24 dic).
+  const [guardando, setGuardando] = useState(false)
   const [form, setForm] = useState<{ symbol: string; op: 'lt' | 'gt'; price: string }>({
     symbol: '',
     op: 'lt',
@@ -192,6 +194,7 @@ export function AlertasDePrecio() {
       setError(`«${form.price}» no es un precio: ${EJEMPLO}.`)
       return
     }
+    setGuardando(true)
     try {
       await pedir({
         symbol: form.symbol.trim().toUpperCase(),
@@ -213,6 +216,8 @@ export function AlertasDePrecio() {
       await pedir({ symbol: a.symbol, op, price })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error')
+    } finally {
+      setGuardando(false)
     }
   }
 
@@ -265,8 +270,11 @@ export function AlertasDePrecio() {
           value={form.price}
           onChange={(e) => setForm({ ...form, price: e.target.value })}
         />
-        <button className="rounded-lg bg-slate-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-slate-700">
-          Crear alerta
+        <button
+          disabled={guardando}
+          className="rounded-lg bg-slate-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50"
+        >
+          {guardando ? 'Creando…' : 'Crear alerta'}
         </button>
         {error && <span className="self-center text-sm text-red-600">{error}</span>}
         {aviso && <span role="status" className="self-center text-sm text-slate-600">{aviso}</span>}
@@ -300,7 +308,11 @@ export function AlertasDePrecio() {
                         {fmtPrecio(a.current_price)}
                       </span>
                       <button
-                        onClick={() => borrar(a.id)}
+                        // Una alerta se borra de verdad, y con ella el aviso (24 dic).
+                        onClick={() => {
+                          const cual = `${a.symbol} (${textoDeCondicion(a.condition)})`
+                          if (window.confirm(`¿Borrar la alerta de ${cual}? Dejará de avisarte.`)) void borrar(a.id)
+                        }}
                         className="text-xs text-slate-400 hover:text-red-600"
                       >
                         Borrar
