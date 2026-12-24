@@ -118,15 +118,16 @@ ni rentabilidad por FCF. Cómo se hace en la ficha y en el DCF está en
 **Con patrimonio negativo no hay ROE ni deuda/capital que puntúen.** Los dos cambian de
 signo, como el P/B, que ya iba sin valor: McDonald's (40 mil M de deuda, −1,8 mil M de
 patrimonio) puntuaba como la de menos deuda de su sector y, a la vez, como la de peor
-ROE; y con pérdidas los dos signos la favorecían (Boeing, la primera de 81 industriales
-en calidad). Ahora van sin valor en la lista, el Multifactor y los dos backtests
-(`backtest.metrics_from_period`; decisión de Victor, 24 dic), y una deuda/capital
-negativa que mande otra fuente, igual. **No resta ni suma**: la calidad se queda con el
-margen operativo y la cobertura de intereses, que sí mide cuánto le pesa la deuda. Por
-eso alguna sube: medido con el S&P 500 del 24 dic (precios y cuentas de Yahoo, no de
-EDGAR), cambian 16 acciones de 499, y de las 34 con patrimonio negativo pasan de «ninguna»
-a «comprar» Hilton, Yum y Verisign. Que tiene más deudas que activos lo dicen la ficha y
-el informe.
+ROE; y con pérdidas los dos signos la favorecían (Boeing, con las cuentas de 2024,
+entre los cinco industriales de más calidad de 81). Ahora van sin valor en la lista, el
+Multifactor y los dos backtests (`backtest.metrics_from_period`; decisión de Victor,
+24 dic), y una deuda/capital negativa que mande otra fuente, igual. **No resta ni
+suma**: la calidad se queda con el margen operativo y la cobertura de intereses, que sí
+mide cuánto le pesa la deuda. Por eso unas bajan y otras suben: medido con las cuentas
+anuales de las 502 del S&P 500 (de Yahoo, no de EDGAR), cambian 17 acciones, y de las 31
+con patrimonio negativo HP deja de ser «comprar», Iron Mountain y Wynn pasan a «evitar» y
+Verisign sube a «comprar». Con otras cuentas el total va de 15 a 19. Que una empresa tiene
+más deudas que activos lo dicen la ficha y el informe.
 
 ### Precio y minigráfico gratis
 
@@ -582,8 +583,9 @@ entonces) y cómo volver a ejecutarlo. La versión de ahora es la 4. La 3 trajo 
 escala del precio, los múltiplos con el cierre sin restarle los dividendos (los dos,
 en «Point-in-time de verdad», abajo) y ninguna entrada cuyo resultado se mida dentro
 del holdout; la 4, el ROE y la deuda/capital sin valor con patrimonio negativo. Lo medido
-con una anterior está «sin calibrar» hasta relanzarlo, y dice todo lo que cambió desde
-entonces. Si cambia algo
+con una anterior está «sin calibrar» hasta relanzarlo, y dice qué cambió desde entonces
+para su clase. Si no cambió nada, sigue valiendo: en cripto solo hay momentum, y la 4 mide
+lo mismo que la 3. Si cambia algo
 de lo que el backtest simula (la puntuación, la entrada, la forma de medir el stop),
 se sube `rule_backtest.VERSION_METODO`; la banda, el umbral y los números del stop y
 del objetivo (`decision.TOPES_STOP`, `STOP_VOLATILIDADES`, `CIERRES_VOL`,
