@@ -151,8 +151,8 @@ def metrics_from_period(period: dict, price: float, shares: float | None) -> dic
 
     ROE y deuda/capital, como el P/B, solo con patrimonio positivo: con él
     negativo cambian de signo, y las más endeudadas puntuaban como las de «menos
-    deuda» (McDonald's, la primera de su sector; Boeing con pérdidas, la primera
-    de 81 industriales en calidad; revisión del 24 dic).
+    deuda» (McDonald's, la primera de su sector; y Boeing, con las pérdidas de 2024,
+    entre los cinco industriales de más calidad de 81; revisión del 24 dic).
     """
     from app.analysis.fundamentals import free_cash_flow, total_debt
 

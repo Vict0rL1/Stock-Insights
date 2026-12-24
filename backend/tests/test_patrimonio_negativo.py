@@ -50,7 +50,7 @@ def test_roe_y_deuda_capital_no_salen_con_patrimonio_negativo_y_dicen_por_que():
 
 
 def test_con_perdidas_y_patrimonio_negativo_el_roe_no_sale_positivo():
-    # −2.000 / −3.797 salía +53 %: Boeing (10-K de 2024) era la n.º 1 en calidad de 81 industriales.
+    # −2.000 / −3.797 salía +53 %: Boeing (10-K de 2024) salía entre los cinco industriales de más calidad.
     fila = derive_ratio_series([_ejercicio(2024, -3_797 * M, neto=-2_000 * M)])[0]
     assert fila["roe"] is None
 
@@ -187,7 +187,7 @@ def test_la_mas_endeudada_no_puntua_como_la_de_menos_deuda():
     crudos = {s: build_raw_factors(metrics_from_period(p, 100.0, 715 * M)) for s, p in sector.items()}
     assert crudos["BA"]["low_leverage"] is None and crudos["BA"]["roe"] is None
     calidad = {s: c["families"]["quality"] for s, c in puntuar_sector(crudos)["compuestos"].items()}
-    assert calidad["BA"] == min(calidad.values())  # antes, la primera
+    assert calidad["BA"] == min(calidad.values())  # antes, en mitad de la tabla
 
 
 def test_una_deuda_capital_negativa_de_otra_fuente_tampoco_es_poca_deuda():

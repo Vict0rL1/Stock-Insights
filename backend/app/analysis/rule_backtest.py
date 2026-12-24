@@ -118,14 +118,34 @@ SESIONES_SMA = 200
 #      (`backtest.metrics_from_period`; decisión de Victor, 24 dic).
 VERSION_METODO = 4
 
-# Qué hacía mal cada versión anterior, para decirlo donde se dice «sin calibrar».
-_QUE_CAMBIO = {
-    2: ("comparaba un precio ya dividido por los desdoblamientos posteriores con el BPA y las acciones de "
+# Qué hacía mal cada versión anterior, para decirlo donde se dice «sin calibrar», y a
+# qué clases afectaba. En cripto solo hay momentum: con un único texto para todas, un
+# backtest de Bitcoin idéntico al de ahora caducaba porque «leía el ROE» (24 dic).
+_QUE_CAMBIO = (
+    (2, ("accion",), (
+        "comparaba un precio ya dividido por los desdoblamientos posteriores con el BPA y las acciones de "
         "entonces (NVIDIA salía en 2021 con un PER de 2 cuando era de 80), y le restaba los dividendos "
-        "repartidos después (el PER de Verizon en 2019, un 35\u00a0% más barato)"),
-    3: ("leía el ROE y la deuda/capital con patrimonio negativo, que cambian de signo: McDonald's puntuaba "
-        "entre las de menos deuda de su sector"),
-}
+        "repartidos después (el PER de Verizon en 2019, un 35\u00a0% más barato)")),
+    (2, ("accion", "cripto"), "contaba operaciones que acababan dentro del tramo final reservado para comprobarlo"),
+    (3, ("accion",), (
+        "leía el ROE y la deuda/capital con patrimonio negativo, que cambian de signo: McDonald's puntuaba "
+        "entre las de menos deuda de su sector")),
+)
+
+
+def _que_cambio_desde(version, clase: str) -> list[str]:
+    """Lo que ha cambiado para `clase` desde `version` (sin versión, todo)."""
+    return [texto for v, clases, texto in _QUE_CAMBIO if (version is None or v >= version) and clase in clases]
+
+
+def _se_media_igual(version, clase: str) -> bool:
+    """¿Medía esa versión lo mismo que la de ahora en `clase`? Solo si cada salto hasta
+    hoy está anotado y ninguno la toca: subir la versión sin anotarlo invalida."""
+    if not isinstance(version, int) or version > VERSION_METODO:
+        return False
+    anotados = {v for v, _, _ in _QUE_CAMBIO}
+    return all(v in anotados for v in range(version, VERSION_METODO)) and not _que_cambio_desde(version, clase)
+
 
 # Cuándo entró en el backtest la volatilidad del motor (`vol_diaria_pct`, commit
 # 79a2f2d de la revisión 8). Lo guardado no dice con qué volatilidad se midió el
@@ -829,7 +849,7 @@ def vigencia(guardado: dict, guardado_en=None) -> dict:
     -> {"vigente": bool, "diferencias": [str]}
 
     Criterio (decisión de Victor, 30 nov): vale solo el que declara la
-    `version_metodo` de ahora, entra con la banda y el umbral del motor y midió
+    `version_metodo` de ahora (o una en la que su clase se medía igual), entra con la banda y el umbral del motor y midió
     el stop y el objetivo con sus números de ahora (`marca_del_metodo`). Los
     guardados antes de este cambio no llevan versión: todos puntuaban con el
     z-score global (M10), los que no llevan `banda_tendencia_pct` entraban con
@@ -838,14 +858,14 @@ def vigencia(guardado: dict, guardado_en=None) -> dict:
     seguían dando «calibrada».
     """
     diferencias: list[str] = []
-    version = guardado.get("version_metodo")
+    version, clase = guardado.get("version_metodo"), guardado.get("clase", "accion")
     if version is None:
         diferencias.append(
             "puntuaba cada empresa contra todo el universo, no dentro de su sector como la lista del día"
         )
-    elif version != VERSION_METODO:
-        # Todo lo cambiado desde entonces: uno de la 2 tampoco tenía lo que arregló la 4.
-        cambios = [texto for v, texto in _QUE_CAMBIO.items() if isinstance(version, int) and v >= version]
+        diferencias.extend(_que_cambio_desde(None, clase))
+    elif not _se_media_igual(version, clase):
+        cambios = _que_cambio_desde(version, clase) if isinstance(version, int) else []
         diferencias.append(
             f"se midió con la versión {version} del método, y la de ahora es la {VERSION_METODO}"
             + (f" ({'; y '.join(cambios)})" if cambios else "")
@@ -865,7 +885,6 @@ def vigencia(guardado: dict, guardado_en=None) -> dict:
         )
 
     if version is not None:
-        clase = guardado.get("clase", "accion")
         ahora = marca_del_metodo(clase=clase)["stop"]
         antes = guardado.get("stop")
         if not isinstance(antes, dict):

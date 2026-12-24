@@ -1319,12 +1319,19 @@ opciones», «XIU.TO no es un ETF» o una lista del día completa sin 74 empresa
 y «Crear alerta» se quedaba en «Creando…». `tests/test_costuras.py` y los de cada zona.
 
 **Patrimonio negativo en la puntuación** (decisión de Victor, 24 dic). Se dejó fuera del PR 13 porque cambia
-recomendaciones, y se aplicó después: ROE y deuda/capital no puntúan con patrimonio negativo en la lista, el
-Multifactor ni los backtests (`VERSION_METODO` 4 y `VERSION_CALIBRACION` 3). El golden sale igual, pero no
-tiene ningún caso así: no lo avala. Lo que mueve se midió con el S&P 500 entero y datos de Yahoo: 16 acciones
-de 499. La primera medición decía 24 porque no llevaba los intereses de la deuda, y sin ellos la calidad de
-esas empresas se quedaba en un solo dato, el margen. Se probó también que restara (contarla como la peor
-deuda/capital de su sector): cambian 36, y 9 de esas 34 empresas más pasan a «evitar». No se eligió.
+recomendaciones, y se aplicó en el [14](https://github.com/Vict0rL1/Stock-Insights/pull/14): ROE y
+deuda/capital no puntúan con patrimonio negativo en la lista, el Multifactor ni los backtests
+(`VERSION_METODO` 4 y `VERSION_CALIBRACION` 3). El golden sale igual, pero no tiene ningún caso así: no lo avala.
+
+Lo que mueve costó tres mediciones, todas con datos de Yahoo. La primera decía 24 acciones y no llevaba los
+intereses de la deuda; la segunda, 16, con Hilton en «comprar», pero tomaba de Yahoo unos ingresos de Hilton que
+son menos de la mitad de los de su cuenta de resultados y se dejaba fuera a AutoZone. La buena, con las cuentas
+anuales de las 502 empresas: 17 cambian, y de las 31 con patrimonio negativo suben Verisign, SBA y TransDigm y
+bajan HP, Iron Mountain y Wynn. Se midió también que restara (contarla como la peor deuda/capital de su sector):
+cambian 29, y las 31 pasan de tener 2 en «evitar» a 9 (quitándolos, 3). Lo aprobado era quitarlos.
+
+Tras fusionarlo, tres revisores no encontraron ningún camino por el que siguiera puntuando, pero sí que un
+backtest de cripto idéntico al de ahora caducaba por el ROE, y que uno sin versión no decía qué le faltaba.
 
 ## Informe del repaso de seguridad (0.9)
 

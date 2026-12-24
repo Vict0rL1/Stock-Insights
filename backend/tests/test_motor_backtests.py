@@ -298,6 +298,29 @@ def test_un_backtest_medido_con_el_metodo_anterior_ya_no_calibra():
     # El de la versión 3 ya tenía los desdoblamientos bien: solo se dice lo que le falta.
     de_ayer = " ".join(vigencia({**guardado, "version_metodo": 3})["diferencias"])
     assert "patrimonio negativo" in de_ayer and "desdoblamientos" not in de_ayer
+    # Y el guardado sin versión, que es la 1, no puede decir menos que el de la 2.
+    sin_version = " ".join(vigencia({k: x for k, x in guardado.items() if k != "version_metodo"})["diferencias"])
+    assert all(t in sin_version for t in ("desdoblamientos", "dividendos", "patrimonio negativo", "tramo final"))
+
+
+def test_un_backtest_de_cripto_no_caduca_por_un_ratio_que_no_usa():
+    """Solo tiene momentum: el de la 3 simula lo mismo que el de la 4, operación por
+    operación, y la lista de cripto decía «leía el ROE… McDonald's»."""
+    guardado = {**marca_del_metodo(clase="cripto"), "clase": "cripto", "n_operaciones": 120, "fiable": True}
+    assert vigencia({**guardado, "version_metodo": 3}) == {"vigente": True, "diferencias": []}
+    de_la_2 = vigencia({**guardado, "version_metodo": 2})
+    assert de_la_2["vigente"] is False and "tramo final" in de_la_2["diferencias"][0]
+    assert not any(t in de_la_2["diferencias"][0] for t in ("ROE", "PER", "dividendos"))
+    # Una versión que esta copia no conoce no se da por buena.
+    for rara in (VERSION_METODO + 1, "3", 2.5, True):
+        assert vigencia({**guardado, "version_metodo": rara})["vigente"] is False
+
+
+def test_subir_la_version_sin_anotar_que_cambio_invalida_tambien_cripto(monkeypatch):
+    """Que falte el texto es «no se sabe si le afecta», no «no le afecta»."""
+    guardado = {**marca_del_metodo(clase="cripto"), "clase": "cripto", "n_operaciones": 120, "fiable": True}
+    monkeypatch.setattr("app.analysis.rule_backtest.VERSION_METODO", VERSION_METODO + 1)
+    assert vigencia(guardado)["vigente"] is False
 
 
 # --- MOTOR-13 -----------------------------------------------------------------------
