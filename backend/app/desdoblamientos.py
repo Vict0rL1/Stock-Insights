@@ -28,6 +28,21 @@ from app.formato import fmt_fecha, fmt_num
 MINIMO_CAMBIO = 0.01
 
 
+# Las proporciones de un desdoblamiento de verdad, aparte de las enteras (2, 3, 10, 25).
+_FRACCIONES = (3 / 2, 4 / 3, 5 / 4, 5 / 2, 5 / 3, 6 / 5)
+
+
+def es_desdoblamiento(factor: float) -> bool:
+    """¿Cambió el número de acciones, o solo la escala del precio?
+
+    Yahoo cuenta en la misma columna las escisiones: al separar una filial, el precio
+    baja por lo que se va y las acciones siguen siendo las mismas. De los 18 «splits»
+    del S&P 500 en el último año, ocho eran eso (Corteva 6,665; FedEx 1,241) o un canje
+    (AvalonBay 2,793), y se notan en que el factor no es una proporción sencilla."""
+    veces = factor if factor >= 1 else 1 / factor
+    return any(abs(veces - p) < veces * 1e-4 for p in (round(veces), *_FRACCIONES))
+
+
 def _dia(momento) -> date | None:
     if isinstance(momento, datetime):
         return momento.date()
@@ -77,15 +92,20 @@ def acciones(numero: float | None, factor: float) -> float | None:
 
 def describir(splits, momento) -> str | None:
     """«se desdobló 10×1 el 10 jun 2024», para decirlo junto a la cifra ajustada.
-    None si no hubo ninguno desde `momento`."""
+    None si no hubo ninguno desde `momento`. De una escisión no se dice que se
+    desdoblara: el precio cambió de escala y las acciones no."""
     dia = _dia(momento)
     partes = []
     for cuando, factor in lista(splits):
         if dia is None or cuando <= dia:
             continue
-        escrito = (f"se desdobló {fmt_num(factor, 2, ceros=False)}×1" if factor > 1
-                   else f"se agrupó 1×{fmt_num(1 / factor, 2, ceros=False)}")
-        partes.append(f"{escrito} el {fmt_fecha(cuando)}")
+        veces = fmt_num(factor if factor > 1 else 1 / factor, 2, ceros=False)
+        if es_desdoblamiento(factor):
+            escrito, aparte = f"se desdobló {veces}×1" if factor > 1 else f"se agrupó 1×{veces}", ""
+        else:
+            escrito = f"dividió su precio entre {veces}" if factor > 1 else f"multiplicó su precio por {veces}"
+            aparte = " (una escisión u otra operación, no un desdoblamiento)"
+        partes.append(f"{escrito} el {fmt_fecha(cuando)}{aparte}")
     return " y ".join(partes) or None
 
 
@@ -107,6 +127,11 @@ def _ajustar_periodo(periodo: dict, splits) -> dict:
         if factor != 1.0:
             ajustado[campo] = llevar(periodo[campo], factor)
             dichos.add(describir(splits, presentado))
+            if campo == "shares_outstanding" and not all(
+                es_desdoblamiento(f) for cuando, f in lista(splits) if cuando > _dia(presentado)):
+                # Sirven para un PER o un P/B (llevan el precio a la escala de las
+                # cuentas), no para contar acciones: Corteva capitalizaba 6,7 veces más.
+                ajustado["acciones_solo_de_escala"] = True
     if dichos:
         ajustado["desdoblamiento"] = " y ".join(sorted(d for d in dichos if d))
     return ajustado

@@ -286,6 +286,20 @@ describe('estado del precio de cada fila (ítem 2.1)', () => {
   })
 })
 
+describe('una posición que ya no cotiza (KVUE, 24 dic)', () => {
+  it('no dice que fallaran las fuentes: en la fila y sobre los totales', async () => {
+    const aviso = 'Su último precio es del 30 oct 2026: no ha vuelto a cotizar desde entonces.'
+    servir(con((_, cartera) => {
+      Object.assign(cartera.positions[0], { precio_estado: 'viejo', precio_antiguedad_segundos: 55 * 86400, precio_ya_no_cotiza: aviso })
+      Object.assign(cartera.summary, { precios_viejos: [], ya_no_cotizan: ['KO'] })
+    }))
+    const { container } = pintar()
+    expect(await screen.findByTitle(aviso)).toHaveTextContent('ya no cotiza')
+    expect(container.textContent).toMatch(/KO: no ha vuelto\s+a cotizar/)
+    expect(container.innerHTML).not.toMatch(/[Tt]odas las fuentes\s+fallaron/)
+  })
+})
+
 /** Como `servir`, pero distingue el método y deja colgadas las rutas marcadas:
  *  sirve para ver la pantalla A MITAD de una recarga. */
 function servirConMetodo(rutas: Record<string, { status: number; json: unknown } | 'pendiente'>) {

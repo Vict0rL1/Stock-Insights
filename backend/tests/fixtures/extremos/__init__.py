@@ -315,6 +315,9 @@ class ServicioLista:
             symbols = kwargs["symbols"]
             return {**common, "momentum": {s: (i % 7) / 10 - 0.3 for i, s in enumerate(symbols)},
                     "prices": {s: self._precio(i, s) for i, s in enumerate(symbols)}}
+        if data_type == "earnings_calendar":
+            # Consultado y sin nadie que presente: no es lo mismo que no saberlo.
+            return {**common, "events": []}
         symbol = kwargs.get("symbol", "")
         if symbol in self.fallan:
             raise DataNotFoundError(f"sin datos para {symbol}")

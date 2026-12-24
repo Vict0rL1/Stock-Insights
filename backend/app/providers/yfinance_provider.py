@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import logging
 import math
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
 from app import datos
+from app import punto_en_el_tiempo as pit
 from app.analysis import fx
-from app.analysis.decision import vol_diaria_pct
+from app.analysis.decision import clase_del_simbolo, vol_diaria_pct
 from app.analysis.options import elegir_vencimientos
 from app.formato import ZONA_MERCADO
 from app.providers.base import (
@@ -27,6 +28,7 @@ from app.providers.base import (
     iso_utc,
 )
 from app.simbolos import con_guion
+from app.validacion import FALTAN_COMO_MUCHO
 
 _INFO_MAP = {
     "marketCap": "market_cap",
@@ -363,6 +365,13 @@ class YFinanceProvider(DataProvider):
             raise self._fallo_del_historico(ticker, exc, symbol, "histórico") from exc
         if df is None or df.empty:
             raise DataNotFoundError(f"yfinance: sin histórico para {symbol}")
+        # Los desdoblamientos vienen en la misma respuesta. Van todos, no solo los de las
+        # barras que se sirven: dicen en qué escala está el histórico. Pedirlos aparte
+        # gastaba otra de las 60 llamadas por minuto por empresa y, con las cuentas ya en
+        # la caché, el backtest de 110 se quedaba en 72 (revisión del motor, 24 dic).
+        # Solo en diario: en semanal se fechan con el lunes de su semana.
+        splits = (_lista_de_splits(df["Stock Splits"])
+                  if yf_interval == "1d" and "Stock Splits" in df.columns else None)
         df = df.tail(outputsize)
         # Las velas, el rendimiento, la volatilidad y la beta van con el ajustado, como
         # con `auto_adjust=True`. El cierre sin restarle los dividendos va aparte, para
@@ -387,6 +396,8 @@ class YFinanceProvider(DataProvider):
             "interval": interval,
             "currency": None,
             "bars": bars,
+            # Sin la clave, no se sabe: hay que preguntarlo (`splits`).
+            **({} if splits is None else {"splits": splits}),
             "as_of": iso_utc(),
         }
 
@@ -638,6 +649,8 @@ class YFinanceProvider(DataProvider):
         """
         if not symbols:
             return {"momentum": {}, "prices": {}, "as_of": iso_utc()}
+        # La de antes de pedir: una descarga que empieza a las 16:09 no trae el cierre.
+        pedida = datetime.now(timezone.utc)
         try:
             data = _yf().download(" ".join(con_guion(s) for s in symbols), **_MASIVA)
         except Exception as exc:
@@ -647,9 +660,11 @@ class YFinanceProvider(DataProvider):
                 # Que no exista NINGUNA empresa de un grupo no es creíble: Yahoo no
                 # contestó. Como «no existe» no se podía servir la copia de hace un rato.
                 raise ProviderError("yfinance: la descarga masiva llegó vacía")
+            if self._fallidos(symbols, 1):
+                raise ProviderError(f"yfinance: Yahoo no dio los precios de {symbols[0]}")
             raise DataNotFoundError(f"yfinance: sin datos para {symbols[0]}")
 
-        out, prices, splits = self._leer_masiva(data, symbols)
+        out, prices, splits = self._leer_masiva(data, symbols, pedida)
         # Las que llegaron vacías se piden una vez más: con Yahoo racionando, la mitad
         # de un sector volvía sin precio y al segundo intento estaba.
         faltan = [s for s in symbols if prices[s] is None]
@@ -660,15 +675,49 @@ class YFinanceProvider(DataProvider):
                 logger.warning("yfinance: el segundo intento de %d símbolos falló: %s", len(faltan), exc)
             else:
                 if segunda is not None and not segunda.empty:
-                    otras, otros_precios, otros_splits = self._leer_masiva(segunda, faltan)
+                    otras, otros_precios, otros_splits = self._leer_masiva(segunda, faltan, pedida)
                     out.update(otras)
                     prices.update(otros_precios)
                     splits.update(otros_splits)
         # `splits`: solo los que tuvieron alguno en el año; el resto, «ninguno».
-        return {"momentum": out, "prices": prices, "splits": splits, "as_of": iso_utc()}
+        # `fallidos`: las que Yahoo no pudo dar esta vez, que no son las que no tiene.
+        return {"momentum": out, "prices": prices, "splits": splits,
+                "fallidos": self._fallidos([s for s in symbols if prices[s] is None], len(symbols)),
+                "as_of": iso_utc()}
+
+    def _fallidos(self, faltan: list[str], pedidas: int) -> list[str]:
+        """De las que se quedaron sin precio, las que Yahoo no pudo dar.
+
+        `download` se traga el error de cada símbolo y los deja vacíos por igual:
+        Microsoft con un 429 y una empresa que ya no existe eran la misma columna
+        sin datos, la lista las daba a las dos por «sin fundamentales en ninguna
+        fuente» y se congelaba completa sin Microsoft (24 dic). Se pregunta por
+        cada una, que es donde yfinance sí dice el motivo.
+
+        Con más de las que admite `validacion.FALTAN_COMO_MUCHO` no se pregunta —Yahoo
+        cortó a mitad, y serían más llamadas a quien no está contestando— y ninguna se
+        da por inexistente. El router rechaza esa descarga entera, pero no todos pasan
+        por él: `scripts/refresh_universes.py` leía «ninguna falló» y sacaba del archivo
+        a cuatro empresas vivas (ADP, ADSK, AEIS y AEP) por «Yahoo no la tiene»."""
+        if pedidas >= 3 and len(faltan) > pedidas * FALTAN_COMO_MUCHO:
+            return list(faltan)
+        fallidos: list[str] = []
+        for i, symbol in enumerate(faltan):
+            try:
+                llega = not self._ticker(symbol).history(period="5d", interval="1d").empty
+            except Exception as exc:  # noqa: BLE001 — se traduce: no existe, límite o fallo
+                motivo = _traducir(exc, symbol, "precio")
+                if isinstance(motivo, RateLimitError):
+                    return fallidos + faltan[i:]  # preguntar por el resto solo alarga el límite
+                llega = not isinstance(motivo, DataNotFoundError)
+            if llega:  # existe, y en la descarga del grupo no vino
+                fallidos.append(symbol)
+        return fallidos
 
     @staticmethod
-    def _leer_masiva(data, symbols: list[str]) -> tuple[dict[str, float | None], dict[str, dict | None], dict[str, list]]:
+    def _leer_masiva(
+        data, symbols: list[str], pedida: datetime
+    ) -> tuple[dict[str, float | None], dict[str, dict | None], dict[str, list]]:
         out: dict[str, float | None] = {}
         prices: dict[str, dict | None] = {}
         splits: dict[str, list] = {}
@@ -686,6 +735,13 @@ class YFinanceProvider(DataProvider):
                 closes = (data[con_guion(symbol)]["Close"] if agrupado else data["Close"]).dropna()
 
                 prices[symbol] = _price_summary(closes)
+                if prices[symbol] is not None:
+                    # De qué día es ese cierre: la descarga lo fecha todo con su propia
+                    # hora, también el último de una empresa comprada hace dos meses. Y si
+                    # ese día había acabado: si no, no es un cierre sino el precio de entonces.
+                    prices[symbol]["fecha_cierre"] = closes.index[-1].strftime("%Y-%m-%d")
+                    prices[symbol]["sesion_cerrada"] = pit.sesion_cerrada(
+                        prices[symbol]["fecha_cierre"], pedida, todo_el_dia=clase_del_simbolo(symbol) == "cripto")
                 hoja = data[con_guion(symbol)] if agrupado else data
                 if "Stock Splits" in hoja and (suyos := _lista_de_splits(hoja["Stock Splits"])):
                     splits[symbol] = suyos

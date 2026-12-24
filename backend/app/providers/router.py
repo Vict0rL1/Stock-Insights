@@ -67,7 +67,7 @@ TODAS_FALLARON = "Todas las fuentes fallaron"
 
 # Los tres motivos que pone el propio router. Son texto y no un enum porque el
 # motivo de una fuente también puede ser lo que dijo ella; quien los distingue
-# mira cómo empiezan (`signals._fallo_de_las_fuentes`).
+# mira cómo empiezan (`fallo_de_las_fuentes`).
 SIN_CLAVE = "no configurado (falta API key o credencial en .env)"
 NO_SOPORTA = "no soporta este tipo de dato"
 SIN_CUOTA = "límite de llamadas agotado en esta ventana"
@@ -107,6 +107,26 @@ class AllProvidersFailedError(Exception):
         self.data_type = data_type
         self.reasons = reasons
         super().__init__(_explicar(data_type, reasons))
+
+
+def fallo_de_las_fuentes(exc: Exception) -> bool:
+    """Si `exc` es un FALLO de las fuentes (caídas, sin cuota, una respuesta
+    rota), no la respuesta «no la tengo».
+
+    La diferencia decide si una lista cubre el mercado (revisión 15, H1): lo que
+    ninguna fuente tiene no lo tendrá en la pasada siguiente y no impide
+    completarla; lo que una fuente no pudo dar quizá lo dé, y mientras tanto la
+    lista no es la del mercado entero. Antes las dos iban a `unavailable` y solo
+    `pending` contaba: con EDGAR dando 503 y Finnhub sin cuota para un sector
+    entero, la lista salía `complete` y se congelaba como la decisión del día
+    sin ese sector. Una cadena sin ninguna fuente configurada («no configurado»,
+    «no soporta») tampoco es un fallo: no hay a quién volver a preguntar.
+
+    Vivía en `routers/signals.py`; el Multifactor daba «Universo completo» con
+    EDGAR caído porque no la tenía (24 dic)."""
+    if not isinstance(exc, AllProvidersFailedError):
+        return False
+    return any(not m.startswith(("no configurado", "no soporta")) for m in exc.reasons.values())
 
 
 # --- La cuota, repartida entre la persona y el trabajo de fondo ---------------

@@ -193,6 +193,45 @@ def antiguedad_dias(publicado, decision) -> int | None:
     return (_dia(d[0]) - _dia(p[0])).days
 
 
+# A partir de cuántos días sin un cierre se da por hecho que un valor ya no cotiza.
+# Más que el cierre más largo de una bolsa (diez días, Shanghái en Año Nuevo): un
+# puente no puede dejar sin precio a una empresa viva.
+DIAS_SIN_COTIZAR = 10
+
+
+def sin_cotizar(ultimo_precio, ahora) -> bool:
+    """¿El último precio es tan antiguo que el valor ya no cotiza (comprada, excluida)?
+
+    Yahoo sigue contestando de las que desaparecen con su último cruce: el 24 dic
+    la lista enseñaba Warner Bros. (WBD) a 30,95 como precio de hoy, y era el
+    cierre del 5 de octubre. Sin fecha no se puede decir: False."""
+    dias = antiguedad_dias(ultimo_precio, ahora)
+    return dias is not None and dias > DIAS_SIN_COTIZAR
+
+
+# Desde qué hora (ET) la barra diaria de hoy trae ya el cierre: las 16:00 y diez
+# minutos para que las fuentes lo publiquen.
+CIERRE_PUBLICADO = time(16, 10)
+
+
+def sesion_cerrada(dia, descargado_en, todo_el_dia: bool = False) -> bool | None:
+    """¿Había acabado la sesión de `dia` cuando se descargó su barra diaria?
+
+    La última barra de una descarga es la del día en curso mientras se negocia, con el
+    precio de ese momento. El 24 dic, a las 10:14 UTC, la lista escribía «cierre del 24
+    dic» de Bitcoin con catorce horas de día por delante. `todo_el_dia`: lo que se
+    negocia sin parar (cripto), cuyo día acaba a las 00:00 UTC. Una bolsa que cierra
+    antes que Nueva York, o una media sesión, tardan más en darse por cerradas: es el
+    lado seguro. None si no se sabe el día o la hora de la descarga."""
+    d, m = marca(dia), marca(descargado_en)
+    if d is None or m is None or not m[1]:
+        return None
+    if todo_el_dia:
+        return _dia(m[0]) > _dia(d[0])
+    local = m[0].astimezone(ZoneInfo(ZONA_MERCADO))
+    return local.date() > _dia(d[0]) or (local.date() == _dia(d[0]) and local.time() >= CIERRE_PUBLICADO)
+
+
 def barra_disponible(ts, decision, obtenido_en=None) -> bool:
     """¿Se conocía el cierre de esta barra diaria en el momento `decision`?
 

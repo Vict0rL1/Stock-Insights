@@ -159,7 +159,7 @@ def test_multifactor_con_los_del_ano_y_sin_saber_los_de_antes():
         masiva = {"momentum": {"X": 0.1}, "prices": {"X": {"last": precio}}, **splits}
         sv_get = sv.get
         sv.get = lambda tipo, params=None, **kw: masiva if tipo == "bulk_momentum" else sv_get(tipo, params, **kw)
-        return _reunir(sv, mercado, budget=5)[0][0]
+        return _reunir(sv, mercado, budget=5)["empresas"][0]
 
     booking = metricas(BOOKING[0], {"splits": {"X": BOOKING[1]}}, 150.0)
     assert booking["metrics"]["pe_ttm"] == pytest.approx(23.29, abs=0.01)

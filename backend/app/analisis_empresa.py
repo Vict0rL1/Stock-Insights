@@ -37,7 +37,7 @@ from sqlalchemy.orm import Session
 from app import datos, desdoblamientos
 from app import punto_en_el_tiempo as pit
 from app.analysis import calidad_beneficios, confianza, thesis_watch
-from app.analysis.decision import decide
+from app.analysis.decision import clase_del_simbolo, decide
 from app.analysis.fundamentals import (
     deuda_total,
     derive_ratio_series,
@@ -56,6 +56,7 @@ from app.formato import fmt_pct, plural
 from app.providers.base import DataNotFoundError
 from app.providers.router import TODAS_FALLARON, AllProvidersFailedError
 from app.registro import log
+from app.simbolos import con_guion
 
 # Versión de la FORMA del documento. Cambia si cambian sus claves; dos
 # análisis con esquemas distintos no se comparan como si fueran lo mismo.
@@ -167,6 +168,10 @@ def seccion_mercado(service, symbol: str, ahora: datetime) -> tuple[dict, dict]:
         except ValueError:
             antiguedad = None
 
+    # El último cruce de algo que ya no se negocia: sale de la cotización o, sin ella,
+    # del último cierre, y en los dos casos no es que fallara una fuente.
+    ya_no_cotiza = estado == VIEJO and pit.sin_cotizar(publicado, ahora)
+
     seccion = {
         "estado": estado,
         "precio": {
@@ -178,6 +183,7 @@ def seccion_mercado(service, symbol: str, ahora: datetime) -> tuple[dict, dict]:
             "estado": estado,
             "antiguedad_segundos": antiguedad,
             "motivo": None if precio is not None else (fallo_q or "sin cotización"),
+            **({"ya_no_cotiza": True} if ya_no_cotiza else {}),
         },
         "historico": {
             "fuente": (historia or {}).get("source"),
@@ -203,6 +209,7 @@ def seccion_mercado(service, symbol: str, ahora: datetime) -> tuple[dict, dict]:
         "antiguedad_segundos": antiguedad,
         "source": fuente,
         "as_of": publicado,
+        **({"ya_no_cotiza": True} if ya_no_cotiza else {}),
     }
     return seccion, bloque
 
@@ -639,16 +646,26 @@ def _posicion(session: Session, instrument: Instrument | None, ahora: datetime, 
     return posiciones_para_decidir(session, ahora, service).get(instrument.symbol)
 
 
-def _resultados_proximos(service, symbol: str, ahora: datetime) -> str | None:
+def _resultados_proximos(service, symbol: str, ahora: datetime) -> tuple[str | None, str | None]:
+    """(fecha, por qué no se sabe). Las dos None: se consultó y no presenta.
+
+    El motivo se tiraba: con Finnhub caído o sin su clave —es la única fuente— una
+    empresa que publicaba pasado mañana pasaba de «vigilar» a «comprar», y la
+    confianza daba por bueno «sin resultados en los próximos 7 días» (24 dic)."""
+    if clase_del_simbolo(symbol) == "cripto":
+        return None, None  # no presenta cuentas: no hay nada que consultar
     hoy = ahora.date()
-    payload, _ = _traer(
+    payload, fallo = _traer(
         service, "earnings_calendar",
         start=hoy.isoformat(), end=(hoy + timedelta(days=DIAS_RESULTADOS)).isoformat(),
     )
+    if payload is None:
+        return None, fallo or "el calendario de resultados no respondió"
     return next(
-        (e.get("date") for e in (payload or {}).get("events") or [] if e.get("symbol") == symbol),
+        (e.get("date") for e in payload.get("events") or []
+         if e.get("symbol") and con_guion(e["symbol"]) == con_guion(symbol)),
         None,
-    )
+    ), None
 
 
 def contexto(session: Session, service, ahora: datetime) -> dict | None:
@@ -798,7 +815,7 @@ def analizar(
     )
     senal = seccion_senal(service, symbol, con_pares, ahora)
     posicion = _posicion(session, instrument, ahora, service)
-    resultados_en = _resultados_proximos(service, symbol, ahora)
+    resultados_en, sin_calendario = _resultados_proximos(service, symbol, ahora)
 
     clase = "cripto" if symbol.endswith("-USD") else "accion"
     reglas = _stored_rule_backtest(session, hasta=ahora, clase=clase)
@@ -811,6 +828,7 @@ def analizar(
         reglas=reglas,
         clase=clase,
         resultados_en=resultados_en,
+        sin_calendario=sin_calendario is not None,
     )
 
     analisis = {
@@ -827,6 +845,8 @@ def analizar(
         "senal": senal,
         "posicion": posicion,
         "resultados_proximos": resultados_en,
+        # Solo si no se sabe: con ella, `resultados_proximos` None no es «no presenta».
+        **({"calendario_sin_consultar": sin_calendario} if sin_calendario else {}),
         "decision": decision,
         "generado_por": "app",  # determinista: ninguna línea de esto sale de un LLM
     }
@@ -906,7 +926,7 @@ def datos_desconocidos(a: dict) -> list[dict]:
         faltan.append({"dato": "precio", "seccion": "mercado", "motivo": a["mercado"]["precio"]["motivo"]})
     elif a["mercado"]["precio"]["estado"] == VIEJO:
         faltan.append({"dato": "precio actual", "seccion": "mercado",
-                       "motivo": "solo hay un precio viejo (las fuentes fallaron)"})
+                       "motivo": f"solo hay un precio viejo ({confianza.por_que_es_viejo(a['mercado']['precio'])})"})
     if a["mercado"]["sma200"] is None:
         faltan.append({"dato": "media de 200 sesiones", "seccion": "mercado",
                        "motivo": a["mercado"]["historico"]["motivo"] or "histórico insuficiente"})

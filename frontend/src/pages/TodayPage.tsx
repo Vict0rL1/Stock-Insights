@@ -7,6 +7,7 @@ import { CompanyLogo } from '../components/CompanyLogo'
 import { BloqueDatos, ErrorDeCarga } from '../components/EstadoDato'
 import { ProgresoAnalisis } from '../components/ProgresoAnalisis'
 import type {
+  DailyPrice,
   DailySignal,
   Conviction,
   Decision,
@@ -429,6 +430,8 @@ export function miCartera(data: TodayResponse | null): {
   /** Del mercado, pero la lista (parcial) aún no las ha puntuado: salían «Fuera
    *  de EE. UU. — S&P 500» (revisión 15, costuras H2). */
   pendientes: StopDePosicion[]
+  /** Del mercado, pero la lista no las pudo puntuar (`sin_puntuar` dice por qué). */
+  sinPuntuar: StopDePosicion[]
   /** En la lista, pero sin decisión de posición. El backend la recalcula con tu
    *  cartera de ahora en cada visita (decisión de Victor, 30 nov), así que no
    *  debería haber ninguna; si llega alguna, se enseña: callarla la haría
@@ -438,14 +441,15 @@ export function miCartera(data: TodayResponse | null): {
   const s = data?.signals ?? []
   const repaso = data?.cartera
   if (repaso === undefined || repaso.abiertas === null || repaso.error) {
-    return { filas: s.filter((x) => x.decision.owned), fuera: [], pendientes: [], sinDecision: [] }
+    return { filas: s.filter((x) => x.decision.owned), fuera: [], pendientes: [], sinPuntuar: [], sinDecision: [] }
   }
   const abiertas = new Set(repaso.posiciones.map((p) => p.symbol))
   const filas = s.filter((x) => x.decision.owned && abiertas.has(x.symbol))
   const decididas = new Set(filas.map((x) => x.symbol))
   return {
     filas,
-    fuera: repaso.posiciones.filter((p) => !p.en_lista && !p.pendiente),
+    fuera: repaso.posiciones.filter((p) => !p.en_lista && !p.pendiente && !p.sin_puntuar),
+    sinPuntuar: repaso.posiciones.filter((p) => Boolean(p.sin_puntuar)),
     pendientes: repaso.posiciones.filter((p) => p.pendiente === true),
     sinDecision: repaso.posiciones.filter((p) => p.en_lista && !decididas.has(p.symbol)),
   }
@@ -978,6 +982,15 @@ function ListHeader() {
   )
 }
 
+/** «cierre del 23 dic 2026» solo si ese día había acabado al descargarlo. Con la
+ *  sesión abierta —en cripto, siempre— el último precio no es un cierre: se dice de
+ *  qué día y de hace cuánto (24 dic: «cierre del 24 dic» de Bitcoin, a las 10:14 UTC). */
+function deCuandoEsElPrecio(p: DailyPrice): string {
+  if (p.fecha_cierre && p.sesion_cerrada) return `, cierre del ${fmtFecha(p.fecha_cierre)}`
+  const hace = p.as_of ? `, ${fmtAntiguedad(p.as_of)}` : ''
+  return p.fecha_cierre ? `, precio del ${fmtFecha(p.fecha_cierre)}${hace}` : hace
+}
+
 function SignalRow({
   signal,
   umbrales,
@@ -1113,9 +1126,7 @@ function SignalRow({
                     {Math.round(signal.price.range_position * 100)} de su rango
                     anual · {signal.price.points} sesiones ·{' '}
                     {signal.price.source ? etiqueta(signal.price.source) : 'fuente desconocida'}
-                    {signal.price.as_of
-                      ? `, ${fmtAntiguedad(signal.price.as_of)}`
-                      : ''}
+                    {deCuandoEsElPrecio(signal.price)}
                   </p>
                 </div>
               )}
@@ -1205,7 +1216,9 @@ function RepasoDeStops({
               <span className="text-xs leading-snug text-slate-600">
                 {stop.pendiente
                   ? `La lista de ${mercado} va a medias y aún no la ha puntuado, pero su stop se mira igual.`
-                  : `No está en ${mercado}: la lista no la puntúa, pero su stop se mira igual.`}
+                  : stop.sin_puntuar
+                    ? `La lista de ${mercado} no la puntúa (${stop.sin_puntuar}), pero su stop se mira igual.`
+                    : `No está en ${mercado}: la lista no la puntúa, pero su stop se mira igual.`}
               </span>
             )}
           </AvisoDeAccion>
@@ -1348,6 +1361,8 @@ function SinCoincidencias({ data, query, verTodas }: { data: TodayResponse; quer
       </>
     )
   }
+  // Son de este mercado y la lista no las puntúa: de Warner Bros. (WBD), «sin cotizar
+  // desde el 5 oct 2026», la búsqueda decía «no está en EE. UU. — S&P 500».
   const noPuntuadas = data.unavailable ?? []
   const sinPuntuar = noPuntuadas.filter((u) => coincide(u.symbol, u.name, q))
   const ficha = (symbol: string) => (
@@ -1710,6 +1725,13 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
                 explicacion="Son de este mercado, pero la lista va a medias y todavía no las ha puntuado: de cada una, solo su stop. Se deciden al completarla."
               />
               <SoloSuStop
+                posiciones={cartera.sinPuntuar}
+                titulo={`Sin puntuar en ${data.market_name}`}
+                explicacion={`Son de este mercado, pero la lista no las puntúa: ${cartera.sinPuntuar
+                  .map((p) => `${p.symbol}, ${p.sin_puntuar ?? 'sin motivo conocido'}`)
+                  .join('; ')}. De cada una, solo su stop.`}
+              />
+              <SoloSuStop
                 posiciones={cartera.fuera}
                 titulo={`Fuera de ${data.market_name}`}
                 explicacion="La lista no las puntúa ni decide sobre ellas: de cada una, solo su stop."
@@ -1805,7 +1827,9 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
                 : ''}
             </span>
             {data.unavailable.length > 0 && (
-              <span>{data.unavailable.length} sin datos suficientes</span>
+              <span title={data.unavailable.map((u) => `${u.symbol}: ${u.reason}`).join('\n')}>
+                {data.unavailable.length} sin puntuar
+              </span>
             )}
           </div>
 

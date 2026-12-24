@@ -21,6 +21,7 @@ from app.config import CACHE_TTL_SECONDS
 from app.datos import Estado
 from app.db.models import ApiCache
 from app.providers.base import DataNotFoundError
+from app.formato import ZONA_MERCADO, fmt_fecha
 from app.providers.router import AllProvidersFailedError
 from app.registro import log
 
@@ -195,6 +196,31 @@ class CacheStore:
             session.commit()
 
 
+def con_estado(data_type: str, payload: dict, estado: Estado = Estado.VALIDO) -> dict:
+    """Un dato de la caché con su estado: el que diga quien lo lee (`valido` si está
+    vigente), salvo una cotización que ya era vieja cuando se pidió.
+
+    También para quien lee la caché sin pasar por el servicio (la pregunta a la IA, la
+    vigilancia con `--solo-cache`).
+
+    De una empresa comprada o excluida, Yahoo contesta con su último cruce. El 24
+    dic, con Kenvue (KVUE) en cartera, la app decía «Mantener. Llevas un +13,59 %»
+    y el stop «por encima», con un precio del 30 de octubre dado por el de ahora.
+    `ya_no_cotiza` lo separa del precio viejo de siempre: aquí no ha fallado ninguna
+    fuente ni va a llegar uno más nuevo, y quien lo escribe no puede decir ni una cosa
+    ni la otra."""
+    payload["estado"] = estado.value
+    publicado, obtenido = pit.marca(payload.get("as_of")), pit.marca(payload.get("fetched_at"))
+    if data_type == "quote" and pit.sin_cotizar(payload.get("as_of"), payload.get("fetched_at")):
+        payload["estado"] = Estado.VIEJO.value
+        if publicado[1] and obtenido[1]:
+            payload["antiguedad_segundos"] = int((obtenido[0] - publicado[0]).total_seconds())
+        payload["ya_no_cotiza"] = True
+        payload["aviso"] = (f"Su último precio es del {fmt_fecha(payload['as_of'], zona=ZONA_MERCADO)}: "
+                            "no ha vuelto a cotizar desde entonces.")
+    return payload
+
+
 class MarketDataService:
     """Fachada que usan los endpoints: caché primero, router de fuentes después."""
 
@@ -213,10 +239,11 @@ class MarketDataService:
         # no parámetros del dato: quedan fuera de la clave de caché.
         cache_params = {k: v for k, v in kwargs.items() if not k.startswith("_")}
         # `_descargado_desde` (un instante): la copia guardada antes no vale, aunque
-        # no haya caducado. El histórico largo vive 7 días y quien mide cómo salió una
-        # decisión necesita el cierre de hoy (revisión del 24 dic). No se borra la
-        # copia: si las fuentes fallan se rescata, marcada `viejo`, y el estrés y
-        # Opciones siguen teniéndola.
+        # no haya caducado: la guardó una versión anterior y le falta algo, o vive 7 días
+        # (el histórico largo) y quien mide cómo salió una decisión necesita el cierre de
+        # hoy. No se borra: si las fuentes fallan se rescata, marcada `viejo`. Borrarla
+        # antes de saber si Yahoo contesta dejaba la lista sin un precio tras actualizar
+        # (revisión del 24 dic).
         desde = kwargs.pop("_descargado_desde", None)
         if data_type in CADUCA_AL_ABRIR:
             apertura = pit.ultima_apertura(self.cache._now())
@@ -228,8 +255,7 @@ class MarketDataService:
                 cerrojo = self._cerrojos.setdefault(clave, threading.Lock())
             with cerrojo:
                 return self._descargar(data_type, cache_params, clave, kwargs, desde)
-        cached["estado"] = Estado.VALIDO.value
-        return cached
+        return con_estado(data_type, cached)
 
     def _copia(self, data_type: str, params: dict, desde: datetime | None) -> dict | None:
         copia = self.cache.get(data_type, params)
@@ -241,8 +267,7 @@ class MarketDataService:
                    desde: datetime | None = None) -> dict:
         cached = self._copia(data_type, cache_params, desde)
         if cached is not None:  # lo trajo otro mientras se esperaba
-            cached["estado"] = Estado.VALIDO.value
-            return cached
+            return con_estado(data_type, cached)
         recordado = self._fallos.get(clave_fallo)
         if recordado is not None:
             cuando, motivos = recordado
@@ -280,8 +305,7 @@ class MarketDataService:
         result = dict(payload)
         result["cached"] = False
         result["fetched_at"] = self.cache._now().isoformat()
-        result["estado"] = Estado.VALIDO.value
-        return result
+        return con_estado(data_type, result)
 
     def rescatar(self, data_type: str, cache_params: dict, motivo) -> dict | None:
         """La última copia, caducada y dentro de su margen, MARCADA como vieja; o None."""
@@ -293,12 +317,13 @@ class MarketDataService:
             "rescate de dato viejo: %s %s (hace %d min) porque %s",
             data_type, cache_params, minutos, motivo,
         )
-        rescate["estado"] = Estado.VIEJO.value
         rescate["aviso"] = (
             f"Dato viejo: todas las fuentes han fallado y se sirve la última "
             f"copia, de hace {minutos} min. Motivo del fallo: {motivo}"
         )
-        return rescate
+        # Con lo suyo si ya no cotizaba: la copia es de hace unos minutos; el precio
+        # que lleva dentro, no.
+        return con_estado(data_type, rescate, Estado.VIEJO)
 
 
 class Pasada:

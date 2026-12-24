@@ -190,12 +190,17 @@ def _precios_para_el_stop(service, symbol: str, senal: dict | None) -> tuple[lis
     cotizado, moneda, estado = _cotizacion(service, symbol)
     if datos.precio(cotizado) is not None:
         precios.append({"precio": datos.precio(cotizado), "fuente": "cotizacion", "estado": estado["estado"],
-                        "proveedor": estado.get("fuente"), "fecha": estado.get("publicado")})
+                        "proveedor": estado.get("fuente"), "fecha": estado.get("publicado"),
+                        **({"ya_no_cotiza": True} if estado.get("ya_no_cotiza") else {})})
     bloque = (senal or {}).get("price") or {}
     if datos.precio(bloque.get("last")) is not None:
         precios.append({"precio": datos.precio(bloque["last"]), "fuente": "cierre_de_la_lista",
                         "estado": bloque.get("estado") or "valido", "proveedor": bloque.get("source"),
-                        "fecha": bloque.get("as_of")})
+                        # `fecha`: cuándo se descargó, que es lo que dice si el lote ya
+                        # existía. `fecha_cierre`: de qué día es, que es lo que se escribe, y
+                        # `sesion_cerrada`: si ese día había acabado (`pit.sesion_cerrada`).
+                        "fecha": bloque.get("as_of"),
+                        **{k: bloque[k] for k in ("fecha_cierre", "sesion_cerrada") if bloque.get(k) is not None}})
     return precios, moneda
 
 
@@ -286,11 +291,20 @@ def estado_del_stop(precios: list[dict], lotes: list[dict], ahora: datetime, mon
     if not hay_cotizacion:
         # Solo el último cierre de la lista: por encima del stop no prueba nada.
         cierre = precios[0]
-        fecha = f" el {fmt_fecha(cierre['fecha'], zona=ZONA_MERCADO)}" if cierre.get("fecha") else ", sin fecha"
+        dia = cierre.get("fecha_cierre") or cierre.get("fecha")
+        fecha = f" el {fmt_fecha(dia, zona=ZONA_MERCADO)}" if dia else ", sin fecha"
+        que = FUENTES_DEL_PRECIO[cierre["fuente"]]
+        if cierre.get("sesion_cerrada") is False:
+            # Descargado a media sesión: es el precio de entonces, no el cierre del día.
+            que = "un precio de la lista de antes del cierre"
+            fecha += f" ({fmt_antiguedad(cierre.get('fecha'), ahora)})"
         return {"estado": "sin_comprobar", "elegido": cierre, "lote": mayor,
-                "motivo": f"solo {FUENTES_DEL_PRECIO[cierre['fuente']]}, {fmt_precio(cierre['precio'], moneda)}"
-                          f"{fecha}: sin cotización de ahora"}
+                "motivo": f"solo {que}, {fmt_precio(cierre['precio'], moneda)}{fecha}: sin cotización de ahora"}
     elegido = precios[0]
+    if elegido.get("ya_no_cotiza"):
+        return {"estado": "sin_comprobar", "elegido": elegido, "lote": mayor,
+                "motivo": f"no ha vuelto a cotizar desde el {fmt_fecha(elegido['fecha'], zona=ZONA_MERCADO)} "
+                          "(la han comprado, la han excluido de la bolsa o está suspendida)"}
     edad = fmt_antiguedad(elegido["fecha"], ahora)
     return {"estado": "sin_comprobar", "elegido": elegido, "lote": mayor,
             "motivo": (f"solo hay un precio viejo ({FUENTES_DEL_PRECIO[elegido['fuente']]}, "

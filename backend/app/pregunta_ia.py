@@ -34,6 +34,7 @@ from sqlalchemy.orm import Session
 from app import datos
 from app import snapshots as sn
 from app.analysis.markets import DEFAULT_MARKET, MARKETS, parametros_lista_diaria
+from app.cache.cache import con_estado
 from app.db.models import Instrument, LlmOutput
 from app.etiquetas import etiqueta
 from app.formato import fmt_compacto, fmt_fecha, fmt_frente, fmt_num, fmt_pct, fmt_precio, plural
@@ -87,11 +88,11 @@ class SoloLoGuardado:
             raise DataNotFoundError(f"{data_type}: no hay caché que leer")
         vigente = self.cache.get(data_type, params)
         if vigente is not None:
-            return {**vigente, "estado": datos.Estado.VALIDO.value}
+            return con_estado(data_type, dict(vigente))
         vencido = getattr(self.cache, "get_vencido", None)
         copia = vencido(data_type, params) if vencido is not None else None
         if copia is not None:
-            return {**copia, "estado": datos.Estado.VIEJO.value}
+            return con_estado(data_type, dict(copia), datos.Estado.VIEJO)
         raise DataNotFoundError(f"{data_type}: sin copia guardada")
 
 
@@ -450,6 +451,8 @@ def _texto_analisis(a: dict) -> list[str]:
         )
     if a.get("resultados_proximos"):
         lineas.append(f"Próximos resultados: {fmt_fecha(a['resultados_proximos'])}.")
+    elif a.get("calendario_sin_consultar"):
+        lineas.append(f"No se sabe si presenta resultados en los próximos 7 días: {a['calendario_sin_consultar']}")
     return lineas
 
 

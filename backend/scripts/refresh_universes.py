@@ -15,6 +15,9 @@ Fuentes:
   cotizadas en NYSE/NASDAQ. Se usan sus tickers estadounidenses a propósito:
   esas empresas presentan ante la SEC (formulario 40-F), así que EDGAR las
   cubre igual que a las estadounidenses y no hay que bajar a fuentes peores.
+
+FinanceDatabase no quita lo que deja de cotizar, así que lo que sale de ella se
+comprueba contra Yahoo (`solo_las_que_cotizan`): hace falta red hacia las tres.
 """
 
 from __future__ import annotations
@@ -24,9 +27,15 @@ import csv
 import io
 import json
 import re
+import sys
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from app import punto_en_el_tiempo as pit  # noqa: E402
+from app import validacion  # noqa: E402
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "app" / "data"
 
@@ -42,7 +51,13 @@ FINDB_URL = (
 # Solo acciones ordinarias: descarta warrants (CVE-WT), preferentes y notas,
 # que cotizan con el ticker de la empresa pero no son la acción.
 COMMON_STOCK_RE = re.compile(r"^[A-Z]{1,5}(\.[A-Z])?$")
-NOT_COMMON_IN_NAME = ("%", " Note", " Notes", " Pfd", " Preferred", " Warrant")
+NOT_COMMON_IN_NAME = ("%", " Note", " Notes", " Pfd", " Preferred", " Warrant", " ETF", " When Issued")
+# En el NASDAQ, la quinta letra dice qué es: preferentes (I, M, N, O, P), bonos
+# convertibles (G, H), derechos (R), con warrants (T), unidades (U), «when issued»
+# (V) y warrants (W). Las cuatro clases preferentes de AGNC (AGNCM, N, O y P) se
+# puntuaban con las cuentas de la ordinaria como cuatro inmobiliarias más. Las demás
+# (A, B y K, clases con voto; L; Y y F, extranjeras) son acciones: GOOGL, RYAAY.
+NO_ORDINARIA_NASDAQ_RE = re.compile(r"^[A-Z]{4}[GHIMNOPRTUVW]$")
 
 # Defectos de la fuente que los filtros mecánicos no pueden detectar. Cada
 # entrada lleva su motivo: esto documenta un error ajeno, no es criterio
@@ -55,6 +70,22 @@ KNOWN_BAD = {
     # Samsara es estadounidense (sede en San Francisco); FinanceDatabase la
     # etiqueta como canadiense.
     "IOT": "empresa estadounidense mal etiquetada como canadiense en la fuente",
+    # La fuente da a las preferentes de Strategy el mismo nombre que a la ordinaria
+    # (MSTR) y su ticker no lo dice: la lista llegó a decir «Comprar» de STRD.
+    **{s: "preferente de Strategy, no la acción ordinaria (MSTR)" for s in ("STRC", "STRD", "STRF", "STRK")},
+}
+
+# Sectores mal puestos en la fuente. Un sector equivocado mueve el z-score de todas
+# las demás: con Fiserv, Wise y PayPay entre las inmobiliarias del NASDAQ, lo que se
+# decía de Equinix no significaba nada; y Brookfield (BN), única empresa de «consumo
+# básico» de Canadá, no se puntuaba nunca. Los de FFIV, FISV y TTWO, como en el S&P 500.
+SECTOR_CORREGIDO = {
+    "BN": "Financials",
+    "FFIV": "Information Technology",
+    "FISV": "Financials",
+    "PAYP": "Financials",
+    "TTWO": "Communication Services",
+    "WSE": "Financials",
 }
 
 
@@ -65,7 +96,7 @@ def fetch(url: str) -> bytes:
 
 
 def is_common_stock(symbol: str, name: str) -> bool:
-    if not COMMON_STOCK_RE.match(symbol):
+    if not COMMON_STOCK_RE.match(symbol) or NO_ORDINARIA_NASDAQ_RE.match(symbol):
         return False
     return not any(token in name for token in NOT_COMMON_IN_NAME)
 
@@ -112,7 +143,7 @@ def build_nasdaq(rows: list[dict]) -> list[dict]:
             continue
         if symbol in KNOWN_BAD:
             continue
-        out.append({"symbol": symbol, "name": name.strip(), "sector": sector})
+        out.append({"symbol": symbol, "name": name.strip(), "sector": SECTOR_CORREGIDO.get(symbol, sector)})
     return sorted(out, key=lambda r: r["symbol"])
 
 
@@ -139,8 +170,43 @@ def build_canada(rows: list[dict], exclude: set[str]) -> list[dict]:
         # el NASDAQ no.
         if symbol in exclude:
             continue
-        out.append({"symbol": symbol, "name": name.strip(), "sector": sector})
+        out.append({"symbol": symbol, "name": name.strip(), "sector": SECTOR_CORREGIDO.get(symbol, sector)})
     return sorted(out, key=lambda r: r["symbol"])
+
+
+def solo_las_que_cotizan(rows: list[dict], proveedor=None, bloque: int = 100) -> list[dict]:
+    """Quita las que Yahoo ya no tiene o cuyo último cierre es de hace semanas.
+
+    La marca `delisted` de FinanceDatabase no basta: Cerner (comprada en 2022),
+    Xilinx (2022) o Signature Bank (quebró en 2023) seguían en la lista, sin precio.
+    Las que Yahoo no pudo dar se quedan, y se dicen: no saberlo no es que no coticen.
+    Si cortó a mitad de un bloque no se sigue: no se sabría cuáles quitar, y las
+    muertas volverían a entrar. Con el proveedor sin pasar por el router, que es quien
+    rechaza esa descarga, se pasa aquí la misma comprobación."""
+    if proveedor is None:
+        from app.providers.yfinance_provider import YFinanceProvider
+
+        proveedor = YFinanceProvider()
+    vivas = []
+    for i in range(0, len(rows), bloque):
+        trozo = rows[i:i + bloque]
+        r = proveedor.get_bulk_momentum([x["symbol"] for x in trozo])
+        try:
+            validacion.validar("bulk_momentum", r)
+        except validacion.PayloadInvalido as exc:
+            raise SystemExit(f"Yahoo cortó a mitad ({exc}): no se escribe ningún archivo. Repítelo más tarde.") from None
+        for fila in trozo:
+            precio = r["prices"].get(fila["symbol"])
+            if fila["symbol"] in r["fallidos"]:
+                print(f"  se queda {fila['symbol']}: Yahoo no pudo decir si cotiza")
+                vivas.append(fila)
+            elif precio is None:
+                print(f"  fuera {fila['symbol']}: Yahoo no la tiene")
+            elif pit.sin_cotizar(precio.get("fecha_cierre"), r["as_of"]):
+                print(f"  fuera {fila['symbol']}: sin cotizar desde {precio['fecha_cierre']}")
+            else:
+                vivas.append(fila)
+    return vivas
 
 
 def write_csv(path: Path, rows: list[dict]) -> None:
@@ -153,14 +219,15 @@ def write_csv(path: Path, rows: list[dict]) -> None:
 def main() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 
+    # Todo se comprueba antes de escribir nada: a medias, los archivos no cuadrarían
+    # entre sí ni con lo que dice `universes_meta.json`.
     sp500 = build_sp500()
-    write_csv(DATA_DIR / "universe_us_sp500.csv", sp500)
-
     findb = _findb_rows()  # se descarga una vez y lo usan los dos mercados
-    nasdaq = build_nasdaq(findb)
-    write_csv(DATA_DIR / "universe_nasdaq.csv", nasdaq)
+    nasdaq = solo_las_que_cotizan(build_nasdaq(findb))
+    canada = solo_las_que_cotizan(build_canada(findb, exclude={r["symbol"] for r in sp500}))
 
-    canada = build_canada(findb, exclude={r["symbol"] for r in sp500})
+    write_csv(DATA_DIR / "universe_us_sp500.csv", sp500)
+    write_csv(DATA_DIR / "universe_nasdaq.csv", nasdaq)
     write_csv(DATA_DIR / "universe_canada.csv", canada)
 
     meta = {

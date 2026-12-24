@@ -25,9 +25,10 @@ from __future__ import annotations
 
 import math
 import random
+from bisect import bisect_right
 from datetime import date
 
-from app.analysis.backtest import _closest_bar, _to_date, momentum_12_1
+from app.analysis.backtest import _to_date, momentum_12_1
 from app.formato import fmt_num, fmt_pct
 
 MESES_ANO = 12
@@ -66,29 +67,47 @@ def hacer_seleccion_momentum(top_n: int = 10):
     return seleccionar
 
 
+def _tramos(operaciones: list[dict]) -> list[tuple[date, date, str]]:
+    """(entrada, salida, símbolo) de cada operación con sus dos fechas."""
+    return [
+        (entrada, salida, o["symbol"]) for o in operaciones
+        if (entrada := _to_date(o["entrada_fecha"])) and (salida := _to_date(o["salida_fecha"]))
+    ]
+
+
 def hacer_seleccion_desde_operaciones(operaciones: list[dict]):
     """La estrategia real, reconstruida desde sus operaciones simuladas.
 
     Se usa la misma lista de trades que produce el backtest de reglas, así que
     la curva describe exactamente el sistema que la app ejecuta — no una
     reimplementación parecida que podría diferir en algún detalle.
+
+    Abierta desde el cierre en que se compra hasta el cierre en que se vende. Solo
+    es verdad si se pregunta también esos días (`dias_de_las_operaciones`): mirando
+    solo las fechas mensuales, una que entraba y saltaba el stop dentro del mes no
+    existía. Doce operaciones a −20 % dejaban un capital final de 1,0, sin costes
+    ni exposición: desaparecían justo las pérdidas rápidas (24 dic).
     """
-    abiertas: list[tuple[date, date, str]] = []
-    for o in operaciones:
-        entrada, salida = _to_date(o["entrada_fecha"]), _to_date(o["salida_fecha"])
-        if entrada and salida:
-            abiertas.append((entrada, salida, o["symbol"]))
+    abiertas = _tramos(operaciones)
 
     def seleccionar(universo, as_of, primera):
-        return {s for ini, fin, s in abiertas if ini <= as_of <= fin}
+        return {s for ini, fin, s in abiertas if ini <= as_of < fin}
 
     return seleccionar
+
+
+def dias_de_las_operaciones(operaciones: list[dict]) -> set[date]:
+    """Los días en que la estrategia compra o vende."""
+    return {d for entrada, salida, _ in _tramos(operaciones) for d in (entrada, salida)}
 
 
 # --- El motor ----------------------------------------------------------------
 
 
 def _precio(data: dict, as_of: date) -> float | None:
+    """El último cierre en o antes de `as_of`. Por búsqueda binaria: la estrategia
+    se valora también cada día en que compra o vende, y recorrer veinte años de
+    barras cada vez dejaba el backtest en minutos."""
     serie = data.get("_serie")
     if serie is None:
         serie = [
@@ -98,8 +117,8 @@ def _precio(data: dict, as_of: date) -> float | None:
         ]
         serie.sort(key=lambda p: p[0])
         data["_serie"] = serie
-    barra = _closest_bar([(d, {"close": c}) for d, c in serie], as_of)
-    return barra["close"] if barra else None
+    hasta = bisect_right(serie, as_of, key=lambda p: p[0])
+    return serie[hasta - 1][1] if hasta else None
 
 
 def simular_cartera(
@@ -107,17 +126,24 @@ def simular_cartera(
     fechas: list[date],
     seleccionar,
     coste_lado: float,
+    dias_de_operacion: set[date] | None = None,
 ) -> dict:
     """Curva de capital de una cartera equiponderada entre lo seleccionado.
 
     El coste se cobra sobre la rotación real: si un 30 % de la cartera cambia de
     manos, se paga el coste sobre ese 30 % en ambos lados. Una estrategia que
     rota mucho lo paga aquí, que es donde debe notarse.
+
+    `dias_de_operacion`: los días, además de las `fechas`, en que esta cartera
+    compra o vende. La curva y los retornos salen siempre en las `fechas`, para
+    compararse con las demás mes a mes. Con ellos, lo que ya se tiene solo se
+    reajusta cuando entra algo nuevo: lo vendido en un stop se queda en liquidez
+    hasta la siguiente entrada, que es lo que hacen las reglas.
     """
     capital = 1.0
     pesos: dict[str, float] = {}
     curva: list[dict] = []
-    retornos: list[float] = []
+    capitales: list[float] = []
     rotacion_total = 0.0
     # Lo que se paga en total y cuánto del capital está invertido cada periodo.
     # Sin ellas, una estrategia que pasa la mitad del tiempo en liquidez y otra
@@ -125,52 +151,59 @@ def simular_cartera(
     # aparecía únicamente como un porcentaje por operación.
     costes_total = 0.0
     exposiciones: list[float] = []
+    tramo: list[tuple[float, int]] = []  # (invertido, días) desde la última fecha
 
-    for i, as_of in enumerate(fechas):
-        # 1) Revalorizar lo que ya se tenía desde la fecha anterior.
+    mensuales = set(fechas)
+    dias = sorted(mensuales | {d for d in dias_de_operacion or () if fechas[0] < d < fechas[-1]})
+    for i, as_of in enumerate(dias):
+        # 1) Revalorizar lo que ya se tenía desde el día anterior de la rejilla.
+        if i > 0:
+            tramo.append((sum(pesos.values()), (as_of - dias[i - 1]).days))
         if pesos and i > 0:
-            anterior = fechas[i - 1]
-            bruto = 0.0
-            for symbol, peso in pesos.items():
-                p0 = _precio(universo[symbol], anterior)
-                p1 = _precio(universo[symbol], as_of)
-                bruto += peso * ((p1 / p0) if p0 and p1 else 1.0)
+            anterior = dias[i - 1]
+            # Un precio ausente deja el peso COMO ESTABA. El `or 1` que había aquí
+            # convertía la falta de dato en un ratio absurdo (1/250 o 250/1) y
+            # descuadraba la cartera entera por un hueco en el histórico de un
+            # solo símbolo.
+            ratios = {}
+            for symbol in pesos:
+                p0, p1 = _precio(universo[symbol], anterior), _precio(universo[symbol], as_of)
+                ratios[symbol] = (p1 / p0) if (p0 and p1) else 1.0
             resto = 1.0 - sum(pesos.values())  # la parte en liquidez no renta
-            factor = bruto + resto
+            factor = sum(peso * ratios[s] for s, peso in pesos.items()) + resto
             capital *= factor
-            retornos.append(factor - 1)
             # Los pesos derivan solos con el precio: sin esto, el rebalanceo
             # parecería gratis incluso cuando no cambia la selección.
             if factor:
-                # Un precio ausente deja el peso COMO ESTABA. El `or 1` que
-                # había aquí convertía la falta de dato en un ratio absurdo
-                # (1/250 o 250/1) y descuadraba la cartera entera por un hueco
-                # en el histórico de un solo símbolo. La revalorización de
-                # arriba ya lo trataba bien; esta línea se había quedado atrás.
-                nuevos_pesos = {}
-                for s, w in pesos.items():
-                    p0 = _precio(universo[s], anterior)
-                    p1 = _precio(universo[s], as_of)
-                    ratio = (p1 / p0) if (p0 and p1) else 1.0
-                    nuevos_pesos[s] = w * ratio / factor
-                pesos = nuevos_pesos
+                pesos = {s: w * ratios[s] / factor for s, w in pesos.items()}
 
         # 2) Reasignar según la estrategia.
         elegidos = seleccionar(universo, as_of, i == 0)
         if elegidos is not None:
             disponibles = {s for s in elegidos if _precio(universo[s], as_of)}
-            nuevos = (
-                {s: 1.0 / len(disponibles) for s in disponibles} if disponibles else {}
-            )
+            if dias_de_operacion is not None and disponibles <= set(pesos):
+                nuevos = {s: pesos[s] for s in disponibles}  # solo salidas, o nada
+            else:
+                nuevos = {s: 1.0 / len(disponibles) for s in disponibles} if disponibles else {}
             simbolos = set(pesos) | set(nuevos)
             rotacion = sum(abs(nuevos.get(s, 0.0) - pesos.get(s, 0.0)) for s in simbolos)
             capital *= 1 - rotacion * coste_lado / 100
             costes_total += rotacion * coste_lado
             rotacion_total += rotacion
             pesos = nuevos
-        exposiciones.append(sum(pesos.values()))
 
-        curva.append({"fecha": as_of.isoformat(), "capital": round(capital, 6)})
+        if as_of in mensuales:
+            if tramo:
+                exposiciones.append(sum(w * n for w, n in tramo) / sum(n for _, n in tramo))
+                tramo = []
+            capitales.append(capital)
+            curva.append({"fecha": as_of.isoformat(), "capital": round(capital, 6)})
+    exposiciones.append(sum(pesos.values()))
+
+    # Los retornos, de la propia curva: netos de costes. Se tomaban antes de cobrar
+    # la rotación de cada mes, así que el bootstrap y la volatilidad comparaban las
+    # carteras como si rotar fuera gratis, que es lo que este módulo quiere impedir.
+    retornos = [b / a - 1 for a, b in zip(capitales, capitales[1:]) if a]
 
     return {
         "curva": curva,
@@ -306,10 +339,14 @@ def comparar(
         "equiponderada": seleccion_equiponderada,
         "momentum_12m": hacer_seleccion_momentum(top_momentum),
     }
+    dias = dias_de_las_operaciones(operaciones)
     resultados = {
-        nombre: simular_cartera(universo, fechas, sel, coste_lado)
+        nombre: simular_cartera(universo, fechas, sel, coste_lado,
+                                dias_de_operacion=dias if nombre == "estrategia" else None)
         for nombre, sel in carteras.items()
     }
+    # La última señal compra al cierre siguiente, cuando la comparación ya acabó.
+    fuera = sum(1 for entrada, _, _ in _tramos(operaciones) if entrada >= fechas[-1])
     if referencia and referencia.get("bars"):
         resultados["indice_referencia"] = simular_cartera(
             {"__indice__": referencia}, fechas,
@@ -336,10 +373,12 @@ def comparar(
         # agregado no puede reconstruir.
         "_retornos_estrategia": estrategia["retornos"],
         "comparaciones": comparaciones,
+        "operaciones_sin_representar": fuera,
         "veredicto": _veredicto(resultados, comparaciones),
         "metodologia": (
             "Las cuatro carteras se simulan con el MISMO motor y las mismas "
-            "fechas; solo cambian en qué seleccionan cada mes. Todas pagan el "
+            "fechas; solo cambian en qué tienen cada día. La estrategia compra y "
+            "vende en las fechas de sus operaciones. Todas pagan el "
             "mismo coste sobre su rotación real, así que una estrategia que rota "
             "mucho lo paga aquí. El Sharpe usa tasa libre de riesgo 0: infla "
             "igual a las cuatro, así que el orden entre ellas es válido, pero no "

@@ -350,6 +350,20 @@ describe('revisión 13: el repaso dice con qué precio y qué stop, y Mi cartera
   })
 })
 
+describe('una posición de este mercado que la lista no puede puntuar', () => {
+  it('sale «Sin puntuar en», con su motivo, y no «Fuera de» (Brookfield en Canadá, 24 dic)', async () => {
+    const motivo = 'en un sector con menos de 3 empresas puntuadas en este mercado: no hay con quién comparar'
+    servir((hoy) => {
+      hoy.cartera = { abiertas: 1, en_lista: 0, posiciones: [posicion({ symbol: 'BN', sin_puntuar: motivo })] }
+    })
+    fireEvent.click(await screen.findByRole('button', { name: /Mi cartera \(1\)/ }, { timeout: 3000 }))
+    expect(screen.queryByRole('heading', { name: /^Fuera de/ })).toBeNull()
+    const seccion = screen.getByRole('heading', { name: 'Sin puntuar en EE. UU. — S&P 500' }).parentElement!
+    expect(seccion.textContent).toContain(`BN, ${motivo}`)
+    expect(within(avisoDe('BN', seccion)).getByText('Mantener')).toBeInTheDocument()
+  })
+})
+
 describe('cuántas ideas de compra caben hoy', () => {
   // Con las cinco ideas en «Sin sitio», la cabecera decía «5 ideas de compra» sin más.
   it('lo dice cuando ninguna o solo algunas caben en la cartera', () => {

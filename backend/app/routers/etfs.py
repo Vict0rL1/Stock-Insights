@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from app import descarga_masiva
 from app.analysis.etf import overlap_weight
 from app.analysis.etf_picks import recomendar
 from app.cache.cache import MarketDataService
@@ -148,12 +149,7 @@ def recomendar_etfs(
 
     # La tendencia sale del mismo sitio que en la lista diaria: una sola
     # descarga masiva para todos, sin llamadas por símbolo.
-    precios: dict[str, dict | None] = {}
-    try:
-        bulk = service.get("bulk_momentum", symbols=[e["symbol"] for e in etfs])
-        precios = bulk.get("prices") or {}
-    except (DataNotFoundError, AllProvidersFailedError):
-        pass
+    precios = descarga_masiva.leer(service, [e["symbol"] for e in etfs])["precios"]
 
     resultado = recomendar(etfs, precios, _solapamientos(etfs))
     return {

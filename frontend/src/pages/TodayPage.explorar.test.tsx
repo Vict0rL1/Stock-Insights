@@ -16,7 +16,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import hoyCompleto from '../test/fixtures/hoy_completo.json'
-import type { DailySignal, Shortlist, StopDePosicion, TodayResponse } from '../api/types'
+import type { DailyPrice, DailySignal, Shortlist, StopDePosicion, TodayResponse } from '../api/types'
 import { avisoDe } from '../lib/avisos'
 import { ideasDeCompra, ideasSinSitio, textoDeIdeas, TodayPage } from './TodayPage'
 
@@ -155,6 +155,51 @@ describe('H12: con «Ideas nuevas al 0 %», ninguna que califica dice «Comprar�
 })
 
 // ---------------------------------------------------------------------------
+
+describe('el precio de la fila dice de qué día es', () => {
+  const HACE_TRES_HORAS = new Date(Date.now() - 3 * 3600_000).toISOString()
+  const pie = async (precio: Partial<DailyPrice>) => {
+    let symbol = ''
+    servir((hoy) => {
+      symbol = hoy.shortlist.ideas[0].symbol
+      for (const s of [...hoy.signals, ...hoy.shortlist.ideas]) Object.assign(s.price!, precio)
+    })
+    fireEvent.click(await screen.findByRole('button', { name: /Todas las que califican/ }, { timeout: 3000 }))
+    fireEvent.click(filaDe(symbol).querySelector('button[aria-expanded]')!)
+    return filaDe(symbol).textContent
+  }
+
+  it('con la fecha de su cierre, no con la hora de la descarga (24 dic)', async () => {
+    const texto = await pie({ fecha_cierre: '2026-12-23', sesion_cerrada: true, as_of: HACE_TRES_HORAS })
+    expect(texto).toContain('cierre del 23 dic 2026')
+    expect(texto).not.toContain('hace 3 h')
+  })
+
+  // De Bitcoin, a las 10:14 UTC, decía «cierre del 24 dic» con 14 horas de día por delante.
+  it('con la sesión abierta no es un cierre: de qué día y de hace cuánto', async () => {
+    const texto = await pie({ fecha_cierre: '2026-12-24', sesion_cerrada: false, as_of: HACE_TRES_HORAS })
+    expect(texto).toContain('precio del 24 dic 2026, hace 3 h')
+    expect(texto).not.toContain('cierre del')
+  })
+})
+
+describe('buscar una empresa del mercado que no se puntuó', () => {
+  it('dice que es de este mercado y por qué no se puntúa, no que «no está» (WBD, 24 dic)', async () => {
+    servir((hoy) => {
+      hoy.unavailable = [{ symbol: 'WBD', name: 'Warner Bros. Discovery', reason: 'sin cotizar desde el 5 oct 2026' }]
+      Object.assign(hoy, { complete: true, pending: 0, fallidas: 0, requested: hoy.scored + 1 })
+    })
+    fireEvent.click(await screen.findByRole('button', { name: /Todas las que califican/ }, { timeout: 3000 }))
+    const buscar = (value: string) => fireEvent.change(screen.getByLabelText('Buscar ticker o empresa'), { target: { value } })
+    buscar('wbd')
+    const vacio = screen.getByText(/WBD \(Warner Bros\. Discovery\) está en EE\. UU\. — S&P 500, pero no se ha podido puntuar: sin cotizar desde el 5 oct 2026/)
+    expect(screen.queryByText(/no está en EE\. UU\./)).toBeNull()
+    expect(within(vacio.parentElement!).getByRole('link', { name: 'ficha de WBD' })).toBeInTheDocument()
+    // Y lo que no aparece en ningún sitio sigue sin estar.
+    buscar('zzzz')
+    expect(screen.getByText(/no está en EE\. UU\./)).toBeInTheDocument()
+  })
+})
 
 describe('H10: lo que el plan prometía para Explorar › Acciones', () => {
   /** Las que la lista corta manda evitar, también como filas de la lista. */

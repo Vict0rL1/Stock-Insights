@@ -391,7 +391,7 @@ export function valorDeLaCartera(c: Portfolio): string {
     if (sinConvertir.length === 0) return ' · valor desconocido: ninguna tiene precio de hoy'
     return ` · valor desconocido: ${fuera.join(' ni ')}`
   }
-  const viejos = c.summary.precios_viejos ?? []
+  const viejos = [...(c.summary.precios_viejos ?? []), ...(c.summary.ya_no_cotizan ?? [])]
   return (
     ` · valor ${fmtDinero(total, base)}` +
     (fuera.length > 0 ? `, sin contar ${fuera.join(' ni ')}` : '') +

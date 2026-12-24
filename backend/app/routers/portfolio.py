@@ -451,6 +451,8 @@ def _cotizacion(service: MarketDataService, symbol: str) -> tuple[float | None, 
         "antiguedad_segundos": q.get("antiguedad_segundos"),
         "publicado": q.get("as_of"),
         "fuente": q.get("source"),
+        # Con el aviso de la caché: «no ha vuelto a cotizar», no «las fuentes fallaron».
+        **({"ya_no_cotiza": True, "aviso": q.get("aviso")} if q.get("ya_no_cotiza") else {}),
     }
 
 
@@ -1062,6 +1064,7 @@ def get_portfolio(
                 "price": price,
                 "precio_estado": estado_precio["estado"] if price is not None else "desconocido",
                 "precio_antiguedad_segundos": estado_precio["antiguedad_segundos"],
+                **({"precio_ya_no_cotiza": estado_precio["aviso"]} if estado_precio.get("ya_no_cotiza") else {}),
                 "currency": divisa,
                 "spark": _spark_cacheado(service, instrument.symbol),
                 **metrics,
@@ -1075,6 +1078,8 @@ def get_portfolio(
 
     repaso = repaso_con_la_lista_guardada(session, service)
     _con_estado_del_stop(open_positions, repaso)
+
+    muertas = sorted({p["symbol"] for p in open_positions if p.get("precio_ya_no_cotiza")})
 
     # CONVERTIR ANTES DE SUMAR. Hasta aquí `market_value` está cada uno en su
     # moneda; sumarlos directamente daba un total creíble y equivocado, y de ese
@@ -1193,7 +1198,11 @@ def get_portfolio(
                 # mejor dato que hay—, pero la pantalla tiene que decirlo.
                 "precios_viejos": sorted(
                     p["symbol"] for p in open_positions if p.get("precio_estado") == "viejo"
+                    and not p.get("precio_ya_no_cotiza")
                 ),
+                # Y las que ya no cotizan (compradas, excluidas), con su último precio.
+                # Aparte: ahí no ha fallado ninguna fuente ni vendrá uno más nuevo.
+                **({"ya_no_cotizan": muertas} if muertas else {}),
             },
             estres
         ),

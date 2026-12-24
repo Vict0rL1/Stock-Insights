@@ -440,6 +440,9 @@ export interface PortfolioPosition {
   /** `viejo` = precio rescatado de caché porque todas las fuentes fallaron. */
   precio_estado?: 'valido' | 'viejo' | 'desconocido'
   precio_antiguedad_segundos?: number | null
+  /** El aviso de que ya no cotiza, con la fecha de su último precio. Ausente si es
+   *  viejo porque fallaron las fuentes. */
+  precio_ya_no_cotiza?: string
 }
 
 /** Lo que se manda al anotar una compra. */
@@ -576,6 +579,8 @@ export interface Portfolio {
     realizado_sin_convertir?: string[]
     /** Posiciones valoradas con un precio viejo: entran en el total, avisando. */
     precios_viejos?: string[]
+    /** Las que ya no cotizan, con su último precio: entran en el total, avisando. */
+    ya_no_cotizan?: string[]
     priced_positions: number
     total_positions: number
     /** Ninguna rentabilidad viaja sola: esta es la caída que la acompaña. */
@@ -787,7 +792,13 @@ export interface DailyPrice {
   spark: number[]
   points: number
   source: string | null
+  /** Cuándo se descargó. */
   as_of: string | null
+  /** De qué día es el último cierre (AAAA-MM-DD). Ausente en una lista guardada antes. */
+  fecha_cierre?: string | null
+  /** Si ese día había acabado al descargarlo. Si no, no es un cierre, sino el precio
+   *  de ese momento (`as_of`); ausente o null, no se sabe. */
+  sesion_cerrada?: boolean | null
 }
 
 export type DecisionAction =
@@ -849,6 +860,12 @@ export interface Decision {
   cambiaria?: AlternativaDecision[]
   /** En la cola de la lista diaria la traza no viaja: está en la ficha. */
   traza_en_ficha?: boolean
+  /** No se pudo consultar el calendario de resultados: la regla de los próximos 7
+   *  días está sin comprobar. Ausente si se consultó. */
+  sin_calendario?: boolean
+  /** Cuándo fue el último precio de algo que ya no cotiza (comprada, excluida).
+   *  Ausente si cotiza, o si el precio es viejo porque fallaron las fuentes. */
+  ya_no_cotiza_desde?: string
 }
 
 export interface ReglaTraza {
@@ -1129,11 +1146,15 @@ export interface PrecioDelStop {
   proveedor: string | null
   /** De cuándo es el precio, con zona. */
   fecha: string | null
+  /** El último cruce de algo que ya no cotiza. */
+  ya_no_cotiza?: boolean
 }
 
 export interface StopDePosicion {
   symbol: string
   en_lista: boolean
+  /** Es de este mercado y la lista no la pudo puntuar: por qué. */
+  sin_puntuar?: string
   /** Del mercado de la lista, pero una lista parcial aún no la ha puntuado: no
    *  es «de fuera». Ausente en una respuesta anterior. */
   pendiente?: boolean
@@ -1618,10 +1639,11 @@ export interface MultifactorResult {
   evaluadas: number
   sin_datos: { symbol: string; motivo: string }[]
   pendientes: string[]
-  /** Sin cuentas por un fallo de EDGAR (no por no tenerlas). */
-  fallidas?: string[]
+  /** Fuera del ranking porque una fuente falló (precio o cuentas), no por no tener datos. */
+  fallidas: { symbol: string; motivo: string }[]
   /** Con las últimas cuentas guardadas, ya caducadas: EDGAR no responde. */
   cuentas_viejas?: string[]
+  /** Nada pendiente, fallido ni con cuentas viejas, y con EDGAR configurado. */
   completo: boolean
   nota_cobertura: string
   nota_coste: string

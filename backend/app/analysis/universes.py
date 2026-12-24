@@ -58,7 +58,7 @@ UNIVERSES: dict[str, dict] = {
         ),
         "symbols": [
             "JPM", "BAC", "WFC", "GS", "MS", "SCHW", "BLK", "AXP", "C", "USB",
-            "PNC", "TFC", "BK", "CB", "MMC", "PGR", "AIG", "MET",
+            "PNC", "TFC", "BNY", "CB", "MRSH", "PGR", "AIG", "MET",
         ],
     },
     "consumo": {

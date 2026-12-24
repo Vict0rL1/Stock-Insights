@@ -57,12 +57,14 @@ from sqlalchemy import select  # noqa: E402
 from app import avisos as av  # noqa: E402
 from app import correo, notify, vigilancia  # noqa: E402
 from app.analysis import alertas as al  # noqa: E402
+from app.cache.cache import con_estado  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.contexto_cartera import (  # noqa: E402
     lotes_abiertos,
     posiciones_para_decidir,
     repaso_con_la_lista_guardada,
 )
+from app.datos import Estado  # noqa: E402
 from app.db.engine import SessionLocal, init_db  # noqa: E402
 from app.db.models import Alert, Instrument  # noqa: E402
 from app.deps import get_service  # noqa: E402
@@ -83,8 +85,10 @@ def _directorio() -> Path:
 def _buscador_de_precio(service, solo_cache: bool, cotizaciones: dict):
     """Cómo conseguir el precio: de la red, o solo de lo ya guardado."""
     if solo_cache:
+        # Con su estado: el precio pelado de algo que ya no cotiza dejaba la alerta en
+        # «no cumplida», que es decir que alguien la ha mirado.
         cache = getattr(service, "cache", None)
-        return lambda symbol: ((cache.get("quote", {"symbol": symbol}) if cache else None) or {}).get("price")
+        return lambda symbol: con_estado("quote", dict((cache.get("quote", {"symbol": symbol}) if cache else None) or {}))
 
     # La respuesta entera, no solo el precio: trae su `estado`, y un precio
     # rescatado de caché no basta para afirmar que una alerta no salta. Se
@@ -109,11 +113,11 @@ class _SoloCache:
         params = {k: v for k, v in kw.items() if not k.startswith("_")}
         vigente = self.cache.get(data_type, params)
         if vigente is not None:
-            return {**vigente, "estado": "valido"}
+            return con_estado(data_type, dict(vigente))
         vencido = getattr(self.cache, "get_vencido", None)
         copia = vencido(data_type, params) if vencido is not None else None
         if copia is not None:
-            return {**copia, "estado": "viejo"}
+            return con_estado(data_type, dict(copia), Estado.VIEJO)
         raise DataNotFoundError(f"{data_type}: nada guardado (con --solo-cache no se descarga)")
 
 

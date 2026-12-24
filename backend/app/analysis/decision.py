@@ -26,7 +26,16 @@ import math
 from decimal import Decimal
 
 from app import datos
-from app.formato import decimales_frente, decimales_precio, fmt_fecha, fmt_frente, fmt_num, fmt_pct, fmt_precio
+from app.formato import (
+    ZONA_MERCADO,
+    decimales_frente,
+    decimales_precio,
+    fmt_fecha,
+    fmt_frente,
+    fmt_num,
+    fmt_pct,
+    fmt_precio,
+)
 
 # --- Parámetros del sistema. Están aquí, juntos y con nombre, para que se
 # puedan discutir y ajustar sin bucear por el código. ---
@@ -246,10 +255,13 @@ def decide(
     reglas: dict | None = None,
     clase: str = "accion",
     resultados_en: str | None = None,
+    sin_calendario: bool = False,
 ) -> dict:
     """Decide qué hacer con una empresa, con sus niveles y sus motivos.
 
     `position`: {"cost_basis": float, "quantity": float} si ya se tiene, o None.
+    `sin_calendario`: no se pudo consultar el calendario de resultados, así que
+    `resultados_en` None no quiere decir que no presente.
     """
     # Saneado ANTES de cualquier comparación. La guarda anterior era
     # `not price.get("last")`, que no para ni un NaN (es *truthy*) ni un precio
@@ -300,6 +312,12 @@ def decide(
     # dice en sus razones.
     precio_viejo = price.get("estado") == "viejo"
     minutos_viejo = round((datos.numero(price.get("antiguedad_segundos")) or 0) / 60)
+    # O no falló nadie y es el último cruce de algo que ya no cotiza (`cache.con_estado`):
+    # entonces no va a volver a haber un precio actual, y nada de lo que se diga puede
+    # esperar a que lo haya.
+    ya_no_cotiza = precio_viejo and price.get("ya_no_cotiza") is True
+    desde = {"desde": price.get("as_of")} if ya_no_cotiza else {}
+    ultimo_dia = fmt_fecha(price.get("as_of"), zona=ZONA_MERCADO) if ya_no_cotiza else None
     # `above_sma200` es un booleano crudo que cambia con cualquier roce de la
     # línea. Aquí se aplica la banda muerta: hay tres estados, no dos.
     # Tres estados: True (claramente encima), False (claramente debajo) y None
@@ -410,11 +428,13 @@ def decide(
             # Sobre lo que ya tienes se decide igual: callar un stop perforado
             # por no tener un precio fresco sería el error caro.
             razones.append(
+                f"No ha vuelto a cotizar desde el {ultimo_dia}: mira en tu broker qué ha sido de tus acciones."
+                if ya_no_cotiza else
                 f"Precio viejo (de hace {minutos_viejo} min: las fuentes fallaron). "
                 "Compruébalo en tu broker antes de actuar."
             )
-            reglas.append({**_regla("precio_viejo", "Precio rescatado de caché", CUMPLE,
-                                    minutos=minutos_viejo), "papel": "informa"})
+            reglas.append({**_regla("precio_viejo", "Precio rescatado de caché" if not ya_no_cotiza else YA_NO_COTIZA, CUMPLE,
+                                    minutos=minutos_viejo, **desde), "papel": "informa"})
         lotes = position.get("lotes") or 1
         # El stop de un lote sin stop guardado, recalculado desde su coste, es el
         # más protector (`contexto_cartera.agregar_lotes`): no es uno fijado.
@@ -506,13 +526,15 @@ def decide(
             "label": ACCIONES[accion],
             "reasons": razones,
             "levels": niveles_posicion,
-            "triggers": disparadores,
+            # Ningún nivel puede saltar ya en algo que no se negocia.
+            "triggers": [] if ya_no_cotiza else disparadores,
             "confidence": _confianza(reglas_ext),
             "escenarios": _escenarios(reglas_ext),
             "owned": True,
             "pnl_pct": pnl_pct,
+            **({"ya_no_cotiza_desde": price.get("as_of")} if ya_no_cotiza else {}),
             "reglas": reglas,
-            "cambiaria": _cambiaria_con_posicion(
+            "cambiaria": [] if ya_no_cotiza else _cambiaria_con_posicion(
                 accion, score, ultimo, stop_posicion, tendencia, desfavorable_max
             ),
         }
@@ -588,9 +610,17 @@ def decide(
     # apuesta de factores en cara o cruz: el precio se moverá por una noticia
     # que el modelo no conoce y que no está en ningún múltiplo. La idea no se
     # descarta, se aplaza — que es justo lo que hace "vigilar".
+    #
+    # Sin calendario, la regla queda DESCONOCIDA. Con Finnhub caído, o sin clave
+    # (es la única fuente), la traza decía «no cumple» y salía «Comprar» una
+    # empresa que presentaba al día siguiente, sin una palabra (24 dic). Se dice;
+    # si además debe aplazar la compra es una regla nueva, y la decide Victor. En
+    # cripto no hay resultados que presentar: ahí «no cumple» es cierto.
+    desconocidos = sin_calendario and not resultados_en and clase != "cripto"
     r_resultados = _regla(
         "resultados_proximos", "Presenta resultados en los próximos 7 días",
-        CUMPLE if resultados_en else NO_CUMPLE, efecto="vigilar", fecha=resultados_en,
+        DESCONOCIDO if desconocidos else CUMPLE if resultados_en else NO_CUMPLE,
+        efecto="vigilar", fecha=resultados_en,
     )
     if resultados_en and accion == "comprar":
         accion = "vigilar"
@@ -608,22 +638,35 @@ def decide(
     elif resultados_en:
         r_resultados["papel"] = "informa"
         razones.append(f"Presenta resultados el {fmt_fecha(resultados_en)}: espera volatilidad.")
+    elif desconocidos and accion == "comprar":
+        r_resultados["papel"] = "informa"
+        razones.append(
+            "No se sabe si presenta resultados en los próximos 7 días (no se pudo consultar el "
+            "calendario): compruébalo antes de entrar."
+        )
     reglas.append(r_resultados)
 
     r_viejo = _regla(
-        "precio_viejo", "Precio rescatado de caché (todas las fuentes fallaron)",
+        "precio_viejo", "Precio rescatado de caché (todas las fuentes fallaron)" if not ya_no_cotiza else YA_NO_COTIZA,
         CUMPLE if precio_viejo else NO_CUMPLE, efecto="vigilar", minutos=minutos_viejo if precio_viejo else None,
+        **desde,
     )
     if precio_viejo and accion == "comprar":
         accion = "vigilar"
         r_viejo["papel"] = "modifica"
-        razones.insert(
-            0,
-            f"El precio es viejo (de hace {minutos_viejo} min: todas las fuentes "
-            "fallaron). La idea puede ser buena, pero no se fija una zona de "
-            "compra contra un precio que quizá ya no existe.",
-        )
-        disparadores = ["Reevaluar cuando vuelva a haber precio actual", *disparadores[1:]]
+        if not ya_no_cotiza:
+            razones.insert(
+                0,
+                f"El precio es viejo (de hace {minutos_viejo} min: todas las fuentes "
+                "fallaron). La idea puede ser buena, pero no se fija una zona de "
+                "compra contra un precio que quizá ya no existe.",
+            )
+            disparadores = ["Reevaluar cuando vuelva a haber precio actual", *disparadores[1:]]
+    if ya_no_cotiza:
+        # Diga lo que diga la puntuación: de Kenvue (KVUE), comprada en octubre, la app
+        # prometía «sugerirá comprar cuando vuelva a haber un precio actual».
+        razones.insert(0, f"No ha vuelto a cotizar desde el {ultimo_dia}: hoy no se puede comprar.")
+        disparadores, niveles = [], None
     reglas.append(r_viejo)
     for r in reglas:
         r.setdefault("papel", "evaluada")
@@ -643,8 +686,13 @@ def decide(
         "confidence": _confianza(reglas_ext),
         "escenarios": _escenarios(reglas_ext),
         "owned": False,
+        # También aquí, y solo si pasa: la lista aligera la traza de las filas que no
+        # son ideas (`signals._aligerar_trazas`) y su «Comprar» se quedaba sin el aviso.
+        **({"sin_calendario": True} if desconocidos else {}),
+        **({"ya_no_cotiza_desde": price.get("as_of")} if ya_no_cotiza else {}),
         "reglas": reglas,
-        "cambiaria": _cambiaria_sin_posicion(
+        # De lo que ya no se negocia no se ofrece una compra futura.
+        "cambiaria": [] if ya_no_cotiza else _cambiaria_sin_posicion(
             accion, score, tendencia, favorable_min, desfavorable_max,
             resultados_en, precio_viejo,
         ),
@@ -661,6 +709,10 @@ def decide(
 CUMPLE = "cumple"
 NO_CUMPLE = "no_cumple"
 DESCONOCIDO = "desconocido"
+
+
+# La regla `precio_viejo` cuando el precio es viejo porque ya no cotiza.
+YA_NO_COTIZA = "Último precio de algo que ya no cotiza"
 
 
 # Las reglas cuyo valor y umbral son precios: se escriben con `fmt_precio`, no con

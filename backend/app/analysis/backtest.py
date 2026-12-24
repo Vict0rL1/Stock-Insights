@@ -33,6 +33,15 @@ BACKTESTABLE_WEIGHTS = {"value": 1 / 3, "quality": 1 / 3, "momentum": 1 / 3}
 
 TRADING_DAYS_YEAR = 252
 
+# Con qué método se midió una tabla de calibración guardada. Se sube cuando cambia
+# cómo se mide; una guardada con otra versión no publica probabilidades.
+#   1  (implícita: las guardadas sin `version_metodo`) comparaba un precio dividido
+#      por los desdoblamientos posteriores con el BPA y las acciones de entonces.
+#      Y ese precio llevaba restados los dividendos de después.
+#   2  las cuentas, en la escala del precio (`desdoblamientos.ajustar_cuentas`), y los
+#      múltiplos, con el cierre sin restarle los dividendos (`cierre_para_multiplos`).
+VERSION_CALIBRACION = 2
+
 
 def _to_date(value) -> date | None:
     if value is None:
@@ -141,10 +150,9 @@ def metrics_from_period(period: dict, price: float, shares: float | None) -> dic
     Los múltiplos se construyen con el precio de la fecha de rebalanceo y
     las cifras del último ejercicio publicado — no con el precio de hoy.
 
-    ROE y deuda/capital, como el P/B, solo con patrimonio positivo: con él
-    negativo cambian de signo, y las más endeudadas puntuaban como las de «menos
-    deuda» (McDonald's, la primera de su sector; Boeing con pérdidas, la primera
-    de 81 industriales en calidad; revisión del 24 dic).
+    ROE y deuda/capital salen también con patrimonio negativo, con el signo cambiado:
+    las más endeudadas puntúan como las de «menos deuda». Quitarlos mueve la lista
+    del día, así que espera la decisión de Victor (TODO.md; revisión del 24 dic).
     """
     from app.analysis.fundamentals import free_cash_flow, total_debt
 
@@ -161,15 +169,20 @@ def metrics_from_period(period: dict, price: float, shares: float | None) -> dic
         "pe_ttm": (price / eps) if eps and eps > 0 else None,
         "pb": (market_cap / equity) if market_cap and equity and equity > 0 else None,
         "fcf_yield": (fcf / market_cap) if fcf is not None and market_cap else None,
-        "roe": (net_income / equity) if net_income is not None and equity and equity > 0 else None,
+        "roe": (net_income / equity) if net_income is not None and equity else None,
         "operating_margin": (ebit / revenue) if ebit is not None and revenue else None,
         "interest_coverage": (
             ebit / period["interest_expense"]
             if ebit is not None and period.get("interest_expense")
             else None
         ),
-        "debt_to_equity": (debt / equity) if debt is not None and equity and equity > 0 else None,
+        "debt_to_equity": (debt / equity) if debt is not None and equity else None,
     }
+
+
+def dias_del_horizonte(months: int) -> int:
+    """A cuántos días de la señal se mide el resultado."""
+    return int(months * 30.44)
 
 
 def forward_return(bars: list[dict], start: date, months: int) -> float | None:
@@ -189,7 +202,7 @@ def forward_return(bars: list[dict], start: date, months: int) -> float | None:
     )
     if not history:
         return None
-    end_target = start + timedelta(days=int(months * 30.44))
+    end_target = start + timedelta(days=dias_del_horizonte(months))
     if history[-1][0] < end_target:
         return None  # el horizonte todavía no se ha cumplido
 
@@ -207,7 +220,9 @@ def run_walk_forward(
 ) -> dict:
     """Ejecuta el backtest transversal.
 
-    `universe`: {símbolo: {periods, filings, bars, shares}}.
+    `universe`: {símbolo: {periods, filings, bars}}. Los `periods`, en la escala del
+    precio (`desdoblamientos.ajustar_cuentas`): las barras vienen ya divididas. Lo
+    monta `datos_de_backtest.leer`.
 
     En cada fecha se puntúa a todas las empresas con datos disponibles EN ESE
     MOMENTO, y se mide si cada una superó a la **mediana del universo** en el

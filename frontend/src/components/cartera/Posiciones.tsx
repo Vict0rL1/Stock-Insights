@@ -258,9 +258,9 @@ function EstadoDelPrecio({ p }: { p: PortfolioPosition }) {
     return (
       <span
         className="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800"
-        title="Todas las fuentes fallaron: es la última copia guardada."
+        title={p.precio_ya_no_cotiza ?? 'Todas las fuentes fallaron: es la última copia guardada.'}
       >
-        viejo · {s == null ? 'antigüedad desconocida' : fmtAntiguedad(new Date(Date.now() - s * 1000))}
+        {p.precio_ya_no_cotiza ? 'ya no cotiza' : 'viejo'} · {s == null ? 'antigüedad desconocida' : fmtAntiguedad(new Date(Date.now() - s * 1000))}
       </span>
     )
   }
@@ -610,6 +610,15 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
                     Precios VIEJOS en {data.summary.precios_viejos!.join(', ')}: todas las fuentes
                     fallaron y se usa la última copia guardada. El valor, el P&L y el riesgo de
                     arriba los incluyen, pero no son de ahora.
+                  </p>
+                )}
+
+                {(data.summary.ya_no_cotizan?.length ?? 0) > 0 && (
+                  <p className="rounded-lg border border-amber-100 bg-amber-50 p-2 text-xs text-amber-800">
+                    {data.summary.ya_no_cotizan!.join(', ')}: no {plural(data.summary.ya_no_cotizan!.length, 'ha', 'han')} vuelto
+                    a cotizar (por una compra, una exclusión de la bolsa o una suspensión). El valor, el P&L y el riesgo de
+                    arriba cuentan con su último precio: mira en tu broker qué ha sido de tus acciones y anota la venta si
+                    te las han pagado.
                   </p>
                 )}
 

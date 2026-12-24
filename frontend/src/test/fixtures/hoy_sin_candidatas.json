@@ -18,7 +18,7 @@
       "sectors": 11
      },
      {
-      "companies": 310,
+      "companies": 276,
       "description": "Las mayores cotizadas del NASDAQ, por sector. No es el índice Nasdaq-100 (no hay fuente pública automatizable de su composición). Se solapa con el S&P 500 a propósito: son vistas distintas.",
       "key": "nasdaq",
       "name": "NASDAQ — grandes cotizadas",
@@ -29,7 +29,7 @@
       "description": "Grandes canadienses cotizadas en NYSE/NASDAQ. Se usan sus tickers estadounidenses: presentan ante la SEC (formulario 40-F), así que tienen los mismos datos que una estadounidense.",
       "key": "canada",
       "name": "Canadá — cotizadas en EE. UU.",
-      "sectors": 9
+      "sectors": 8
      }
     ],
     "meta": {
@@ -39,7 +39,7 @@
        "source": "https://raw.githubusercontent.com/JerBouma/FinanceDatabase/main/compression/equities.bz2"
       },
       "nasdaq": {
-       "companies": 310,
+       "companies": 276,
        "source": "https://raw.githubusercontent.com/JerBouma/FinanceDatabase/main/compression/equities.bz2"
       },
       "us_sp500": {
@@ -131,7 +131,7 @@
        "source": "https://raw.githubusercontent.com/JerBouma/FinanceDatabase/main/compression/equities.bz2"
       },
       "nasdaq": {
-       "companies": 310,
+       "companies": 276,
        "source": "https://raw.githubusercontent.com/JerBouma/FinanceDatabase/main/compression/equities.bz2"
       },
       "us_sp500": {
@@ -2680,7 +2680,7 @@
        "source": "https://raw.githubusercontent.com/JerBouma/FinanceDatabase/main/compression/equities.bz2"
       },
       "nasdaq": {
-       "companies": 310,
+       "companies": 276,
        "source": "https://raw.githubusercontent.com/JerBouma/FinanceDatabase/main/compression/equities.bz2"
       },
       "us_sp500": {
@@ -5230,7 +5230,7 @@
        "source": "https://raw.githubusercontent.com/JerBouma/FinanceDatabase/main/compression/equities.bz2"
       },
       "nasdaq": {
-       "companies": 310,
+       "companies": 276,
        "source": "https://raw.githubusercontent.com/JerBouma/FinanceDatabase/main/compression/equities.bz2"
       },
       "us_sp500": {

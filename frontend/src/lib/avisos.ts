@@ -55,7 +55,7 @@ import type {
   TodayResponse,
   VigilanciaResponse,
 } from '../api/types'
-import { ESPACIO_DURO, decimalesFrente, fmtFecha, fmtFrente, fmtNum, fmtPct, fmtPrecio, plural } from './formato'
+import { ESPACIO_DURO, decimalesFrente, fmtFecha, fmtFrente, fmtNum, fmtPct, fmtPrecio, plural, ZONA_MERCADO } from './formato'
 
 export type TipoAviso =
   /** Cumple las reglas de compra y el dimensionador le da un peso. */
@@ -236,10 +236,20 @@ function decisiva(decision: Decision, id: string): { valor: number; umbral: numb
 const conPrecioViejo = (decision: Decision) =>
   (decision.reglas ?? []).some((r) => r.id === 'precio_viejo' && r.resultado === 'cumple')
 
+/** Comprada, excluida o suspendida: no falló ninguna fuente ni va a llegar un precio más nuevo. */
+const noHaVueltoACotizar = (desde: string | null) =>
+  `No ha vuelto a cotizar desde el ${fmtFecha(desde, { zona: ZONA_MERCADO })}`
+
 /** Un sistema probado y perdedor no puede avisar con la misma cara que uno sin probar. */
 const avisoDeRefutada = (decision: Decision) =>
   decision.confidence === 'refutada' &&
   'Ojo: estas reglas se probaron contra el histórico y no funcionaron. Es lo que dictan, no una recomendación.'
+
+/** Con el calendario de resultados caído, «Compra entre…» no decía que la empresa
+ *  podía presentar al día siguiente. */
+const avisoSinCalendario = (decision: Decision) =>
+  decision.sin_calendario === true &&
+  'Ojo: no se pudo consultar el calendario de resultados. Comprueba que no los presente en los próximos días.'
 
 /** La primera frase de un recorte del dimensionador: «Ideas nuevas al 0 %: la
  *  cartera que YA tienes estima un 22,2 % de volatilidad, por encima del
@@ -519,11 +529,14 @@ function avisoDePosicion(p: StopDePosicion, lista: Decision | null): Aviso {
   // 1. Perforado manda sobre todo: un stop perforado no se calla por nada.
   if (p.estado === 'perforado') {
     const cotizacion = p.precios?.find((x) => x.fuente === 'cotizacion')
+    const muerta = p.precios?.find((x) => x.ya_no_cotiza)
     return aviso(
       'vender',
       fraseDelStopPerforado(p.precio, p.stop, moneda),
       [
-        p.precio_estado === 'viejo' && 'Es un precio viejo: compruébalo en tu broker antes de actuar.',
+        muerta
+          ? `${noHaVueltoACotizar(muerta.fecha)}: mira en tu broker qué ha sido de tus acciones.`
+          : p.precio_estado === 'viejo' && 'Es un precio viejo: compruébalo en tu broker antes de actuar.',
         // Fail-safe: lo perfora el último cierre de la lista aunque la cotización
         // de ahora esté por encima. Se dice, con las dos cifras.
         p.precio_fuente === 'cierre_de_la_lista' &&
@@ -605,6 +618,7 @@ function pasosDeMantener(decision: Decision, moneda: string | null | undefined):
  *  lista por encima del stop. Una regla que falta o no se pudo evaluar no cuenta
  *  como cumplida: es «no se sabe». */
 function stopSinComprobar(decision: Decision, precio: number | null | undefined, stop: number | null | undefined): string | null {
+  if (decision.ya_no_cotiza_desde) return `El ${LIMITE} no se ha podido comprobar. ${noHaVueltoACotizar(decision.ya_no_cotiza_desde)}.`
   if (conPrecioViejo(decision)) return `El ${LIMITE} no se ha podido comprobar: solo hay un precio viejo (todas las fuentes fallaron).`
   const reglas = decision.reglas ?? []
   const delStop = reglas.find((r) => r.id === 'stop_perforado')
@@ -687,6 +701,7 @@ function avisoDeCompra(decision: Decision, tamano: TamanoDeLaIdea | undefined, m
   const bruto = nv?.peso_bruto_pct
   const peso = tamano?.pesoFinalPct
   const refutada = avisoDeRefutada(decision)
+  const calendario = avisoSinCalendario(decision)
 
   const cifras: CifraDeAviso[] = []
   if (nv && numero(nv.entrada_desde) && numero(nv.entrada_hasta)) {
@@ -702,7 +717,7 @@ function avisoDeCompra(decision: Decision, tamano: TamanoDeLaIdea | undefined, m
     return aviso(
       'comprar_sin_sitio',
       'Buena idea, pero hoy no cabe en tu cartera.',
-      [refutada, motivo ?? 'Los topes de tu cartera la dejan en 0 %.', 'Para hacerle sitio tendrías que vender algo antes.'],
+      [refutada, calendario, motivo ?? 'Los topes de tu cartera la dejan en 0 %.', 'Para hacerle sitio tendrías que vender algo antes.'],
       cifras,
     )
   }
@@ -711,7 +726,7 @@ function avisoDeCompra(decision: Decision, tamano: TamanoDeLaIdea | undefined, m
   // «vende algo antes» (revisión 15, costuras H5).
   const porSupuesto = () => {
     cifras.push({ rotulo: 'Cuánto de tu cartera', valor: '—', nota: 'sin calcular: depende de tu efectivo' })
-    return aviso('comprar_sin_tamano', zona + salida, [refutada, `Tamaño sin calcular. ${tamano?.supuesto ?? ''}`.trim()], cifras)
+    return aviso('comprar_sin_tamano', zona + salida, [refutada, calendario, `Tamaño sin calcular. ${tamano?.supuesto ?? ''}`.trim()], cifras)
   }
 
   // Sin peso final, el bruto no se enseña como si lo fuera: es lo que permitiría
@@ -731,6 +746,7 @@ function avisoDeCompra(decision: Decision, tamano: TamanoDeLaIdea | undefined, m
       zona + salida,
       [
         refutada,
+        calendario,
         numero(bruto)
           ? `Tamaño sin calcular para tu cartera: su stop permitiría hasta un ${fmtPct(bruto, 1, { enPuntos: true })}, antes de los topes de la cartera.`
           : 'Tamaño sin calcular para tu cartera.',
@@ -749,7 +765,7 @@ function avisoDeCompra(decision: Decision, tamano: TamanoDeLaIdea | undefined, m
     nota: recortado ? `recortado desde ${fmtPct(bruto, 1, { enPuntos: true })}` : undefined,
   })
   if (peso === 0) return sinSitio()
-  return aviso('comprar', zona + salida, [refutada, `Tamaño sugerido: ${escrito} de tu cartera.`], cifras)
+  return aviso('comprar', zona + salida, [refutada, calendario, `Tamaño sugerido: ${escrito} de tu cartera.`], cifras)
 }
 
 function avisoDeEspera(decision: Decision, moneda: string | null | undefined): Aviso {
@@ -785,6 +801,7 @@ export function avisoDe({ decision, tamano, stop, precio, moneda, tesis }: Datos
   if (stop) return conTesis(avisoDePosicion(stop, deLaPosicion), tesis)
   if (!decision) return aviso('sin_datos', 'No hay decisión sobre esta empresa.')
   if (decision.owned) return conTesis(avisoDeLaLista(decision, precio, moneda), tesis)
+  if (decision.ya_no_cotiza_desde) return aviso('sin_accion', `${noHaVueltoACotizar(decision.ya_no_cotiza_desde)}: hoy no se puede comprar.`)
 
   switch (decision.action) {
     case 'comprar':

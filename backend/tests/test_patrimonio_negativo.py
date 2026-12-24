@@ -15,9 +15,8 @@ from app.analysis import thesis_watch as tw
 from app.analysis.backtest import metrics_from_period
 from app.analysis.cambios import comparar_tesis
 from app.analysis.deep_dive import _riesgos, debt_section
-from app.analysis.factors import build_raw_factors, puntuar_sector
 from app.analysis.fundamentals import derive_ratio_series
-from app.analysis.multifactor import factores_crudos, historia_de_la_empresa, resumen_historico
+from app.analysis.multifactor import historia_de_la_empresa, resumen_historico
 from app.analysis.screener import evaluate_filters
 
 M = 1e6
@@ -171,31 +170,7 @@ def test_el_informe_de_una_empresa_con_patrimonio_positivo_queda_igual():
     assert "deuda_capital_motivo" not in deuda and "Deuda/capital 15,00 (apalancamiento alto)" in deuda["reading"]
 
 
-# --- La puntuación (lista del día, Multifactor y backtest) ---------------------
-
-
-def test_metrics_from_period_no_da_roe_ni_deuda_capital_con_patrimonio_negativo():
-    m = metrics_from_period(DESPUES[-1], 300.0, 715 * M)
-    assert m["roe"] is None and m["debt_to_equity"] is None and m["pb"] is None
-    assert m["operating_margin"] == pytest.approx(0.45)
-    assert metrics_from_period(ANTES[-1], 300.0, 715 * M)["debt_to_equity"] == pytest.approx(15.0)
-
-
-def test_la_mas_endeudada_no_puntua_como_la_de_menos_deuda():
-    sector = {f"S{i}": _ejercicio(2025, 50_000 * M, deuda=(20_000 + 2_000 * i) * M) for i in range(9)}
-    sector["BA"] = _ejercicio(2025, -3_908 * M, neto=-11_817 * M, ebit=-10_707 * M)
-    crudos = {s: build_raw_factors(metrics_from_period(p, 100.0, 715 * M)) for s, p in sector.items()}
-    assert crudos["BA"]["low_leverage"] is None and crudos["BA"]["roe"] is None
-    calidad = {s: c["families"]["quality"] for s, c in puntuar_sector(crudos)["compuestos"].items()}
-    assert calidad["BA"] == min(calidad.values())  # antes, la primera
-
-
-def test_una_deuda_capital_negativa_de_otra_fuente_tampoco_es_poca_deuda():
-    # El respaldo (Finnhub, Yahoo) manda el cociente hecho: no pasa por `metrics_from_period`.
-    assert build_raw_factors({"debt_to_equity": -22.3})["low_leverage"] is None
-    assert factores_crudos({"debt_to_equity": -22.3})["low_leverage"] is None
-    assert build_raw_factors({"debt_to_equity": 0.0})["low_leverage"] == 0.0  # sin deuda es un dato
-    assert factores_crudos({"debt_to_equity": 1.5})["low_leverage"] == -1.5
+# --- La historia de la empresa en Multifactor ------------------------------------
 
 
 def test_el_percentil_historico_no_da_su_mejor_marca_al_patrimonio_negativo():

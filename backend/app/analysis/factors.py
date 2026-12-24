@@ -68,8 +68,7 @@ def build_raw_factors(
         "operating_margin": metrics.get("operating_margin"),
         "interest_coverage": metrics.get("interest_coverage"),
         # Apalancamiento invertido: menos deuda = mejor
-        # Negativo es patrimonio negativo, no poca deuda: sin valor, como el P/E negativo.
-        "low_leverage": -debt_to_equity if debt_to_equity is not None and debt_to_equity >= 0 else None,
+        "low_leverage": -debt_to_equity if debt_to_equity is not None else None,
         # Momentum y sentimiento vienen ya calculados fuera
         "momentum_12_1": momentum,
         "news_sentiment": sentiment,

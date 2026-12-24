@@ -31,7 +31,7 @@ from typing import Callable
 
 from app import datos
 from app.analysis import alertas
-from app.formato import fmt_num
+from app.formato import ZONA_MERCADO, fmt_fecha, fmt_num
 from app.providers.base import DataNotFoundError
 from app.providers.router import AllProvidersFailedError
 from app.registro import log
@@ -52,6 +52,10 @@ SIN_DATOS = "sin_datos"
 ERROR = "error"
 # Hay precio, pero rescatado de caché porque todas las fuentes fallaron.
 VIEJO = "viejo"
+# Hay precio, pero es el último cruce de algo que ya no cotiza: aquí no falló nadie. Con
+# lo de arriba, de Kenvue (KVUE), comprada en octubre, la alerta decía «de hace 78.620
+# min: las fuentes fallaron… en esos minutos pudo cruzar el umbral» (24 dic).
+NO_COTIZA = "no_cotiza"
 
 
 def motivo_de(exc: BaseException) -> str:
@@ -95,8 +99,10 @@ def obtener_precio(
             return None, ERROR, motivo_de(exc)
         # El buscador puede devolver el precio suelto o la respuesta entera del
         # servicio de datos; en el segundo caso trae su `estado`.
-        viejo, viejo_seg = False, None
+        viejo, viejo_seg, no_cotiza = False, None, None
         if isinstance(crudo, dict):
+            if crudo.get("ya_no_cotiza"):
+                no_cotiza = f"no ha vuelto a cotizar desde el {fmt_fecha(crudo.get('as_of'), zona=ZONA_MERCADO)}"
             if crudo.get("estado") == "viejo":
                 # Sin antigüedad no es «de hace 0 min» (ausente ≠ cero).
                 viejo, viejo_seg = True, datos.numero(crudo.get("antiguedad_segundos"))
@@ -104,6 +110,8 @@ def obtener_precio(
         precio = datos.precio(crudo)
         if precio is None:
             return None, SIN_DATOS, f"precio inutilizable ({crudo!r})"
+        if no_cotiza:
+            return precio, NO_COTIZA, no_cotiza
         if viejo:
             if viejo_seg is None:
                 return precio, VIEJO, "de antigüedad desconocida"
@@ -138,7 +146,15 @@ def evaluar_y_registrar(
     # línea del resumen, la etiqueta de Mi cartera. El detalle de un precio viejo es
     # nada más que su antigüedad, y el resumen decía «- MSFT (alerta): de hace 11 min.».
     causa = None if fallo == VIEJO else detalle
-    if fallo == VIEJO and veredicto.get("evaluable"):
+    if fallo == NO_COTIZA and veredicto.get("evaluable"):
+        # Cumplida con su último precio, el cruce ocurrió. Si no, ya no va a ocurrir: la
+        # alerta no protege de nada y se avisa como de cualquiera que no se puede mirar.
+        veredicto = ({**veredicto, "motivo": f"{veredicto['motivo']} ({detalle})"} if veredicto["cumple"] else {
+            "evaluable": False, "cumple": False, "estado": alertas.SIN_PRECIO,
+            "motivo": f"{symbol} {detalle}: con su último precio no saltaba, y ya no puede saltar. "
+                      "Quítala si no esperas que vuelva a cotizar.",
+        })
+    elif fallo == VIEJO and veredicto.get("evaluable"):
         # Con un precio viejo se puede afirmar que la condición SE CUMPLIÓ —el
         # cruce ocurrió—, pero no que no se cumple ahora: en esos minutos el
         # precio pudo cruzar. Visto en el navegador: una alerta salía «no

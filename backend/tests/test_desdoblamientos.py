@@ -115,3 +115,25 @@ def test_sin_poder_consultarlos_las_cuentas_lo_dicen():
     assert a["desdoblamientos_sin_comprobar"] is True and a["periods"] == cuentas["periods"]
     assert "desdoblamientos_sin_comprobar" not in de.ajustar_cuentas(cuentas, [])
     assert de.ajustar_cuentas(None, []) is None
+
+
+@pytest.mark.parametrize("factor, es", [
+    # Los 18 que trajo Yahoo del S&P 500 el 24 dic: diez desdoblamientos y ocho que no.
+    (0.2, True), (2.0, True), (25.0, True), (4.0, True), (5.0, True), (1 / 3, True), (10.0, True), (8.0, True), (3.0, True),
+    (2.793, False), (1.272, False), (1.067, False), (6.665, False), (1.241, False), (0.9535, False), (1.118, False),
+    (1.057, False),
+    (1.5, True), (4 / 3, True), (0.05, True),
+])
+def test_una_escision_no_es_un_desdoblamiento(factor, es):
+    assert de.es_desdoblamiento(factor) is es
+
+
+def test_de_una_escision_no_se_dice_que_se_desdoblara():
+    ctva = [{"fecha": "2026-10-01", "factor": 6.665}]
+    assert de.describir(ctva, "2026-02-10") == (
+        "dividió su precio entre 6,67 el 1 oct 2026 (una escisión u otra operación, no un desdoblamiento)")
+    cuentas = {"periods": [{"filed_at": "2026-02-10", "eps_diluted": 2.0, "shares_outstanding": 675e6}]}
+    (p,) = de.ajustar_cuentas(cuentas, ctva)["periods"]
+    assert p["acciones_solo_de_escala"] is True
+    (n,) = de.ajustar_cuentas(cuentas, [{"fecha": "2026-10-01", "factor": 2.0}])["periods"]
+    assert "acciones_solo_de_escala" not in n

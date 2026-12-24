@@ -40,6 +40,7 @@ class Yahoo(DataProvider):
             "momentum": {s: (i % 11) / 20 - 0.25 for i, s in enumerate(symbols)},
             "prices": {s: {"last": 50.0 + (i % 40) * 3, "daily_vol_pct": 0.8 + (i % 9) * 0.25, "change_pct": 0.1,
                            "spark": [1.0, 2.0], "points": 251} for i, s in enumerate(symbols)},
+            "splits": {},
             "as_of": iso_utc(),
         }
 
@@ -130,11 +131,10 @@ def test_con_edgar_caido_el_multifactor_no_se_da_por_completo(montar):
     """Canadá: «Universo completo: 44 empresas evaluadas», ordenadas solo por
     momentum y volatilidad, sin una palabra sobre EDGAR."""
     c, *_ = montar(Yahoo(), Edgar(lambda s: EDGAR_CAIDO))
-    d = _multifactor(c, market="canada")
-    assert d["completo"] is False and len(d["fallidas"]) == 44
-    assert "Universo completo" not in d["nota_cobertura"]
-    assert "44" in d["nota_cobertura"] and "EDGAR" in d["nota_cobertura"]
-    assert "sin valor, calidad ni crecimiento" in d["nota_cobertura"]
+    # Ninguna entra: con solo el precio sus notas son más extremas y encabezaban la lista.
+    r = c.post("/api/screener/multifactor", json={"market": "canada"})
+    assert r.status_code == 502
+    assert "44 sin cuentas porque EDGAR falló" in r.json()["detail"] and "Universo completo" not in r.json()["detail"]
 
 
 def test_con_edgar_caido_deja_de_preguntar_y_no_promete_seguir_por_donde_iba(montar):
@@ -142,10 +142,10 @@ def test_con_edgar_caido_deja_de_preguntar_y_no_promete_seguir_por_donde_iba(mon
     las mismas 60, y «Faltan 442… seguirá por donde iba»."""
     edgar = Edgar(lambda s: EDGAR_CAIDO)
     c, esperas, _ = montar(Yahoo(), edgar)
-    d = _multifactor(c, market="us_sp500")
-    assert len(set(edgar.pedidas)) <= 5 and sum(esperas) <= 15
-    assert d["pendientes"] == [] and len(d["fallidas"]) == 502
-    assert "por donde iba" not in d["nota_cobertura"]
+    detalle = c.post("/api/screener/multifactor", json={"market": "us_sp500"}).json()["detail"]
+    # Tres seguidos y, de vez en cuando, otro por si ya contesta (`cuentas_edgar`).
+    assert len(set(edgar.pedidas)) <= 10 and sum(esperas) <= 30, (len(set(edgar.pedidas)), sum(esperas))
+    assert "502 sin cuentas porque EDGAR falló" in detalle and "por donde iba" not in detalle
 
 
 def test_con_edgar_caido_usa_las_cuentas_de_ayer_y_lo_dice(montar):
@@ -167,7 +167,7 @@ def test_sin_edgar_configurado_tambien_se_dice(montar):
     c, *_ = montar(Yahoo())
     d = _multifactor(c, market="canada")
     assert d["completo"] is False
-    assert "EDGAR no está configurado" in d["nota_cobertura"] and "EDGAR_USER_AGENT" in d["nota_cobertura"]
+    assert "44 empresas van sin cuentas porque falta EDGAR_USER_AGENT" in d["nota_cobertura"]
 
 
 def test_que_edgar_no_tenga_una_empresa_no_es_un_fallo(montar):
@@ -182,7 +182,7 @@ def test_un_fallo_suelto_no_corta_la_pasada(montar):
     fallan = {c["symbol"] for i, c in enumerate(load_market("canada")["sectors"]["Financials"]) if i % 2 == 0}
     c, *_ = montar(Yahoo(), Edgar(lambda s: EDGAR_CAIDO if s in fallan else _periodos(3)))
     d = _multifactor(c, market="canada")
-    assert set(d["fallidas"]) == fallan
+    assert {f["symbol"] for f in d["fallidas"]} == fallan
 
 
 # --- La advertencia del Multifactor y los textos que mandaban a «Hoy» ----------
@@ -403,11 +403,11 @@ def test_si_no_se_pudo_leer_ningun_etf_se_dice_por_que(montar):
 def test_los_resultados_de_berkshire_se_encuentran_se_escriba_como_se_escriba(montar, session_factory, tuyo):
     """Opciones, expectativas y el informe a fondo comparaban el texto exacto con el
     del calendario."""
-    from app.routers.options import _fechas_de_resultados
+    from app.routers.options import _fechas_de_resultados, _pasados_y_proximo
 
     c, *_ = montar(Finnhub([{**_evento("BRK.B", 4), "eps_estimate": 5.0}]))
     servicio = app.dependency_overrides[get_service]()
-    _, proximo = _fechas_de_resultados(servicio, tuyo, HOY)
+    _, proximo = _pasados_y_proximo(_fechas_de_resultados(servicio, tuyo, HOY)[0], HOY)
     assert proximo == HOY + timedelta(days=4)
     r = c.post(f"/api/expectativas/{tuyo}/proximos-resultados")
     assert r.status_code == 200, r.text

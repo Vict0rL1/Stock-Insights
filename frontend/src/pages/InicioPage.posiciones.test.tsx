@@ -381,6 +381,11 @@ describe('lo que Inicio afirma, solo si lo ha mirado', () => {
     expect(valorDeLaCartera(c)).toBe(' · valor desconocido: ninguna tiene precio de hoy')
   })
 
+  it('lo que ya no cotiza cuenta con su último precio, y se dice como el precio viejo', () => {
+    const c = cartera([lote({ id: 1, symbol: 'KVUE' })], undefined, { total_market_value: 193.1, precios_viejos: ['KO'], ya_no_cotizan: ['KVUE'] }).json
+    expect(texto({ textContent: valorDeLaCartera(c as unknown as Portfolio) } as Element)).toBe(' · valor 193,10 USD; con precio viejo en KO, KVUE')
+  })
+
   it('con una posición sin precio, el valor dice que no la cuenta', async () => {
     servir({
       '/api/portfolio': cartera(

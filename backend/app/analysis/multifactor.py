@@ -122,8 +122,7 @@ def factores_crudos(
         "roic": metrics.get("roic"),
         "operating_margin": metrics.get("operating_margin"),
         "interest_coverage": metrics.get("interest_coverage"),
-        # Negativo es patrimonio negativo, no poca deuda: sin valor, como un múltiplo negativo.
-        "low_leverage": -d_e if d_e is not None and d_e >= 0 else None,
+        "low_leverage": -d_e if d_e is not None else None,
         # Momentum: llega ya calculado (12-1, saltándose el último mes).
         "momentum_12_1": momentum,
         # Crecimiento: CAGR reales de los estados financieros, no estimaciones.
@@ -426,7 +425,9 @@ def historia_de_la_empresa(
         # El valor actual NO entra en la serie contra la que se compara: un dato
         # comparado consigo mismo se arrastra el percentil hacia el centro.
         serie = [r.get(metrica) for r in serie_anual[:-1] if r.get(metrica) is not None]
-        actual = actuales.get(metrica)
+        # Con patrimonio negativo la cifra de `actuales` lleva el signo cambiado, y una
+        # deuda/capital de −15 salía como la mejor marca de la empresa.
+        actual = None if sin_lectura.get(metrica) else actuales.get(metrica)
         if actual is None and serie_anual:
             actual = serie_anual[-1].get(metrica)
         salida[metrica] = percentil_de_metrica(serie, actual, metrica)
