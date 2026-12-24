@@ -9,6 +9,16 @@ export function primerSimbolo(texto: string | null | undefined): string | null {
 }
 
 /**
+ * El ticker con la clase de acción como la escribe Yahoo: «BRK.B» → «BRK-B». Para
+ * comparar: la lista del día dice BRK.B, y buscar BRK-B, como se anota en la cartera,
+ * contestaba que Berkshire no está en el S&P 500 (revisión del 24 dic). Solo A y B,
+ * como `con_guion` del backend: tras un punto, otra cosa es una bolsa (SHEL.L, T.TO).
+ */
+export function conGuion(symbol: string): string {
+  return symbol.trim().toUpperCase().replace(/^([A-Z]{1,5})\.([AB])$/, '$1-$2')
+}
+
+/**
  * Los tickers de una lista escrita a mano, en mayúsculas, sin repetir y hasta
  * `max`; los que no caben, aparte, para decirlo. Antes un `.slice(0, 4)` los
  * descartaba sin avisar: con «VOO, QQQ, VTI» de valor inicial y tres más

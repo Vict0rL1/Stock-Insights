@@ -238,3 +238,19 @@ describe('Tesis (revisión 13)', () => {
     expect((await movimiento('BAJA')).clases).toContain('text-red-600')
   })
 })
+
+describe('el registro de aciertos tras un desdoblamiento (TESIS-4)', () => {
+  it('dice que lo guardado va en la escala de hoy', async () => {
+    const aviso = 'Lo guardado entonces va en la escala de hoy: se desdobló 10×1 el 17 nov 2025.'
+    servir({
+      '/api/theses': { status: 200, json: { theses: [] } },
+      '/api/theses/track-record': { status: 200, json: { ...REGISTRO, scenarios: [{
+        id: 1, scenario_id: 1, thesis_id: 3, symbol: 'NFLX', kind: 'bull', assumptions: {}, value_low: null, value_mid: 140,
+        value_high: null, price_at_creation: 112, created_at: '2025-11-12T15:00:00+00:00', days_elapsed: 40, direction: 'alcista',
+        outcome: 'acertado', price_change_pct: 0.036, implied_upside_pct: 0.25, reason: null, current_price: 116, aviso_escala: aviso,
+      }] } },
+    })
+    pintar()
+    expect(await screen.findByText(aviso)).toBeInTheDocument()
+  })
+})

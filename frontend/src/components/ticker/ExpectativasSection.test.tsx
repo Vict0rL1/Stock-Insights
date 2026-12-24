@@ -6,7 +6,7 @@
  * - Un evento que no cargaba guardaba el fallo en un mensaje que solo se pintaba
  *   con el evento cargado: «Cargando evento…» para siempre.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import empresaCompleta from '../../test/fixtures/empresa_completa.json'
 import { ExpectativasSection } from './ExpectativasSection'
@@ -140,5 +140,112 @@ describe('resultados frente a expectativas', () => {
     await waitFor(() => expect(pedidas.filter((p) => p === 'GET /api/expectativas/eventos/1')).toHaveLength(2))
     expect(screen.getByRole('button', { name: 'Capturar expectativas' })).toBeInTheDocument()
     expect(screen.queryByText(/^Cargando/)).toBeNull()
+  })
+
+  /** Las lecturas del fixture, y la respuesta que se diga a cada POST. */
+  function conRespuestas(posts: Record<string, unknown>, rutas: Rutas = ACME) {
+    vi.stubGlobal('fetch', vi.fn(async (e: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof e === 'string' ? e : e instanceof URL ? e.pathname + e.search : e.url
+      if (init?.method === 'POST') return new Response(JSON.stringify(posts[url]), { status: 200 })
+      const r = rutas[url]
+      return new Response(JSON.stringify(r ? r.json : {}), { status: r ? r.status : 404 })
+    }))
+    render(<ExpectativasSection symbol="ACME" />)
+  }
+
+  it('«Registrar resultados» dice que el 10-Q aún no está, en vez de parecer que no hace nada', async () => {
+    // TESIS-1: la respuesta se tiraba. Ahora que ya no se guarda el trimestre
+    // anterior, sin este texto el botón no haría nada visible.
+    conRespuestas({ '/api/expectativas/eventos/1/resultados': { registrados: [], motivo: 'Todavía no hay nada que registrar: aún no está en EDGAR.' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar resultados (EDGAR)' }))
+    expect(await screen.findByText('Todavía no hay nada que registrar: aún no está en EDGAR.')).toBeInTheDocument()
+  })
+
+  it('lo registrado se nombra con sus etiquetas, no con códigos', async () => {
+    conRespuestas({ '/api/expectativas/eventos/1/resultados': { registrados: ['revenue', 'eps_diluted'], trimestre: '2026-Q2' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar resultados (EDGAR)' }))
+    const texto = await screen.findByText(/^Registrado de 2026-Q2:/)
+    expect(texto.textContent).not.toMatch(/revenue|eps_diluted/)
+  })
+
+  it('«Capturar expectativas» dice qué fuente faltó y si la fecha se ha movido', async () => {
+    conRespuestas({ '/api/expectativas/eventos/1/capturar': {
+      registradas: [{}], ya_existian: 2, sin_fuente: ['guidance: ninguna previsión verificada'],
+      fecha_prevista: '2026-10-29', fecha_anterior: '2026-10-22' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Capturar expectativas' }))
+    expect(await screen.findByText(
+      'La fecha prevista pasa del 22 oct 2026 al 29 oct 2026. 1 expectativa capturada (2 ya estaban). Sin fuente: guidance: ninguna previsión verificada',
+    )).toBeInTheDocument()
+  })
+
+  it('un BPA que se deja para otra vez se dice junto a lo registrado', async () => {
+    // Sin saber si la acción se ha desdoblado no se guarda: la fila no se corrige.
+    const pendiente = 'El BPA diluido no se ha registrado todavía, porque no se pudo comprobar si la acción se ha desdoblado.'
+    conRespuestas({ '/api/expectativas/eventos/1/resultados': { registrados: ['revenue'], trimestre: '2026-Q2', pendiente } })
+    const boton = await screen.findByRole('button', { name: 'Registrar resultados (EDGAR)' })
+    fireEvent.click(boton)
+    expect(await screen.findByText(`Registrado de 2026-Q2: ingresos. ${pendiente}`)).toBeInTheDocument()
+    cleanup()
+    // Y si era lo único que faltaba, no se dice que ya estaba todo guardado.
+    conRespuestas({ '/api/expectativas/eventos/1/resultados': { registrados: [], trimestre: '2026-Q2', pendiente } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar resultados (EDGAR)' }))
+    expect(await screen.findByText(pendiente)).toBeInTheDocument()
+  })
+
+  it.each([
+    ['Capturar expectativas', '/api/expectativas/eventos/1/capturar'],
+    ['Preparar próximos resultados', '/api/expectativas/ACME/proximos-resultados'],
+  ])('un 409 de «%s» también recarga: ha podido mover la fecha del evento', async (nombre, ruta) => {
+    // El calendario adelantó los resultados: se guarda la fecha nueva y DESPUÉS se niega
+    // la captura. La pantalla seguía con «30 jul 2026».
+    const lista = '/api/expectativas/eventos?symbol=ACME'
+    const detalle = 'No se capturan expectativas: puede que el resultado ya se conozca. La fecha prevista ha pasado del 30 jul 2026 al 21 jul 2026.'
+    let movida = false
+    const lecturas: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (e: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof e === 'string' ? e : e instanceof URL ? e.pathname + e.search : e.url
+      if (init?.method === 'POST') {
+        movida = url === ruta
+        return new Response(JSON.stringify({ detail: detalle }), { status: 409 })
+      }
+      if (movida) lecturas.push(url)
+      const json = structuredClone(ACME[url].json) as { eventos?: { id: number; fecha_prevista: string }[] }
+      if (movida && url === lista) json.eventos!.find((x) => x.id === 1)!.fecha_prevista = '2026-07-21'
+      return new Response(JSON.stringify(json), { status: 200 })
+    }))
+    render(<ExpectativasSection symbol="ACME" />)
+    expect(await screen.findByRole('button', { name: /^Resultados 2026-Q2 · 30 jul 2026/ })).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: nombre }))
+    expect(await screen.findByText(detalle)).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /^Resultados 2026-Q2 · 21 jul 2026/ })).toBeInTheDocument()
+    expect(lecturas).toContain('/api/expectativas/eventos/1')
+  })
+
+  it('dice si la fecha escrita a mano no coincide con la del calendario', async () => {
+    const aviso = 'La fecha de este evento, el 22 oct 2026, la escribiste tú y no se cambia; el calendario de resultados dice el 29 oct 2026.'
+    conRespuestas({ '/api/expectativas/eventos/1/capturar': {
+      registradas: [{}], ya_existian: 0, sin_fuente: [], fecha_prevista: '2026-10-22', fecha_anterior: null, aviso_fecha: aviso } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Capturar expectativas' }))
+    expect(await screen.findByText(`${aviso} 1 expectativa capturada.`)).toBeInTheDocument()
+  })
+
+  it('«Preparar próximos resultados» no dice «creado» de un evento que ya existía', async () => {
+    const evento = { id: 1, symbol: 'ACME', tipo: 'earnings', periodo: '2026-Q3', fecha_prevista: '2026-10-29' }
+    const captura = { registradas: [], ya_existian: 6, sin_fuente: [], fecha_prevista: '2026-10-29', fecha_anterior: null }
+    conRespuestas({ '/api/expectativas/ACME/proximos-resultados': { evento, captura, creado: false } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Preparar próximos resultados' }))
+    expect(await screen.findByText('Evento 2026-Q3 ya existente. 0 expectativas capturadas (6 ya estaban).')).toBeInTheDocument()
+  })
+
+  it('unos resultados guardados de otro trimestre se dicen, y también un BPA reescalado', async () => {
+    const evento = structuredClone(ACME['/api/expectativas/eventos/1'].json) as {
+      reales_de_otro_trimestre: unknown[]; por_fuente: Record<string, { metrica: string; desdoblamiento?: string }[]>
+    }
+    evento.reales_de_otro_trimestre = ['revenue', 'eps_diluted'].map((metrica) => ({ metrica, periodo: '2026-Q1', publicado: '2026-05-01' }))
+    evento.por_fuente.consenso.find((c) => c.metrica === 'eps_diluted')!.desdoblamiento = 'se desdobló 10×1 el 20 jul 2026'
+    conRespuestas({}, { ...ACME, '/api/expectativas/eventos/1': { status: 200, json: evento } })
+    expect(await screen.findByText(/2 resultados guardados son de otro trimestre/)).toHaveTextContent(
+      '2 resultados guardados son de otro trimestre (2026-Q1, publicado el 1 may 2026): no cuentan en la lectura ni en la calibración.')
+    expect(screen.getByText('BPA esperado en la escala del publicado: la acción se desdobló 10×1 el 20 jul 2026.')).toBeInTheDocument()
   })
 })

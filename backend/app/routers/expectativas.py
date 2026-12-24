@@ -7,7 +7,7 @@ marcado como tal en su `detalle`.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -76,7 +76,7 @@ def listar(symbol: SimboloQuery = None, session: Session = Depends(get_session))
     for e in session.execute(q).scalars():
         salida.append({**svc.serializar_evento(e),
                        "expectativas": len(svc._expectativas(session, e.id)),
-                       "reales": len(svc._reales(session, e.id))})
+                       "reales": len(svc.reales_del_evento(session, e))})
     return {"eventos": salida}
 
 
@@ -134,27 +134,28 @@ def calibracion(symbol: SimboloQuery = None, session: Session = Depends(get_sess
 
 
 @router.post("/{symbol}/proximos-resultados")
-def proximos_resultados(symbol: SimboloRuta, dias: int = Query(90, ge=1, le=180),
+def proximos_resultados(symbol: SimboloRuta, dias: int = Query(svc.DIAS_HACIA_DELANTE, ge=1, le=180),
                         session: Session = Depends(get_session),
                         service: MarketDataService = Depends(get_service)):
     """Crea el evento de los próximos resultados desde el calendario y captura."""
     hoy = datetime.now(timezone.utc).date()
     try:
-        cal = service.get("earnings_calendar", start=hoy.isoformat(), end=(hoy + timedelta(days=dias)).isoformat())
+        filas, cal = svc.proximos_del_calendario(service, symbol, hoy, dias)
     except (DataNotFoundError, AllProvidersFailedError) as exc:
         raise HTTPException(status_code=502, detail=f"Sin calendario de resultados: {exc}") from None
-    fila = next((e for e in cal.get("events") or [] if e.get("symbol") == symbol), None)
-    if fila is None:
+    if not filas:
         raise HTTPException(status_code=404, detail=f"{symbol} no presenta resultados en los próximos {dias} días según el calendario.")
-    periodo = f"{fila['year']}-Q{fila['quarter']}" if fila.get("year") and fila.get("quarter") else None
-    existente = session.execute(select(CatalystEvent).where(
-        CatalystEvent.symbol == symbol, CatalystEvent.tipo == "earnings", CatalystEvent.periodo == periodo)).scalars().first()
-    e = existente or svc.crear_evento(session, symbol, "earnings", periodo=periodo, fecha_prevista=fila.get("date"),
-                                      descripcion="Resultados trimestrales (calendario de Finnhub)")
+    fila = filas[0]
+    periodo = svc.periodo_del_calendario(fila)
+    existente = svc.evento_de_resultados(session, symbol, periodo, fila["date"])
+    e = existente or svc.crear_evento(session, symbol, "earnings", periodo=periodo, fecha_prevista=fila["date"],
+                                      descripcion=svc.DESCRIPCION_DEL_CALENDARIO)
     try:
-        captura = svc.capturar(session, service, e)
+        # Con la fila ya encontrada: si el calendario ha movido la fecha, la mueve y lo dice
+        # también cuando se niega a capturar.
+        captura = svc.capturar(session, service, e, del_calendario=(fila, cal))
     except svc.EventoConocido as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
-    return {"evento": svc.serializar_evento(e), "captura": captura}
+    return {"evento": svc.serializar_evento(e), "captura": captura, "creado": existente is None}

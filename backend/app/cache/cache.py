@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert
 
+from app import punto_en_el_tiempo as pit
 from app.config import CACHE_TTL_SECONDS
 from app.datos import Estado
 from app.db.models import ApiCache
@@ -28,8 +29,8 @@ from app.registro import log
 FACTOR_RESCATE = 30
 TECHO_RESCATE_SEGUNDOS = 7 * 24 * 3600
 
-# Los datos cuyo fallo total (todas las fuentes, sin copia que rescatar) se
-# recuerda durante su propio TTL, igual que un acierto. Con las fuentes caídas,
+# Los datos cuyo fallo total (todas las fuentes) se recuerda, y cuántos segundos;
+# None, su propio TTL, igual que un acierto. Con las fuentes caídas,
 # cada cotización fallida costaba tres intentos por fuente y 3 s de espera por
 # fuente; el repaso de stops de Hoy pide una por posición en cada petición y la
 # pantalla encadena hasta cinco: con tres posiciones, 27 llamadas y 27 s por
@@ -37,7 +38,20 @@ TECHO_RESCATE_SEGUNDOS = 7 * 24 * 3600
 # las demás peticiones lo sirven sin llamar a nadie. Lo que haya llegado
 # mientras a la caché (otra pantalla que sí la consiguió) se sirve antes de
 # mirar el fallo recordado.
-RECORDAR_FALLO = frozenset({"quote"})
+# Los desdoblamientos se piden por cada símbolo del diario, de la cartera y de la
+# ficha: con Yahoo caído, diez símbolos eran 30 intentos y 30 s de espera en CADA
+# carga (24 dic). Un cuarto de hora, no su TTL: un día entero sin saber si una
+# acción se ha desdoblado es demasiado.
+RECORDAR_FALLO: dict[str, int | None] = {"quote": None, "splits": 15 * 60}
+
+# Los datos cuya copia, además de caducar, deja de valer al abrir la sesión. Los
+# desdoblamientos viven 24 h, y la copia de ayer por la tarde no trae el de esta
+# mañana mientras el precio ya viene en la escala nueva: el diario decía «−89,64 %» y
+# el registro de aciertos, «fallido», hasta que caducaba (24 dic). Al abrir y no antes:
+# hasta entonces la cotización puede seguir siendo la de ayer, y dividir lo guardado por
+# el desdoblamiento de hoy daría el error contrario. Si no se consigue una nueva, se
+# sigue sirviendo la de ayer, marcada como vieja.
+CADUCA_AL_ABRIR = frozenset({"splits"})
 
 
 def params_hash(params: dict) -> str:
@@ -197,28 +211,51 @@ class MarketDataService:
         # Los kwargs con "_" son directivas para el router (p. ej. _order),
         # no parámetros del dato: quedan fuera de la clave de caché.
         cache_params = {k: v for k, v in kwargs.items() if not k.startswith("_")}
+        # `_descargado_desde` (un instante): la copia guardada antes no vale, aunque
+        # no haya caducado. El histórico largo vive 7 días y quien mide cómo salió una
+        # decisión necesita el cierre de hoy (revisión del 24 dic). No se borra la
+        # copia: si las fuentes fallan se rescata, marcada `viejo`, y el estrés y
+        # Opciones siguen teniéndola.
+        desde = kwargs.pop("_descargado_desde", None)
+        if data_type in CADUCA_AL_ABRIR:
+            apertura = pit.ultima_apertura(self.cache._now())
+            desde = apertura if desde is None else max(desde, apertura)
         clave = (data_type, params_hash(cache_params))
-        cached = self.cache.get(data_type, cache_params)
+        cached = self._copia(data_type, cache_params, desde)
         if cached is None:
             with self._cerrojo_maestro:
                 cerrojo = self._cerrojos.setdefault(clave, threading.Lock())
             with cerrojo:
-                return self._descargar(data_type, cache_params, clave, kwargs)
+                return self._descargar(data_type, cache_params, clave, kwargs, desde)
         cached["estado"] = Estado.VALIDO.value
         return cached
 
-    def _descargar(self, data_type: str, cache_params: dict, clave_fallo: tuple[str, str], kwargs: dict) -> dict:
-        cached = self.cache.get(data_type, cache_params)
+    def _copia(self, data_type: str, params: dict, desde: datetime | None) -> dict | None:
+        copia = self.cache.get(data_type, params)
+        if copia is not None and desde is not None and datetime.fromisoformat(copia["fetched_at"]) < desde:
+            return None
+        return copia
+
+    def _descargar(self, data_type: str, cache_params: dict, clave_fallo: tuple[str, str], kwargs: dict,
+                   desde: datetime | None = None) -> dict:
+        cached = self._copia(data_type, cache_params, desde)
         if cached is not None:  # lo trajo otro mientras se esperaba
             cached["estado"] = Estado.VALIDO.value
             return cached
         recordado = self._fallos.get(clave_fallo)
         if recordado is not None:
             cuando, motivos = recordado
-            if (self.cache._now() - cuando).total_seconds() < self.cache.ttls.get(data_type, 0):
+            segundos = RECORDAR_FALLO.get(data_type)
+            if segundos is None:
+                segundos = self.cache.ttls.get(data_type, 0)
+            if (self.cache._now() - cuando).total_seconds() < segundos:
                 # El mismo fallo, sin volver a llamar (`RECORDAR_FALLO`): sigue
-                # siendo un fallo, nunca un dato.
-                raise AllProvidersFailedError(data_type, motivos)
+                # siendo un fallo, nunca un dato; con copia vieja, la copia marcada.
+                fallo = AllProvidersFailedError(data_type, motivos)
+                rescate = self.rescatar(data_type, cache_params, fallo)
+                if rescate is None:
+                    raise fallo
+                return rescate
             self._fallos.pop(clave_fallo, None)
         try:
             payload = self.router.fetch(data_type, **kwargs)
@@ -228,21 +265,13 @@ class MarketDataService:
             # que no se hace es servirlo como si fuera de ahora, ni inventarlo.
             # `DataNotFoundError` no entra aquí a propósito: «no existe» es una
             # respuesta, y taparla con caché vieja la contradiría.
-            rescate = self.cache.get_vencido(data_type, cache_params)
+            # Se recuerda también con copia que rescatar: con la de ayer en la mano,
+            # Yahoo caído seguía costando los tres intentos en cada carga.
+            if data_type in RECORDAR_FALLO:
+                self._fallos[clave_fallo] = (self.cache._now(), dict(exc.reasons))
+            rescate = self.rescatar(data_type, cache_params, exc)
             if rescate is None:
-                if data_type in RECORDAR_FALLO:
-                    self._fallos[clave_fallo] = (self.cache._now(), dict(exc.reasons))
                 raise
-            minutos = rescate["antiguedad_segundos"] // 60
-            log("cache").warning(
-                "rescate de dato viejo: %s %s (hace %d min) porque %s",
-                data_type, cache_params, minutos, exc,
-            )
-            rescate["estado"] = Estado.VIEJO.value
-            rescate["aviso"] = (
-                f"Dato viejo: todas las fuentes han fallado y se sirve la última "
-                f"copia, de hace {minutos} min. Motivo del fallo: {exc}"
-            )
             return rescate
         # Solo llega aquí un payload que pasó `validacion.validar` dentro del
         # router: lo inválido nunca se cachea.
@@ -252,3 +281,20 @@ class MarketDataService:
         result["fetched_at"] = self.cache._now().isoformat()
         result["estado"] = Estado.VALIDO.value
         return result
+
+    def rescatar(self, data_type: str, cache_params: dict, motivo) -> dict | None:
+        """La última copia, caducada y dentro de su margen, MARCADA como vieja; o None."""
+        rescate = self.cache.get_vencido(data_type, cache_params)
+        if rescate is None:
+            return None
+        minutos = rescate["antiguedad_segundos"] // 60
+        log("cache").warning(
+            "rescate de dato viejo: %s %s (hace %d min) porque %s",
+            data_type, cache_params, minutos, motivo,
+        )
+        rescate["estado"] = Estado.VIEJO.value
+        rescate["aviso"] = (
+            f"Dato viejo: todas las fuentes han fallado y se sirve la última "
+            f"copia, de hace {minutos} min. Motivo del fallo: {motivo}"
+        )
+        return rescate

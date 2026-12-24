@@ -4460,6 +4460,7 @@
      },
      {
       "detalle": {
+       "desdoblamientos": [],
        "linaje": {
         "eps_diluted": {
          "accn": "Q-2026-2",
@@ -4595,6 +4596,7 @@
       "valor": 25.0
      }
     ],
+    "reales_de_otro_trimestre": [],
     "reales_registrados": [
      {
       "detalle": {
@@ -4621,6 +4623,7 @@
      },
      {
       "detalle": {
+       "desdoblamientos": [],
        "linaje": {
         "eps_diluted": {
          "accn": "Q-2026-2",

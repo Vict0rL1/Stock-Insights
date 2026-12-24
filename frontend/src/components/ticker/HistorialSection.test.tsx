@@ -3,8 +3,9 @@
  * comprobadas» vendía como garantía lo que no se había comprobado. UNKNOWN no
  * se convierte en PASS, tampoco en una frase.
  */
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import empresaCompleta from '../../test/fixtures/empresa_completa.json'
 import { Anticipacion, HistorialSection } from './HistorialSection'
 
 const REGLA = 'cada dato estaba disponible antes del momento de la decisión'
@@ -76,5 +77,21 @@ describe('historial de decisiones', () => {
     // Su cabecera también: sin fondo, «Puntuación» se vería pasar por debajo.
     const cabecera = celda.closest('table')?.querySelector('thead tr')?.lastElementChild as HTMLElement
     expect(cabecera.className.split(/\s+/)).toEqual(expect.arrayContaining(['sticky', 'right-0', 'bg-white']))
+  })
+
+  it('un resultado medido a través de un desdoblamiento lo dice, una vez y no por día (TESIS-4)', async () => {
+    const rutas = (empresaCompleta as { rutas: Record<string, { json: unknown }> }).rutas
+    const nota = 'se desdobló 10×1 el 17 nov 2025'
+    const dia = (dias: number, retorno_pct: number) => ({ evaluado_en: '2025-12-01T21:30:00+00:00', dias, retorno_pct, estado: 'abierta', nota })
+    vi.stubGlobal('fetch', vi.fn(async (e: RequestInfo | URL) => {
+      const url = typeof e === 'string' ? e : e instanceof URL ? e.pathname + e.search : e.url
+      const json = rutas[url]?.json
+      return new Response(JSON.stringify(url.endsWith('/replay') ? { ...(json as object), resultados: [dia(1, 0.5), dia(2, -3.3)] } : json), { status: 200 })
+    }))
+    render(<HistorialSection symbol="ACME" />)
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Replay' }))[0])
+    const linea = await screen.findByText(/^Medido después/)
+    expect(linea.textContent?.split(nota)).toHaveLength(2)
+    expect(linea).toHaveTextContent('a 2 días (se desdobló 10×1 el 17 nov 2025)')
   })
 })

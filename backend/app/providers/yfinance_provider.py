@@ -397,24 +397,37 @@ class YFinanceProvider(DataProvider):
         simplemente no se recorta. Para una empresa cotizada desde los noventa
         son ~8000 barras; para una salida a bolsa de 2021, unas 1000 — y esa
         diferencia ES el dato que necesita el estrés de 2008.
+
+        Dos cierres por barra. `close`, el de siempre: descuenta dividendos y
+        desdoblamientos, que es el rendimiento total que miden el estrés y Opciones.
+        `close_sin_dividendos`, solo desdoblamientos: el que se compara con un precio o un
+        stop guardados (con el otro, MO «tocaba» un stop de 42,31 sin haber bajado de
+        43,42). Los desdoblamientos van en la misma respuesta porque su escala es la
+        de ESTA descarga: los de otra copia, de antes o de después de un split, la
+        multiplicarían mal.
         """
         ticker = self._ticker(symbol)
         try:
             df = ticker.history(
-                period="max", interval="1d", auto_adjust=True
+                period="max", interval="1d", auto_adjust=False, actions=True
             )
         except Exception as exc:
             raise self._fallo_del_historico(ticker, exc, symbol, "histórico") from exc
         if df is None or df.empty:
             raise DataNotFoundError(f"yfinance: sin histórico para {symbol}")
+        # «Adj Close» es el mismo cierre que daba `auto_adjust=True` (yfinance solo lo
+        # renombra; comprobado con NFLX y MO, 24 dic).
+        ajustado = "Adj Close" if "Adj Close" in df.columns else "Close"
         bars = [
-            {"ts": ts.to_pydatetime().strftime("%Y-%m-%d"), "close": float(row["Close"])}
+            {"ts": ts.to_pydatetime().strftime("%Y-%m-%d"), "close": float(row[ajustado]),
+             "close_sin_dividendos": float(row["Close"])}
             for ts, row in df.iterrows()
         ]
         return {
             "symbol": symbol.upper(),
             "interval": "1day",
             "bars": bars,
+            "splits": _lista_de_splits(df["Stock Splits"]) if "Stock Splits" in df.columns else [],
             "desde": bars[0]["ts"],
             "hasta": bars[-1]["ts"],
             "as_of": iso_utc(),

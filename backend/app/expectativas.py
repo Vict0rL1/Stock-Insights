@@ -22,7 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import datos
+from app import datos, desdoblamientos
 from app import punto_en_el_tiempo as pit
 from app.analisis_empresa import puntos_de_la_tesis
 from app.analysis import expectativas as ev
@@ -37,10 +37,12 @@ from app.db.models import (
     Expectation,
     Instrument,
     Thesis,
+    ThesisTrigger,
 )
 from app.providers.base import DataNotFoundError
 from app.providers.router import AllProvidersFailedError
 from app.registro import log
+from app.simbolos import con_guion
 
 # Métricas de la tesis que se pueden contrastar con un trimestre. El resto de
 # disparadores (crecimiento plurianual, noticias) queda «sin resolver».
@@ -60,8 +62,14 @@ INVERSO = {"lt": "gte", "lte": "gt", "gt": "lte", "gte": "lt"}
 FUENTE_MODELO_INTERNO = "app: modelo interno v2"
 
 
+# Quién puso la fecha de un evento: lo dice su descripción. No es una columna porque los
+# eventos que ya hay solo tienen esto, y es lo que siempre escribió «Preparar».
+DEL_CALENDARIO = "calendario de Finnhub"
+DESCRIPCION_DEL_CALENDARIO = f"Resultados trimestrales ({DEL_CALENDARIO})"
+
+
 class EventoConocido(Exception):
-    """El resultado del evento ya se conoce: capturar ahora sería hacer trampa."""
+    """El resultado del evento ya se conoce, o puede conocerse: capturar ahora sería hacer trampa."""
 
 
 def _iso(d) -> str | None:
@@ -135,16 +143,78 @@ def _expectativas(session: Session, evento_id: int) -> list[Expectation]:
 
 
 def _reales(session: Session, evento_id: int) -> list[EventActual]:
+    """Todas las filas guardadas. Para leer el evento, `reales_del_evento`."""
     return session.execute(select(EventActual).where(EventActual.event_id == evento_id)
                            .order_by(EventActual.id)).scalars().all()
 
 
+def reales_del_evento(session: Session, evento: CatalystEvent) -> list[dict]:
+    """Los resultados que de verdad son de su trimestre (`analysis/expectativas`)."""
+    return ev.reales_del_evento(serializar_evento(evento),
+                                [serializar_real(r) for r in _reales(session, evento.id)])[0]
+
+
+def evento_de_resultados(session: Session, symbol: str, periodo: str | None, fecha: str | None) -> CatalystEvent | None:
+    """El evento de resultados que ya existe para ese periodo. Sin periodo, el que esté
+    a menos de medio trimestre: «sin periodo» casaba con el de cualquier trimestre."""
+    eventos = session.execute(select(CatalystEvent).where(
+        CatalystEvent.symbol == symbol, CatalystEvent.tipo == "earnings", CatalystEvent.periodo == periodo)
+        .order_by(CatalystEvent.id.desc())).scalars().all()
+    if periodo is not None:
+        return eventos[0] if eventos else None
+    return next((e for e in eventos if e.fecha_prevista and fecha
+                 and abs((date.fromisoformat(e.fecha_prevista) - date.fromisoformat(fecha)).days)
+                 <= ev.MEDIO_TRIMESTRE_DIAS), None)
+
+
+def fecha_del_calendario(evento: CatalystEvent) -> bool:
+    """¿Es la fecha una estimación del calendario (o no hay), y no la que escribió alguien?"""
+    return evento.fecha_prevista is None or DEL_CALENDARIO in (evento.descripcion or "")
+
+
+def actualizar_fecha(session: Session, evento: CatalystEvent, nueva: str | None, ahora: datetime) -> str | None:
+    """Lleva el evento a la fecha que da hoy el calendario. Devuelve la anterior si cambió.
+
+    Las fechas del calendario son estimadas y se mueven. Con la primera congelada, si
+    la empresa se retrasaba una semana la app se negaba a capturar diciendo que el
+    resultado «ya se conoce», y era falso; si se adelantaba, seguía aceptando como
+    previsiones cosas anotadas con el resultado ya publicado (24 dic). La anterior
+    queda escrita en `descripcion`. Con resultados registrados no se toca: la fecha
+    es parte de lo que decide qué expectativas eran anteriores. La que escribió una
+    persona tampoco: con «22 oct, confirmada por la empresa» y el calendario todavía en
+    el 29, el evento pasaba al 29 y el 23 se volvían a aceptar expectativas, con los
+    resultados publicados la víspera."""
+    anterior = evento.fecha_prevista
+    if (not nueva or nueva == anterior or not fecha_del_calendario(evento)
+            or reales_del_evento(session, evento)):
+        return None
+    date.fromisoformat(nueva)  # ValueError si no es AAAA-MM-DD
+    evento.fecha_prevista = nueva
+    nota = (f"la fecha prevista era el {fmt_fecha(anterior)} hasta el {fmt_fecha(ahora)}" if anterior
+            else f"fecha del {DEL_CALENDARIO}")
+    evento.descripcion = f"{evento.descripcion or 'Resultados trimestrales'}; {nota}"
+    session.commit()
+    log("dato").info("%s: el evento %s pasa del %s al %s", evento.symbol, evento.id, anterior, nueva)
+    return anterior
+
+
 def resultado_conocido(session: Session, evento: CatalystEvent, ahora: datetime) -> str | None:
-    """None si en `ahora` el resultado aún no se conoce; si no, el motivo."""
-    reales = [serializar_real(r) for r in _reales(session, evento.id)]
+    """None si en `ahora` el resultado aún no se conoce; si no, el motivo.
+
+    Solo se afirma que se conoce si consta. Una fecha que pasó no lo prueba: con la
+    empresa retrasada del 22 oct al 5 nov, el día 23 se decía que el resultado «ya se
+    sabe» con trece días por delante. Se niega igual, y se dice por qué."""
+    reales = reales_del_evento(session, evento)
     corte = ev.corte_del_evento(serializar_evento(evento), reales)
     v = ev.validez_temporal({"registrado_en": ahora}, corte)
-    return None if v["valida"] else v["motivo"]
+    if v["valida"]:
+        return None
+    if reales or pit.disponible_en(evento.fecha_prevista, ahora) is not True:
+        return v["motivo"]
+    motivo = f"la fecha prevista ({fmt_fecha(evento.fecha_prevista)}) ya pasó, así que el resultado puede conocerse ya"
+    if fecha_del_calendario(evento):
+        motivo += ". Si la empresa la ha retrasado, pulsa «Preparar próximos resultados», que busca la nueva"
+    return motivo
 
 
 def _guardar(session: Session, evento: CatalystEvent, x: dict, fuente_tipo: str, ahora: datetime,
@@ -191,9 +261,14 @@ def _guardar(session: Session, evento: CatalystEvent, x: dict, fuente_tipo: str,
 # --- Capturar antes ---------------------------------------------------------------
 
 
-def _trimestres(service, symbol: str, ahora: datetime) -> list[dict]:
+SIN_SABER_LA_ESCALA = "porque no se pudo comprobar si la acción se ha desdoblado"
+
+
+def _trimestres(service, symbol: str, ahora: datetime, splits: list[dict] | None) -> list[dict]:
+    """Los trimestres publicados, con el BPA en la escala de hoy: el del año anterior
+    como se presentó daba, tras un 10×1, una estimación interna diez veces mayor."""
     try:
-        fin = service.get("financials", symbol=symbol)
+        fin = desdoblamientos.ajustar_cuentas(service.get("financials", symbol=symbol), splits)
     except (DataNotFoundError, AllProvidersFailedError):
         return []
     obtenido = fin.get("as_of")
@@ -290,53 +365,128 @@ def _objetivo_guardado(x: Expectation) -> date | None:
         return None
 
 
-def capturar(session: Session, service, evento: CatalystEvent, ahora: datetime | None = None) -> dict:
-    """Registra lo que cada fuente espera del evento, si todavía no ha ocurrido."""
-    ahora = ahora or datetime.now(timezone.utc)
-    motivo = resultado_conocido(session, evento, ahora)
+# Cuánto se busca alrededor de la fecha prevista. Primero cerca, que es lo normal; si
+# la empresa no está, más lejos: movió la fecha. (Finnhub recorta las respuestas largas
+# en plena temporada: pedir siempre la ventana ancha perdería filas que hoy llegan.)
+VENTANAS_DEL_CALENDARIO = (3, 10)
+
+
+# Cuántos días hacia delante se buscan los próximos resultados: un trimestre.
+DIAS_HACIA_DELANTE = 90
+
+
+def periodo_del_calendario(fila: dict) -> str | None:
+    return f"{fila['year']}-Q{fila['quarter']}" if fila.get("year") and fila.get("quarter") else None
+
+
+def _suyas(cal: dict, symbol: str) -> list[dict]:
+    """Las filas de la empresa, esté escrita «BRK-B» o «BRK.B» (Finnhub)."""
+    return [f for f in cal.get("events") or [] if f.get("date") and con_guion(f.get("symbol") or "") == con_guion(symbol)]
+
+
+def proximos_del_calendario(service, symbol: str, hoy: date, dias: int = DIAS_HACIA_DELANTE) -> tuple[list[dict], dict]:
+    """(las presentaciones de la empresa de hoy en adelante, la respuesta del calendario)."""
+    cal = service.get("earnings_calendar", start=hoy.isoformat(), end=(hoy + timedelta(days=dias)).isoformat())
+    return _suyas(cal, symbol), cal
+
+
+def _en_el_calendario(service, evento: CatalystEvent, ahora: datetime) -> tuple[dict | None, dict | None, str | None]:
+    """(fila del evento, respuesta del calendario, por qué no hay fila)."""
+    prevista = date.fromisoformat(evento.fecha_prevista)
+
+    def lejos(fila: dict) -> int:
+        return abs((date.fromisoformat(fila["date"]) - prevista).days)
+
+    try:
+        for dias in VENTANAS_DEL_CALENDARIO:
+            desde, hasta = ev.ventana(evento.fecha_prevista, dias)
+            cal = service.get("earnings_calendar", start=desde, end=hasta)
+            filas = _suyas(cal, evento.symbol)
+            if filas:
+                return min(filas, key=lejos), cal, None
+        # Más de diez días movida: se busca hacia delante, como «Preparar» (con sus mismos
+        # parámetros, para aprovechar su copia). Tan lejos cabe ya el trimestre siguiente:
+        # solo vale la del mismo periodo o, sin periodo, la de este trimestre.
+        filas, cal = proximos_del_calendario(service, evento.symbol, ahora.date())
+        filas = [f for f in filas if (periodo_del_calendario(f) == evento.periodo if evento.periodo
+                                      else lejos(f) <= ev.MEDIO_TRIMESTRE_DIAS)]
+        if filas:
+            return min(filas, key=lejos), cal, None
+    except (DataNotFoundError, AllProvidersFailedError) as exc:
+        return None, None, f"consenso: {exc}"[:200]
+    return None, cal, "consenso: la empresa no aparece en el calendario para esas fechas"
+
+
+def _comprobar_que_no_se_conoce(session: Session, evento: CatalystEvent, fila: dict | None, ahora: datetime,
+                                sobre_la_fecha: str | None) -> None:
+    """`EventoConocido` si el resultado ya se conoce o puede conocerse. Ante la duda no se
+    captura: la fila no se podría corregir."""
+    consta = bool(reales_del_evento(session, evento))
+    if fila and (fila.get("eps_actual") is not None or fila.get("revenue_actual") is not None):
+        motivo, consta = f"el calendario ya trae el resultado real ({fmt_fecha(fila['date'])})", True
+    else:
+        motivo = resultado_conocido(session, evento, ahora)
+        if motivo is None and fila and pit.disponible_en(fila["date"], ahora) is not False:
+            motivo = f"según el calendario, los resultados son del {fmt_fecha(fila['date'])} y pueden conocerse ya"
     if motivo:
-        raise EventoConocido(
-            f"No se capturan expectativas: {motivo}. Registrarlas ahora sería anotar como "
-            "expectativa algo que ya se sabe."
-        )
+        raise EventoConocido(" ".join(filter(None, [
+            f"No se capturan expectativas: {motivo}.",
+            f"Registrarlas ahora {'sería' if consta else 'podría ser'} anotar como expectativa algo que ya se sabe.",
+            sobre_la_fecha])))
+
+
+def capturar(session: Session, service, evento: CatalystEvent, ahora: datetime | None = None, *,
+             del_calendario: tuple[dict, dict] | None = None) -> dict:
+    """Registra lo que cada fuente espera del evento, si todavía no ha ocurrido.
+
+    `del_calendario`: (fila, respuesta) si quien llama ya la ha buscado."""
+    ahora = ahora or datetime.now(timezone.utc)
+    fila = cal = sin_calendario = fecha_anterior = aviso_fecha = None
+    if evento.tipo == "earnings" and not reales_del_evento(session, evento):
+        # Antes de decidir si ya se conoce: la fecha de hoy del calendario, no la del
+        # día en que se creó el evento.
+        if del_calendario:
+            fila, cal = del_calendario
+        elif evento.fecha_prevista:
+            fila, cal, sin_calendario = _en_el_calendario(service, evento, ahora)
+        if fila:
+            fecha_anterior = actualizar_fecha(session, evento, fila["date"], ahora)
+            if evento.fecha_prevista != fila["date"]:
+                aviso_fecha = (f"La fecha de este evento, el {fmt_fecha(evento.fecha_prevista)}, la escribiste tú y no se "
+                               f"cambia; el calendario de resultados dice el {fmt_fecha(fila['date'])}.")
+    movida = (f"La fecha prevista ha pasado del {fmt_fecha(fecha_anterior)} al {fmt_fecha(evento.fecha_prevista)}, "
+              "la que da hoy el calendario." if fecha_anterior else None)
+    _comprobar_que_no_se_conoce(session, evento, fila, ahora, movida or aviso_fecha)
     registradas, ya, sin = [], 0, []
-    trimestres = _trimestres(service, evento.symbol, ahora)
+    escala = desdoblamientos.consultar(service, evento.symbol)
+    trimestres = _trimestres(service, evento.symbol, ahora, escala["splits"])
 
     def anotar(x: dict, tipo: str):
         nonlocal ya
         if tipo in ("consenso", "guidance"):
             # Las fuentes de fuera pasan por la comprobación de escala: un
             # consenso en miles se leería como una sorpresa del 99 %.
-            escala = ev.comprobar_escala(x, trimestres)
-            if escala["estado"] == "dudosa":
+            cifra = ev.comprobar_escala(x, trimestres)
+            if cifra["estado"] == "dudosa":
                 # Con su etiqueta: «eps_diluted» salía en crudo en «Sin fuente» (revisión 5).
                 sin.append(f"{etiqueta(tipo)}: {etiqueta(x['metrica'])} con escala dudosa, no se registra: "
-                           f"{escala['motivo']}")
+                           f"{cifra['motivo']}")
                 return
-            x = {**x, "detalle": {**(x.get("detalle") or {}), "escala": escala}}
+            x = {**x, "detalle": {**(x.get("detalle") or {}), "escala": cifra}}
         if _guardar(session, evento, x, tipo, ahora, descargado=True):
             registradas.append({"metrica": x["metrica"], "fuente_tipo": tipo, "fuente": x["fuente"]})
         else:
             ya += 1
 
     # 1) Consenso (Finnhub, calendario de resultados).
-    if evento.fecha_prevista and evento.tipo == "earnings":
-        desde, hasta = ev.ventana(evento.fecha_prevista, 3)
-        try:
-            cal = service.get("earnings_calendar", start=desde, end=hasta)
-            fila = next((e for e in cal.get("events") or [] if e.get("symbol") == evento.symbol), None)
-            if fila and (fila.get("eps_actual") is not None or fila.get("revenue_actual") is not None):
-                sin.append("consenso: el calendario ya trae el resultado real; no se registra como expectativa")
-            elif fila:
-                for metrica, campo in (("eps_diluted", "eps_estimate"), ("revenue", "revenue_estimate")):
-                    if datos.numero(fila.get(campo)) is not None:
-                        anotar({"metrica": metrica, "valor": fila[campo], "unidad": ev.METRICAS[metrica]["unidad"],
-                                "fuente": "finnhub: calendario de resultados", "informacion_hasta": cal.get("as_of"),
-                                "detalle": {"campo": campo, "fecha_evento": fila.get("date")}}, "consenso")
-            else:
-                sin.append("consenso: la empresa no aparece en el calendario para esas fechas")
-        except (DataNotFoundError, AllProvidersFailedError) as exc:
-            sin.append(f"consenso: {exc}"[:200])
+    if sin_calendario:
+        sin.append(sin_calendario)
+    elif fila:
+        for metrica, campo in (("eps_diluted", "eps_estimate"), ("revenue", "revenue_estimate")):
+            if datos.numero(fila.get(campo)) is not None:
+                anotar({"metrica": metrica, "valor": fila[campo], "unidad": ev.METRICAS[metrica]["unidad"],
+                        "fuente": "finnhub: calendario de resultados", "informacion_hasta": cal.get("as_of"),
+                        "detalle": {"campo": campo, "fecha_evento": fila.get("date")}}, "consenso")
 
     # 2) Guidance de la dirección (extraído por IA de un filing, cita verificada).
     if evento.periodo:
@@ -360,6 +510,10 @@ def capturar(session: Session, service, evento: CatalystEvent, ahora: datetime |
     fin, sin_objetivo = _objetivo(evento, trimestres)
     internas = ev.estimacion_interna(trimestres, fin) if fin else []
     previas = [x for x in _expectativas(session, evento.id) if x.fuente_tipo == "modelo_interno"]
+    if not escala["al_dia"] and any(x["metrica"] == "eps_diluted" for x in internas):
+        # Sale del BPA de hace un año: tras un 10×1 que no se sabe, diez veces mayor.
+        internas = [x for x in internas if x["metrica"] != "eps_diluted"]
+        sin.append(f"modelo interno: el {etiqueta('eps_diluted')} no se estima, {SIN_SABER_LA_ESCALA}")
     for x in internas:
         if not _anotar_modelo(x, fin, [p for p in previas if p.metrica == x["metrica"]], sin):
             ya += 1
@@ -378,7 +532,8 @@ def capturar(session: Session, service, evento: CatalystEvent, ahora: datetime |
 
     session.commit()
     log("calculo").info("%s: %d expectativas capturadas para el evento %s", evento.symbol, len(registradas), evento.id)
-    return {"registradas": registradas, "ya_existian": ya, "sin_fuente": sin, "trimestre_objetivo_fin": fin}
+    return {"registradas": registradas, "ya_existian": ya, "sin_fuente": sin, "trimestre_objetivo_fin": fin,
+            "fecha_prevista": evento.fecha_prevista, "fecha_anterior": fecha_anterior, "aviso_fecha": aviso_fecha}
 
 
 def _anotar_modelo(x: dict, fin: str, previas: list[Expectation], sin: list[str]) -> bool:
@@ -462,29 +617,26 @@ def registrar_manual(session: Session, evento: CatalystEvent, x: dict, ahora: da
 
 
 def _trimestre_del_evento(evento: CatalystEvent, trimestres: list[dict]) -> dict | None:
-    if evento.periodo:
-        q = next((q for q in trimestres if q.get("periodo") == evento.periodo), None)
-        if q:
-            return q
-    if evento.periodo_fin:
-        q = next((q for q in trimestres if q.get("end_date") == evento.periodo_fin), None)
-        if q:
-            return q
-    if evento.fecha_prevista:
-        fp = date.fromisoformat(evento.fecha_prevista)
-        candidatos = [q for q in trimestres
-                      if 0 <= (fp - date.fromisoformat(q["end_date"])).days <= 120]
-        return candidatos[-1] if candidatos else None
-    return None
+    """El trimestre publicado que corresponde al evento, o None si aún no lo está
+    (`ev.es_el_trimestre_del_evento`). Entre los que encajan por fechas, el que lleve
+    su periodo; si ninguno, el último: la etiqueta de Finnhub y la de EDGAR no
+    siempre coinciden (el Q4 de HD), y exigirla dejaría el evento sin registrar."""
+    e = serializar_evento(evento)
+    suyos = [q for q in trimestres if ev.es_el_trimestre_del_evento(
+        e, periodo=q.get("periodo"), cierre=q.get("end_date"), publicado=q.get("filed_at"))]
+    return next((q for q in suyos if q.get("periodo") == evento.periodo), suyos[-1] if suyos else None)
 
 
 def registrar_reales(session: Session, service, evento: CatalystEvent, ahora: datetime | None = None) -> dict:
     """Los resultados del trimestre desde EDGAR, cada uno con su documento."""
     ahora = ahora or datetime.now(timezone.utc)
-    trimestres = _trimestres(service, evento.symbol, ahora)
+    escala = desdoblamientos.consultar(service, evento.symbol)
+    trimestres = _trimestres(service, evento.symbol, ahora, escala["splits"])
     q = _trimestre_del_evento(evento, trimestres)
     if q is None:
-        return {"registrados": [], "motivo": "el trimestre del evento aún no está publicado en EDGAR"}
+        return {"registrados": [], "motivo": (
+            "Todavía no hay nada que registrar: el trimestre del evento aún no está publicado en EDGAR. El 10-Q o el "
+            "10-K puede llegar días o semanas después de la nota de resultados.")}
     fuentes = q.get("fuentes") or {}
 
     def linaje(*campos):
@@ -504,16 +656,27 @@ def registrar_reales(session: Session, service, evento: CatalystEvent, ahora: da
     accn = (fuentes.get("revenue") or {}).get("accn") or "?"
     ya = {(m, f) for m, f in session.execute(
         select(EventActual.metrica, EventActual.fuente).where(EventActual.event_id == evento.id)).all()}
-    registrados = []
+    # Con el BPA, los desdoblamientos del último año y medio: lo que haga falta para
+    # llevar a su escala lo que se esperaba (`ev.en_la_escala_del_real`). Sin saberlos (o con
+    # una copia vieja, que puede ser de antes), el BPA no se guarda todavía: la fila es
+    # inmutable, y un consenso de 4,90 frente a un 0,50 publicado tras un 10×1 se quedaba en
+    # «−90 %, por debajo», también en la calibración. Sin fila, la próxima vez se guarda bien.
+    recientes = [s for s in escala["splits"] or [] if str(s.get("fecha")) > (ahora - timedelta(days=540)).date().isoformat()]
+    registrados, pendiente = [], None
     for metrica, (valor, lin) in valores.items():
         if valor is None or (metrica, f"edgar {accn}") in ya:
+            continue
+        if metrica == "eps_diluted" and not escala["al_dia"]:
+            pendiente = (f"El {etiqueta(metrica)} no se ha registrado todavía, {SIN_SABER_LA_ESCALA} desde que se "
+                         "anotaron las expectativas: vuelve a pulsar «Registrar resultados» dentro de un cuarto de hora.")
             continue
         fila = EventActual(event_id=evento.id, metrica=metrica, valor=valor,
                            unidad=ev.METRICAS[metrica]["unidad"], fuente=f"edgar {accn}",
                            publicado=str(q.get("filed_at") or "")[:10] or ahora.date().isoformat(),
                            registrado_en=ahora,
                            detalle={"periodo": q.get("periodo"), "periodo_fin": q.get("end_date"), "linaje": lin,
-                                    "metodo": "cociente de partidas del trimestre" if "margin" in metrica else None})
+                                    "metodo": "cociente de partidas del trimestre" if "margin" in metrica else None,
+                                    **({"desdoblamientos": recientes} if metrica == "eps_diluted" else {})})
         session.add(fila)
         registrados.append(metrica)
 
@@ -524,7 +687,11 @@ def registrar_reales(session: Session, service, evento: CatalystEvent, ahora: da
                                 detalle=guia["detalle"]))
         registrados.append("guidance")
     session.commit()
-    return {"registrados": registrados, "trimestre": q.get("periodo"), "publicado": q.get("filed_at")}
+    return {"registrados": registrados, "trimestre": q.get("periodo"), "publicado": q.get("filed_at"),
+            "pendiente": pendiente}
+
+
+DIAS_DE_LOS_REPORTES = 60
 
 
 def _direccion_del_guidance(session: Session, evento: CatalystEvent, ahora: datetime) -> dict | None:
@@ -532,17 +699,26 @@ def _direccion_del_guidance(session: Session, evento: CatalystEvent, ahora: date
     ya hecha: cifras extraídas por IA con cita, variación calculada por código."""
     if not evento.fecha_prevista:
         return None
-    desde = (date.fromisoformat(evento.fecha_prevista) - timedelta(days=5)).isoformat()
-    comp = session.execute(
+    prevista = date.fromisoformat(evento.fecha_prevista)
+    desde = (prevista - timedelta(days=ev.ANTICIPO_DIAS)).isoformat()
+    # Hasta antes de los resultados siguientes: el 10-K de enero llega a primeros de
+    # marzo, y la nota del trimestre siguiente, a mediados de abril.
+    hasta = (prevista + timedelta(days=DIAS_DE_LOS_REPORTES)).isoformat()
+    comparaciones = session.execute(
         select(EarningsAnalysis).where(EarningsAnalysis.symbol == evento.symbol,
                                        EarningsAnalysis.kind == "comparacion",
-                                       EarningsAnalysis.filed_at >= desde)
+                                       EarningsAnalysis.filed_at >= desde, EarningsAnalysis.filed_at <= hasta)
         .order_by(EarningsAnalysis.filed_at)
-    ).scalars().first()
-    if comp is None or pit.disponible_en(comp.filed_at, ahora) is False:
-        return None
-    variaciones = [v for v in (comp.datos or {}).get("variaciones_calculadas") or [] if v.get("direccion")]
-    if not variaciones:
+    ).scalars().all()
+    # La primera que diga algo del guidance: la del 8-K puede no traer variaciones y la
+    # del 10-Q sí; antes se miraba solo la primera y se daba por «sin guidance».
+    comp, variaciones = None, []
+    for c in comparaciones:
+        variaciones = [v for v in (c.datos or {}).get("variaciones_calculadas") or [] if v.get("direccion")]
+        if variaciones and pit.disponible_en(c.filed_at, ahora) is not False:
+            comp = c
+            break
+    if comp is None:
         return None
     dirs = {v["direccion"] for v in variaciones}
     direccion = "mixta" if {"sube", "baja"} <= dirs else "baja" if "baja" in dirs else "sube" if "sube" in dirs else "se_mantiene"
@@ -563,6 +739,32 @@ def _sabido(fila_en, ahora: datetime | None) -> bool:
     return ahora is None or pit.disponible_en(fila_en, ahora) is True
 
 
+def _regla_vigente(session: Session, x: Expectation, disparadores: list[dict], ahora: datetime | None) -> bool:
+    """¿Sigue en pie el punto de tesis del que salió esta regla?
+
+    Las reglas se capturan en filas que no se borran, así que un punto quitado, o el
+    de una tesis borrada, seguía saliendo «invalidado» y la ficha lo contaba como
+    «punto de invalidación cruzado» de la tesis de hoy (24 dic); con SQLite reutilizando
+    el id, de una tesis que nunca lo tuvo. Con `ahora` manda la fila del punto y no la
+    de su tesis: en la reconstrucción de cuando existía, sigue.
+
+    Hasta la migración 0013 quitar un punto borraba la fila, y borrar la tesis lo dejaba
+    huérfano: que no está hoy se sabe, y desde cuándo, no. La ficha de hoy pregunta con
+    su `ahora` y los daba por vigentes. De un día pasado se siguen enseñando: ante la
+    duda, avisar."""
+    punto = (x.detalle or {}).get("trigger_id")
+    if x.fuente_tipo != "reglas" or punto is None or punto in {d["id"] for d in disparadores}:
+        return True
+    if ahora is None:
+        return False
+    fila = session.get(ThesisTrigger, punto)
+    if fila is not None and not pit.existia_en(fila.created_at, fila.borrado_en, ahora):
+        return False
+    if fila is not None and fila.borrado_en is not None:
+        return True
+    return pit.dia_utc(ahora) < datetime.now(timezone.utc).date()
+
+
 def evaluar(session: Session, evento: CatalystEvent, ahora: datetime | None = None) -> dict:
     """El evento frente a sus expectativas. Con `ahora`, solo lo registrado
     entonces: el resumen de un análisis del 1 de noviembre leía el guidance
@@ -578,7 +780,8 @@ def evaluar(session: Session, evento: CatalystEvent, ahora: datetime | None = No
                              for t in puntos_de_la_tesis(session, tesis.id, ahora)]
     return ev.evaluar_evento(
         serializar_evento(evento),
-        [serializar_expectativa(x) for x in _expectativas(session, evento.id) if _sabido(x.registrado_en, ahora)],
+        [serializar_expectativa(x) for x in _expectativas(session, evento.id)
+         if _sabido(x.registrado_en, ahora) and _regla_vigente(session, x, disparadores, ahora)],
         [serializar_real(r) for r in _reales(session, evento.id) if _sabido(r.registrado_en, ahora)],
         disparadores,
     )
@@ -591,7 +794,7 @@ def calibracion(session: Session, symbol: str | None = None) -> dict:
         q = q.where(CatalystEvent.symbol == symbol.upper())
     pares, otro_trimestre = [], 0
     for e in session.execute(q).scalars():
-        reales = [serializar_real(r) for r in _reales(session, e.id)]
+        reales = reales_del_evento(session, e)
         if not reales:
             continue
         corte = ev.corte_del_evento(serializar_evento(e), reales)
@@ -610,8 +813,10 @@ def calibracion(session: Session, symbol: str | None = None) -> dict:
                 otro_trimestre += 1
                 continue
             real = (por_metrica.get(x.metrica) or {}).get("valor")
-            esperado = x.valor if x.valor is not None else (
-                (x.bajo + x.alto) / 2 if x.bajo is not None and x.alto is not None else (x.bajo if x.bajo is not None else x.alto))
+            sx = ev.en_la_escala_del_real(sx, por_metrica.get(x.metrica))
+            valor, bajo, alto = sx["valor"], sx["bajo"], sx["alto"]
+            esperado = valor if valor is not None else (
+                (bajo + alto) / 2 if bajo is not None and alto is not None else (bajo if bajo is not None else alto))
             pares.append({"symbol": e.symbol, "metrica": x.metrica, "fuente_tipo": x.fuente_tipo,
                           "esperado": esperado, "real": real})
     return {**ev.calibrar(pares), "excluidos_otro_trimestre": otro_trimestre}
@@ -626,7 +831,7 @@ def resumen_para_analisis(session: Session, symbol: str, ahora: datetime) -> dic
     for e in eventos:
         if pit.disponible_en(e.creado_en, ahora) is False:
             continue
-        reales = [r for r in _reales(session, e.id) if _sabido(r.registrado_en, ahora)]
+        reales = [r for r in reales_del_evento(session, e) if _sabido(r["registrado_en"], ahora)]
         if reales and ultimo is None:
             lectura = evaluar(session, e, ahora)
             consenso = next((c for c in lectura["por_fuente"].get("consenso") or [] if c["metrica"] == "revenue"), None)

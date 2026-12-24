@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from app.analysis.thesis_watch import (
     coherencia,
     evaluar,
@@ -144,10 +146,30 @@ def test_las_tildes_no_impiden_la_coincidencia():
     assert r["salta"] is True
 
 
-def test_una_palabra_dentro_de_otra_no_cuenta():
-    """Buscar «cae» dentro de «cadena» convertiría el vigilante en ruido."""
-    r = evaluar_noticia({"palabras": ["cae"]}, [_noticia("Problemas en la cadena de suministro")], ahora=AHORA)
-    assert r["salta"] is False
+@pytest.mark.parametrize("palabra, titular", [
+    # Este test buscaba «cae» en «cadena», que no la contiene: no podía fallar (TESIS-12).
+    ("SEC", "Apple reports second quarter results"), ("SEC", "Tech sector rallies"),
+    ("SEC", "Company raises debt securities"), ("AI", "Airlines gain as fuel prices fall"),
+    ("ban", "Banks rally"), ("EU", "European stocks close higher"), ("fine", "Finesse wins the day"),
+    ("recall", "A precalling system"),
+])
+def test_una_palabra_dentro_de_otra_no_cuenta(palabra, titular):
+    r = evaluar_noticia({"palabras": [palabra]}, [_noticia(titular)], ahora=AHORA)
+    assert r["salta"] is False and r["medible"] is True
+
+
+@pytest.mark.parametrize("palabra, titular", [
+    ("SEC", "SEC opens a probe"), ("SEC", "Shares fall on the SEC's case"), (" sec ", "Fined by the SEC."),
+    ("AI", "New AIs from the company"), ("fine", "EU fines Apple"), ("fine", "Apple fined 500 million"),
+    ("ban", "Product banned in China"), ("hack", "Database hacked"), ("loss", "Losses widen"),
+    # Las largas se escriben por la raíz: exigirlas enteras apagaría estos avisos. La
+    # frontera, en 4: «fraud» (5) encuentra «fraudulent» y «fine» (4), arriba, no «finesse».
+    ("fraud", "Fraudulent accounts found"),
+    ("investiga", "La CNMC investigará a la empresa"), ("recall", "1M vehicles recalled"),
+    ("bankrupt", "Bankruptcy filing"), ("demanda", "Nuevas demandas colectivas"), ("dimisión", "Dos dimisiones más"),
+])
+def test_las_formas_de_una_palabra_si_cuentan(palabra, titular):
+    assert evaluar_noticia({"palabras": [palabra]}, [_noticia(titular)], ahora=AHORA)["salta"] is True
 
 
 def test_las_noticias_viejas_quedan_fuera_de_la_ventana():

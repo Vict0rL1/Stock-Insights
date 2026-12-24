@@ -1,12 +1,14 @@
 import type {
   AnalisisEmpresaResponse,
   CalibracionExpectativas,
+  CapturaExpectativas,
   CalidadBeneficios,
   CambiosAnalisis,
   ContribucionAlRiesgo,
   DecisionHistorica,
   EventoCatalizador,
   LecturaEvento,
+  RegistroResultados,
   ReplayDecision,
   SaldosEfectivo,
   CalendarioMercado,
@@ -257,14 +259,14 @@ export const api = {
     fetchJson<{ eventos: EventoCatalizador[] }>(`/api/expectativas/eventos?symbol=${encodeURIComponent(symbol)}`),
   evento: (id: number) => fetchJson<LecturaEvento>(`/api/expectativas/eventos/${id}`),
   prepararResultados: (symbol: string) =>
-    postJson<{ evento: EventoCatalizador; captura: { registradas: unknown[]; sin_fuente: string[] } }>(
+    postJson<{ evento: EventoCatalizador; captura: CapturaExpectativas; creado: boolean }>(
       `/api/expectativas/${encodeURIComponent(symbol)}/proximos-resultados`,
       {},
     ),
   capturarExpectativas: (id: number) =>
-    postJson<{ registradas: unknown[]; sin_fuente: string[] }>(`/api/expectativas/eventos/${id}/capturar`, {}),
+    postJson<CapturaExpectativas>(`/api/expectativas/eventos/${id}/capturar`, {}),
   registrarResultados: (id: number) =>
-    postJson<{ registrados: string[]; motivo?: string }>(`/api/expectativas/eventos/${id}/resultados`, {}),
+    postJson<RegistroResultados>(`/api/expectativas/eventos/${id}/resultados`, {}),
   calibracion: (symbol?: string) =>
     fetchJson<CalibracionExpectativas>(`/api/expectativas/calibracion${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ''}`),
   contribucion: (descargar: boolean) =>

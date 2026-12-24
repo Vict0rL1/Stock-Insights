@@ -27,7 +27,7 @@ import re
 import statistics
 from datetime import date, datetime, timedelta, timezone
 
-from app import datos
+from app import datos, desdoblamientos
 from app import punto_en_el_tiempo as pit
 from app.etiquetas import etiqueta
 from app.formato import fmt_cifras, fmt_fecha, fmt_frente, fmt_num, fmt_pct
@@ -121,6 +121,60 @@ def comparar_metrica(exp: dict, real: float | None) -> dict:
 
 # --- El evento entero --------------------------------------------------------------
 
+# De qué trimestre es un evento. El 10-Q se publica con los resultados o semanas
+# después, nunca meses antes: el trimestre ANTERIOR cae en la misma ventana desde su
+# cierre (el 31 mar está a 105 días del 14 jul) y se distingue por cuándo se publicó.
+MAXIMO_DESDE_EL_CIERRE_DIAS = 120
+ANTICIPO_DIAS = 5
+# Con el mismo periodo que el evento se admite más adelanto: la empresa publicó antes
+# de la fecha prevista y el calendario no la corrigió. Medio trimestre, para que una
+# etiqueta corrida (cada fuente numera los ejercicios a su manera) no cuele el anterior.
+ANTICIPO_CON_EL_MISMO_PERIODO_DIAS = 45
+
+
+def _dia(valor) -> date | None:
+    try:
+        return date.fromisoformat(str(valor)[:10])
+    except ValueError:
+        return None
+
+
+def es_el_trimestre_del_evento(evento: dict, *, periodo: str | None, cierre, publicado) -> bool:
+    """¿Es este trimestre el que publica el evento, por su cierre y su publicación?
+
+    JPM presenta su 2026-Q2 el 14 de julio y el 10-Q llega a EDGAR en agosto. Al
+    registrar esa noche se guardaban las cifras del Q1, publicadas el 1 de mayo, como
+    las reales del Q2, en filas inmutables; el corte del evento pasaba a mayo y todas
+    las expectativas quedaban excluidas (24 dic). Sin fecha prevista no se puede
+    juzgar por fechas: solo cuenta que el periodo o el cierre sean los del evento."""
+    fin, salio = _dia(cierre), _dia(publicado)
+    mismo = (periodo is not None and periodo == evento.get("periodo")) or (
+        fin is not None and fin == _dia(evento.get("periodo_fin")))
+    prevista = _dia(evento.get("fecha_prevista"))
+    if prevista is None:
+        return mismo
+    if fin is not None and not 0 <= (prevista - fin).days <= MAXIMO_DESDE_EL_CIERRE_DIAS:
+        return False
+    anticipo = ANTICIPO_CON_EL_MISMO_PERIODO_DIAS if mismo else ANTICIPO_DIAS
+    return salio is not None and (prevista - salio).days <= anticipo
+
+
+def reales_del_evento(evento: dict, reales: list[dict]) -> tuple[list[dict], list[dict]]:
+    """(los que son de este evento, los que se registraron de otro trimestre).
+
+    Las filas no se pueden corregir, así que los eventos a los que ya se les guardó el
+    trimestre anterior se arreglan al leerlos. Sin fecha prevista no se descarta nada:
+    es como se registraron."""
+    if not evento.get("fecha_prevista"):
+        return list(reales), []
+    suyos, ajenos = [], []
+    for r in reales:
+        d = r.get("detalle") or {}
+        es = es_el_trimestre_del_evento(evento, periodo=d.get("periodo"), cierre=d.get("periodo_fin"),
+                                        publicado=r.get("publicado"))
+        (suyos if es else ajenos).append(r)
+    return suyos, ajenos
+
 
 def corte_del_evento(evento: dict, reales: list[dict]) -> str | None:
     """Desde cuándo se CONOCE el resultado: la fecha prevista o la primera
@@ -180,8 +234,28 @@ def periodo_distinto(exp: dict, real: dict | None) -> dict | None:
     }
 
 
+def en_la_escala_del_real(exp: dict, real: dict | None) -> dict:
+    """Una expectativa de BPA en la escala del BPA publicado.
+
+    Si la acción se desdobla entre la captura y los resultados, el consenso guardado
+    (5,50) y el BPA que se publica (0,55) hablan de acciones distintas: salía «−90 %,
+    por debajo» y esa sorpresa entraba en la calibración de la fuente. La fila no se
+    toca; los desdoblamientos los trae el real (`detalle.desdoblamientos`). El
+    guidance está en la escala del día de su documento; lo demás, en la de su registro."""
+    if exp.get("metrica") != "eps_diluted":
+        return exp
+    splits = ((real or {}).get("detalle") or {}).get("desdoblamientos")
+    cuando = exp.get("informacion_hasta") if exp.get("fuente_tipo") == "guidance" else exp.get("registrado_en")
+    factor = desdoblamientos.factor_desde(splits, cuando)
+    if factor == 1.0:
+        return exp
+    return {**exp, **{k: desdoblamientos.por_accion(datos.numero(exp.get(k)), factor) for k in ("valor", "bajo", "alto")},
+            "desdoblamiento": desdoblamientos.describir(splits, cuando)}
+
+
 def evaluar_evento(evento: dict, expectativas: list[dict], reales: list[dict], tesis: list[dict] | None = None) -> dict:
     """Lectura completa de un evento, separada por fuente."""
+    reales, ajenos = reales_del_evento(evento, reales)
     corte = corte_del_evento(evento, reales)
     por_metrica_real = {}
     for r in sorted(reales, key=lambda r: str(r.get("publicado"))):
@@ -199,7 +273,10 @@ def evaluar_evento(evento: dict, expectativas: list[dict], reales: list[dict], t
         if e.get("fuente_tipo") == "reglas":
             continue  # las reglas de la tesis se leen en `impacto_en_tesis`
         real = por_metrica_real.get(e.get("metrica"))
+        e = en_la_escala_del_real(e, real)
         c = comparar_metrica(e, (real or {}).get("valor"))
+        if e.get("desdoblamiento"):
+            c["desdoblamiento"] = e["desdoblamiento"]
         otro = periodo_distinto(e, real)
         if otro is not None:
             # Las cifras se enseñan, pero no hay lectura: una estimación de otro
@@ -218,6 +295,10 @@ def evaluar_evento(evento: dict, expectativas: list[dict], reales: list[dict], t
         "por_fuente": por_fuente,
         "excluidas_por_fecha": excluidas,
         "reales": list(por_metrica_real.values()),
+        # Registradas de otro trimestre: no se leen, pero se dice que están.
+        "reales_de_otro_trimestre": [
+            {"metrica": r.get("metrica"), "periodo": (r.get("detalle") or {}).get("periodo"),
+             "publicado": r.get("publicado")} for r in ajenos],
         "guidance": guidance.get("direccion"),
         "guidance_detalle": guidance or None,
         **lectura,
@@ -323,10 +404,7 @@ def impacto_en_tesis(reglas: list[dict], reales: dict[str, dict], tesis: list[di
 
 
 def _fin(q: dict) -> date | None:
-    try:
-        return date.fromisoformat(str(q.get("end_date"))[:10])
-    except ValueError:
-        return None
+    return _dia(q.get("end_date"))
 
 
 def estimacion_interna(trimestres: list[dict], fin_objetivo: str) -> list[dict]:

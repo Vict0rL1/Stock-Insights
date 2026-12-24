@@ -15,6 +15,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import desdoblamientos
+from app import punto_en_el_tiempo as pit
 from app.analisis_empresa import puntos_de_la_tesis, tesis_vigente
 from app.analysis.fundamentals import aviso_roic, derive_ratio_series, growth_summary
 from app.analysis.thesis_watch import (
@@ -31,8 +33,10 @@ from app.analysis.thesis_watch import (
     vigilar,
 )
 from app.analysis.track_record import (
+    PRECIOS_DE_UN_ESCENARIO,
     classify_scenario,
     days_elapsed,
+    en_la_escala_de_hoy,
     track_record_summary,
 )
 from app.cache.cache import MarketDataService
@@ -52,7 +56,7 @@ from app.formato import plural
 from app.providers.base import DataNotFoundError
 from app.providers.router import AllProvidersFailedError
 from app.routers.portfolio import get_or_create_instrument
-from app.simbolos import Simbolo, SimboloQuery
+from app.simbolos import Simbolo, SimboloQuery, con_guion
 
 router = APIRouter(prefix="/api/theses", tags=["theses"])
 
@@ -86,6 +90,31 @@ def _price_of(service: MarketDataService, symbol: str) -> float | None:
         return None
 
 
+class _Hoy:
+    """El precio de hoy de cada símbolo y, si hace falta, sus desdoblamientos: una
+    consulta de cada cosa por petición."""
+
+    def __init__(self, service: MarketDataService):
+        self.service = service
+        self._precios: dict[str, float | None] = {}
+        self._splits: dict[str, dict] = {}
+
+    def precio(self, symbol: str) -> float | None:
+        if symbol not in self._precios:
+            self._precios[symbol] = _price_of(self.service, symbol)
+        return self._precios[symbol]
+
+    def en_su_escala(self, symbol: str, fila: dict, campos: tuple[str, ...], creado: datetime) -> dict:
+        """`fila` con lo guardado en `creado` comparable con `precio` (`en_la_escala_de_hoy`)."""
+        # Sin precio de hoy no hay nada que comparar; y lo guardado hoy ya está en la
+        # escala de hoy: no se gasta la llamada.
+        if self.precio(symbol) is None or pit.dia_utc(creado) == datetime.now(timezone.utc).date():
+            return dict(fila)
+        if symbol not in self._splits:
+            self._splits[symbol] = desdoblamientos.consultar(self.service, symbol)
+        return en_la_escala_de_hoy(fila, campos, creado, **self._splits[symbol])
+
+
 @router.post("")
 def create_thesis(
     body: ThesisCreate,
@@ -115,12 +144,10 @@ def list_theses(
         select(Thesis, Instrument).join(Instrument, Thesis.instrument_id == Instrument.id)
     ).all()
 
-    prices: dict[str, float | None] = {}
+    hoy = _Hoy(service)
     out = []
     for thesis, instrument in rows:
-        if instrument.symbol not in prices:
-            prices[instrument.symbol] = _price_of(service, instrument.symbol)
-        price = prices[instrument.symbol]
+        price = hoy.precio(instrument.symbol)
 
         scenarios = session.execute(
             select(Scenario).where(Scenario.thesis_id == thesis.id)
@@ -138,15 +165,8 @@ def list_theses(
                 "created_at": scenario.created_at.isoformat(),
                 "days_elapsed": days_elapsed(scenario.created_at),
             }
-            payload.update(
-                classify_scenario(
-                    {
-                        "price_at_creation": scenario.price_at_creation,
-                        "value_mid": scenario.value_mid,
-                    },
-                    price,
-                )
-            )
+            payload = hoy.en_su_escala(instrument.symbol, payload, PRECIOS_DE_UN_ESCENARIO, scenario.created_at)
+            payload.update(classify_scenario(payload, price))
             evaluated.append(payload)
 
         out.append(
@@ -264,19 +284,12 @@ def get_track_record(
         select(Scenario, Instrument).join(Instrument, Scenario.instrument_id == Instrument.id)
     ).all()
 
-    prices: dict[str, float | None] = {}
+    hoy = _Hoy(service)
     evaluated = []
     for scenario, instrument in rows:
-        if instrument.symbol not in prices:
-            prices[instrument.symbol] = _price_of(service, instrument.symbol)
-        result = classify_scenario(
-            {
-                "price_at_creation": scenario.price_at_creation,
-                "value_mid": scenario.value_mid,
-            },
-            prices[instrument.symbol],
-        )
-        evaluated.append(
+        price = hoy.precio(instrument.symbol)
+        fila = hoy.en_su_escala(
+            instrument.symbol,
             {
                 "scenario_id": scenario.id,
                 "thesis_id": scenario.thesis_id,
@@ -285,11 +298,13 @@ def get_track_record(
                 "created_at": scenario.created_at.isoformat(),
                 "days_elapsed": days_elapsed(scenario.created_at),
                 "price_at_creation": scenario.price_at_creation,
-                "current_price": prices[instrument.symbol],
+                "current_price": price,
                 "value_mid": scenario.value_mid,
-                **result,
-            }
+            },
+            ("price_at_creation", "value_mid"),
+            scenario.created_at,
         )
+        evaluated.append({**fila, **classify_scenario(fila, price)})
     evaluated.sort(key=lambda e: e["created_at"], reverse=True)
     return {"scenarios": evaluated, "summary": track_record_summary(evaluated)}
 
@@ -685,11 +700,23 @@ def registrar_decision(
     el pasado para que encaje.
     """
     symbol = decision.symbol  # `Simbolo`: ya recortado y en mayúsculas
-    precio = _price_of(service, symbol)
 
     tesis = session.get(Thesis, decision.thesis_id) if decision.thesis_id else None
     if decision.thesis_id and tesis is None:
         raise HTTPException(status_code=404, detail="Tesis no encontrada")
+    if tesis is not None:
+        # Los puntos de la tesis se comprueban con las cuentas de `symbol`: con la de
+        # otra empresa quedaba congelado «ya estaba cruzado: margen de AAA bajo 18 %»
+        # con el margen de BBB, en un registro que no se puede corregir (24 dic).
+        suya = session.get(Instrument, tesis.instrument_id)
+        # «BRK.B» y «BRK-B» son la misma, escrita como Finnhub o como Yahoo.
+        if suya is None or con_guion(suya.symbol) != con_guion(symbol):
+            raise HTTPException(status_code=422, detail=(
+                f"La tesis «{tesis.title}» es de {suya.symbol if suya else 'otra empresa'}, no de {symbol}: sus puntos se "
+                f"comprobarían con las cuentas de {symbol}. Elige una tesis de {symbol} o registra la decisión sin "
+                "enlazar ninguna (también si es otra clase de acción de la misma empresa, como GOOG y GOOGL)."
+            ))
+    precio = _price_of(service, symbol)
 
     vigilancia_actual = {"disparadores": [], "total": 0}
     if tesis is not None:
@@ -754,17 +781,17 @@ def listar_decisiones(
         consulta = consulta.where(Decision.symbol == symbol)
     filas = session.execute(consulta).scalars().all()
 
-    precios: dict[str, float | None] = {}
+    hoy = _Hoy(service)
     salida = []
     for d in filas:
-        if d.symbol not in precios:
-            precios[d.symbol] = _price_of(service, d.symbol)
-        actual = precios[d.symbol]
-        fila = _serializar_decision(d)
+        actual = hoy.precio(d.symbol)
+        # El precio de entonces, en la escala del de hoy; el congelado sigue tal cual
+        # en la base y en `contexto.precio`.
+        fila = hoy.en_su_escala(d.symbol, _serializar_decision(d), ("price_at_decision",), d.created_at)
         fila["precio_actual"] = actual
         fila["cambio_pct"] = (
-            round((actual / d.price_at_decision - 1) * 100, 2)
-            if actual and d.price_at_decision
+            round((actual / fila["price_at_decision"] - 1) * 100, 2)
+            if actual and fila["price_at_decision"]
             else None
         )
         salida.append(fila)

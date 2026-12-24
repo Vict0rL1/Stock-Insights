@@ -15,8 +15,9 @@ Lo que sí llega, gratis y completo, desde EDGAR:
   propias palabras, y los factores de riesgo son la lista que sus abogados
   consideran material. Es el mismo lenguaje de la dirección que se compara entre
   trimestres.
-- **8-K** — el comunicado de resultados viaja como anexo y suele traer el
-  guidance con cifras, que en el 10-Q solo aparece en prosa.
+- **8-K** — el comunicado de resultados viaja como anexo (EX-99.1) y suele traer
+  el guidance con cifras, que en el 10-Q solo aparece en prosa. Se lee el anexo, que
+  se busca en el índice del filing: el documento principal es una portada sin cifras.
 
 ## Reglas de la casa que este módulo respeta
 
@@ -39,8 +40,11 @@ from sqlalchemy.orm import Session
 
 from app.analysis.filing_text import (
     LIMITE_CARACTERES,
+    anexo_de_resultados,
     cabe_en_presupuesto,
+    es_de_resultados,
     extraer_secciones,
+    indice_del_filing,
 )
 from app.cache.cache import MarketDataService
 from app.db.engine import get_session
@@ -112,19 +116,40 @@ def _filings_de_resultados(service: MarketDataService, symbol: str) -> list[dict
                 "estadounidenses y los ETFs no presentan 10-Q."
             ),
         ) from None
-    filings = [f for f in payload.get("filings") or [] if f.get("type") in FORMULARIOS]
+    filings = [f for f in payload.get("filings") or [] if f.get("type") in FORMULARIOS and es_de_resultados(f)]
     return sorted(filings, key=lambda f: f.get("filed_at") or "", reverse=True)
 
 
-def _preparar(service: MarketDataService, symbol: str, filing: dict) -> dict:
-    """Descarga el documento y localiza sus secciones. Sin llamar al modelo."""
+def _descargar(service: MarketDataService, url: str) -> dict:
     try:
-        doc = service.get("filing_document", url=filing["url"])
+        return service.get("filing_document", url=url)
     except (DataNotFoundError, AllProvidersFailedError) as exc:
         raise HTTPException(
             status_code=502, detail=f"No se pudo descargar el documento: {exc}"
         ) from None
 
+
+def _con_su_comunicado(service: MarketDataService, filing: dict) -> dict:
+    """El 8-K apuntando a su comunicado de resultados. Se analizaba la portada: se
+    pagaba la llamada por unas líneas sin cifras y la pantalla concluía que la empresa
+    no da previsiones (24 dic)."""
+    indice = indice_del_filing(filing)
+    anexo = anexo_de_resultados(_descargar(service, indice)["html"], indice)
+    if anexo is None:
+        raise HTTPException(status_code=422, detail=(
+            "No se encontró el comunicado de resultados (anexo EX-99.1) de este 8-K, y su documento principal es "
+            f"solo la portada: no se analiza. Sus documentos están en {indice} por si quieres leerlos a mano."
+        ))
+    return {**filing, "url": anexo}
+
+
+def _preparar(service: MarketDataService, symbol: str, filing: dict) -> dict:
+    """Descarga el documento y localiza sus secciones. Sin llamar al modelo.
+
+    Devuelve `filing` con la URL del documento que se leyó: en un 8-K, la del anexo."""
+    if filing["type"] == "8-K":
+        filing = _con_su_comunicado(service, filing)
+    doc = _descargar(service, filing["url"])
     secciones = extraer_secciones(doc["html"], filing["type"])
     if not secciones["secciones"]:
         raise HTTPException(
@@ -136,6 +161,20 @@ def _preparar(service: MarketDataService, symbol: str, filing: dict) -> dict:
             ),
         )
     return {"documento": doc, "secciones": secciones, "filing": filing}
+
+
+COMUNICADO = "comunicado"
+
+
+def se_leyo_su_comunicado(r: EarningsAnalysis) -> bool:
+    """¿Se analizó este reporte por su contenido? Un 8-K, solo si consta que se leyó el anexo.
+
+    Hasta el 24 dic se analizaba la portada de cualquier 8-K, también el de un cese, que
+    por ser el más reciente era el que se ofrecía. Como «trimestre anterior», una portada
+    sin previsiones ni riesgos hace que todo parezca nuevo, y se paga la llamada. Se mira
+    lo guardado y no la lista de EDGAR: esa trae solo los 40 últimos, sin los de otros
+    asuntos, y lo que no estaba en ella pasaba por bueno."""
+    return r.form_type != "8-K" or (r.verificacion or {}).get("documento") == COMUNICADO
 
 
 def _guardar(session: Session, **campos) -> EarningsAnalysis:
@@ -194,6 +233,8 @@ def listar_disponibles(
     """Qué reportes hay, cuáles están ya analizados y qué NO se puede analizar."""
     symbol = validar_simbolo(symbol)
     filings = _filings_de_resultados(service, symbol)[:limite]
+    # Un 8-K analizado por su portada (así se hacía) no está analizado: sin esto no se
+    # podría volver a pedir, porque el botón desaparece.
     analizados = {
         r.accession_no
         for r in session.execute(
@@ -202,19 +243,18 @@ def listar_disponibles(
                 EarningsAnalysis.kind == "extraccion",
             )
         ).scalars()
+        if se_leyo_su_comunicado(r)
     }
     return {
         "symbol": symbol,
-        "filings": [
-            {**f, "analizado": f["accession_no"] in analizados} for f in filings
-        ],
+        "filings": [{**f, "analizado": f["accession_no"] in analizados} for f in filings],
         "limitacion_transcripciones": (
             "Las transcripciones de earnings calls NO se analizan: el endpoint de "
             "transcripciones de Finnhub es de pago y la SEC no las publica, porque "
             "la llamada es un acto voluntario de la empresa y no un documento "
             "registrado. Lo que sí se analiza es el lenguaje de la dirección en el "
-            "MD&A del 10-Q/10-K y el guidance del comunicado de resultados (8-K), "
-            "que llegan completos y gratis desde EDGAR."
+            "MD&A del 10-Q/10-K y el guidance del comunicado de resultados (el "
+            "anexo EX-99.1 del 8-K), gratis desde EDGAR."
         ),
     }
 
@@ -237,7 +277,7 @@ def estimar_coste(
     filings = _filings_de_resultados(service, symbol)
     filing = _elegir(filings, accession_no)
     preparado = _preparar(service, symbol, filing)
-    secciones = preparado["secciones"]
+    filing, secciones = preparado["filing"], preparado["secciones"]
     presupuesto = cabe_en_presupuesto(secciones["caracteres_totales"])
 
     prompt = prompt_extraccion(
@@ -295,7 +335,7 @@ def analizar(
     filings = _filings_de_resultados(service, symbol)
     filing = _elegir(filings, request.accession_no)
     preparado = _preparar(service, symbol, filing)
-    secciones = preparado["secciones"]
+    filing, secciones = preparado["filing"], preparado["secciones"]
 
     presupuesto = cabe_en_presupuesto(secciones["caracteres_totales"])
     if not presupuesto["cabe"]:
@@ -322,6 +362,8 @@ def analizar(
 
     datos = resultado["data"]
     verificacion = verificar_citas(datos, texto_fuente)
+    if filing["type"] == "8-K":
+        verificacion["documento"] = COMUNICADO  # `se_leyo_su_comunicado`
 
     registro = _guardar(
         session,
@@ -357,25 +399,39 @@ def analizar(
     return salida
 
 
-def _comparar_con_anterior(
-    session: Session, llm: LLMProvider, symbol: str, actual: EarningsAnalysis
-) -> dict | None:
-    """Compara con el reporte analizado inmediatamente anterior, si lo hay."""
-    anterior = session.execute(
+# Con qué se compara cada formulario. El 8-K y el 10-Q de un mismo trimestre salen
+# con días de diferencia: el 10-Q se comparaba con el 8-K de la víspera bajo el rótulo
+# «Trimestre anterior» y todos los temas y riesgos parecían nuevos (24 dic). El 10-K
+# hace de 10-Q del cuarto trimestre.
+COMPARABLES = {"8-K": ("8-K",), "10-Q": ("10-Q", "10-K"), "10-K": ("10-Q", "10-K")}
+
+
+def _anterior_comparable(session: Session, symbol: str, actual: EarningsAnalysis) -> EarningsAnalysis | None:
+    """El reporte analizado inmediatamente anterior del mismo tipo, si lo hay."""
+    anteriores = session.execute(
         select(EarningsAnalysis)
         .where(
             EarningsAnalysis.symbol == symbol,
             EarningsAnalysis.kind == "extraccion",
             EarningsAnalysis.filed_at < actual.filed_at,
+            EarningsAnalysis.form_type.in_(COMPARABLES.get(actual.form_type, (actual.form_type,))),
         )
         .order_by(EarningsAnalysis.filed_at.desc())
-    ).scalars().first()
+    ).scalars()
+    return next((r for r in anteriores if se_leyo_su_comunicado(r)), None)
 
+
+def _comparar_con_anterior(
+    session: Session, llm: LLMProvider, symbol: str, actual: EarningsAnalysis
+) -> dict | None:
+    """Compara con el reporte analizado inmediatamente anterior del mismo tipo, si lo hay."""
+    anterior = _anterior_comparable(session, symbol, actual)
     if anterior is None:
         return {
             "disponible": False,
             "nota": (
-                "No hay ningún trimestre anterior analizado con el que comparar. "
+                "No hay ningún trimestre anterior analizado con el que comparar "
+                "(un 8-K se compara con otro 8-K; un 10-Q o un 10-K, entre sí). "
                 "Analiza el reporte previo y la comparación aparecerá sola: el "
                 "primer trimestre de una serie no tiene contra qué compararse, y "
                 "fingir un cambio necesita dos puntos."

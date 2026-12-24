@@ -14,6 +14,7 @@ import type {
 } from '../../api/types'
 import { etiqueta } from '../../lib/etiquetas'
 import { fmtAntiguedad, fmtCifras, fmtFrente, fmtNum, fmtPct, fmtPrecio, signoLeido } from '../../lib/formato'
+import { conGuion } from '../../lib/simbolos'
 import { mensajeDeError, useDato, type CargaConReintento } from '../../lib/useDato'
 
 const ACCIONES = ['comprar', 'reforzar', 'mantener', 'reducir', 'vender', 'descartar']
@@ -342,7 +343,9 @@ function FormularioDisparador({
           />
           <p className="mt-1 text-[11px] leading-relaxed text-amber-800">
             Esto busca palabras en titulares, no entiende. Dará falsos positivos y
-            se perderá lo que venga dicho de otra forma. Es una red de arrastre
+            se perderá lo que venga dicho de otra forma. Una palabra de hasta cuatro
+            letras («SEC») se busca entera; una más larga, también al principio
+            de otra: «investiga» encuentra «investigará». Es una red de arrastre
             gruesa, no vigilancia — los umbrales de métrica sí son sólidos.
           </p>
         </>
@@ -435,6 +438,8 @@ function Decision({ d }: { d: DecisionRegistrada }) {
           </span>
         )}
       </div>
+
+      {d.aviso_escala && <p className="mt-1 text-right text-[11px] text-slate-500">{d.aviso_escala}</p>}
 
       <p className="mt-2 border-l-2 border-slate-300 pl-2 text-sm leading-relaxed text-slate-700">
         {d.razonamiento}
@@ -624,13 +629,17 @@ export function DiarioDeDecisiones({
   const [form, setForm] = useState({ symbol: '', accion: 'comprar', razonamiento: '', thesis_id: '' })
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // Solo las de la empresa escrita: con todas, se podía dejar elegida la de otra y la
+  // decisión quedaba con los puntos de aquella comprobados con las cuentas de esta.
+  const symbol = form.symbol.trim().toUpperCase()
+  const suyas = (tesis.datos ?? []).filter((t) => conGuion(t.symbol) === conGuion(symbol))
 
   const registrar = async () => {
     setBusy(true)
     setError(null)
     try {
       await api.registrarDecision({
-        symbol: form.symbol.trim().toUpperCase(),
+        symbol,
         accion: form.accion,
         razonamiento: form.razonamiento,
         thesis_id: form.thesis_id ? Number(form.thesis_id) : null,
@@ -657,7 +666,7 @@ export function DiarioDeDecisiones({
         <div className="mt-3 flex flex-wrap gap-2">
           <input
             value={form.symbol}
-            onChange={(e) => setForm({ ...form, symbol: e.target.value })}
+            onChange={(e) => setForm({ ...form, symbol: e.target.value, thesis_id: '' })}
             placeholder="AAPL"
             className="w-28 rounded-lg border border-slate-300 px-3 py-1.5 text-sm uppercase focus:border-sky-500 focus:outline-none"
           />
@@ -677,8 +686,10 @@ export function DiarioDeDecisiones({
             onChange={(e) => setForm({ ...form, thesis_id: e.target.value })}
             className="max-w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
           >
-            <option value="">Sin tesis enlazada</option>
-            {(tesis.datos ?? []).map((t) => (
+            <option value="">
+              {tesis.estado === 'listo' && symbol && suyas.length === 0 ? `Sin tesis de ${symbol}` : 'Sin tesis enlazada'}
+            </option>
+            {suyas.map((t) => (
               <option key={t.id} value={t.id}>
                 {t.symbol} — {t.title}
               </option>

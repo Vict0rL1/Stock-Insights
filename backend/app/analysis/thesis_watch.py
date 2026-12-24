@@ -112,9 +112,26 @@ def unidad_de(clave: str | None) -> str:
 
 # Ventana de noticias que se mira. Más atrás sería repetir avisos ya vistos.
 DIAS_NOTICIAS = 14
-# Un titular tiene que traer la palabra entera, no como parte de otra: buscar
-# «cae» dentro de «cadena» convertiría el vigilante en un generador de ruido.
+# Una palabra casa al principio de otra, nunca en medio: «recall» no está en
+# «precalling».
 _NO_PALABRA = r"(?:^|[^0-9a-záéíóúüñ])"
+# Hasta estas letras, además entera. Con «SEC» solo por el principio, «second
+# quarter» y «sector» cruzaban el punto, y la posición se quedaba en «Revisar» para
+# siempre; igual «AI» con «airlines» y «ban» con «bank» (24 dic). Las más largas
+# siguen casando por la raíz, que es como se escriben («investiga» → «investigará»,
+# «bankrupt» → «bankruptcy»): exigirlas enteras apagaría avisos buenos.
+LETRAS_DE_UNA_CORTA = 4
+
+
+def _patron(palabra: str) -> str:
+    """La expresión con que se busca `palabra` (ya normalizada) en un titular."""
+    patron = _NO_PALABRA + re.escape(palabra)
+    if len(palabra) > LETRAS_DE_UNA_CORTA:
+        return patron
+    # Entera, con sus formas corrientes: plural («demos», «losses») y pasado o gerundio
+    # del inglés («fine» → «fined», «hack» → «hacked», «ban» → «banned»).
+    verbo = rf"{re.escape(palabra[-1])}?(?:ed|ing)" + ("|d" if palabra.endswith("e") else "")
+    return patron + rf"(?:s|es|{verbo})?(?![0-9a-záéíóúüñ])"
 
 
 def copia_vieja(antiguedad_segundos, ahora: datetime) -> str:
@@ -351,7 +368,7 @@ def evaluar_noticia(
         texto = _normalizar(f"{n.get('headline') or ''} {n.get('summary') or ''}")
         casadas = [
             p for p in palabras
-            if re.search(_NO_PALABRA + re.escape(_normalizar(p)), texto)
+            if re.search(_patron(_normalizar(p).strip()), texto)
         ]
         if casadas:
             coincidencias.append(
@@ -408,7 +425,9 @@ def evaluar_noticia(
         "aviso": (
             "Esto BUSCA PALABRAS, no entiende. Da falsos positivos (la palabra "
             "puede referirse a otra empresa del titular) y se pierde lo que venga "
-            "dicho de otra forma («revisión voluntaria» no contiene «recall»). Es "
+            "dicho de otra forma («revisión voluntaria» no contiene «recall»). Una "
+            f"palabra de hasta {LETRAS_DE_UNA_CORTA} letras se busca entera; una más larga, también al "
+            "principio de otra («investiga» encuentra «investigará»). Es "
             "una red de arrastre gruesa, no vigilancia."
         ),
     }

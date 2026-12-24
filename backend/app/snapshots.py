@@ -37,11 +37,12 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import datos
+from app import datos, desdoblamientos
 from app import punto_en_el_tiempo as pit
 from app.analysis import decision as motor
 from app.analysis import risk_budget, sizing
 from app.db.models import DecisionOutcome, DecisionSnapshot
+from app.formato import fmt_fecha, fmt_precio
 from app.registro import log
 
 # Horizonte de evaluación, en días naturales. Las reglas no fijan un plazo; el
@@ -618,6 +619,8 @@ def reconstruir(snap: DecisionSnapshot, resultados: list[DecisionOutcome] | None
                 "precio": r.precio,
                 "retorno_pct": r.retorno_pct,
                 "estado": r.estado,
+                # Por qué no se pudo medir, o que se midió a través de un desdoblamiento.
+                "nota": (r.detalle or {}).get("motivo") or (r.detalle or {}).get("desdoblamiento"),
             }
             for r in (resultados or [])
         ],
@@ -627,8 +630,74 @@ def reconstruir(snap: DecisionSnapshot, resultados: list[DecisionOutcome] | None
 # --- Medir después ---------------------------------------------------------
 
 
-def evaluar_resultado(snap: DecisionSnapshot, cierres: list[tuple[date, float]], hoy: date) -> dict:
+# Cuánto puede separarse el precio congelado del cierre de esos días antes de pensar
+# que están en escalas distintas. Ancho a propósito: detecta un desdoblamiento que la
+# fuente no trae (el más pequeño habitual, 3×2, es 1,5) o un cambio de moneda, no
+# juzga una sesión mala.
+ESCALA_MAXIMA = 1.4
+
+
+def es_cripto(symbol: str) -> bool:
+    return motor.clase_del_simbolo(symbol) == "cripto"
+
+
+def serie_para_medir(payload: dict | None, symbol: str) -> dict:
+    """Del histórico largo, lo que sirve para medir: {cierres, splits, completa_hasta, motivo}.
+
+    - El cierre COTIZADO, no el ajustado por dividendos: el precio y el stop
+      congelados son de los que se ven en pantalla (24 dic: MO «tocaba» el stop a los
+      8 días sin haberlo tocado, por los dividendos cobrados después).
+    - Solo barras terminadas (`pit.ultimo_dia_cerrado` de la hora de la descarga): la
+      de hoy a media sesión cerraba la cuenta con el precio de las 10:00.
+    - `completa_hasta`, hasta qué día se sabe que no falta ninguna.
+
+    Una copia guardada antes de que existiera `close_sin_dividendos`, o sin hora de
+    descarga, no se puede medir: se dice por qué (`motivo`) en vez de usar el otro
+    cierre, que es justo el fallo."""
+    vacia = {"cierres": [], "splits": [], "completa_hasta": None, "motivo": None}
+    if not payload or not payload.get("bars"):
+        return {**vacia, "motivo": "sin histórico de precios"}
+    hasta = pit.ultimo_dia_cerrado(payload.get("as_of") or payload.get("fetched_at"), es_cripto(symbol))
+    if hasta is None:
+        return {**vacia, "motivo": "la copia del histórico no dice a qué hora se descargó"}
+    cierres = []
+    for b in payload["bars"]:
+        try:
+            dia, cierre = date.fromisoformat(str(b["ts"])[:10]), datos.precio(b.get("close_sin_dividendos"))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if cierre is not None and dia <= hasta:
+            cierres.append((dia, cierre))
+    if not cierres:
+        return {**vacia, "motivo": "la copia del histórico no trae el cierre sin ajustar por dividendos"}
+    return {"cierres": cierres, "splits": payload.get("splits") or [], "completa_hasta": hasta, "motivo": None}
+
+
+def _otra_escala(base: float, inicio: date, cierres: list[tuple[date, float]]) -> str | None:
+    """Por qué la serie no parece estar en la escala del precio congelado; None si cuadra.
+
+    Se mira el cierre de ese día y el anterior: el precio se congeló a media sesión,
+    y tras un desplome de ese mismo día se parece al de la víspera y no al suyo."""
+    cercanos = sorted((d, c) for d, c in cierres if d <= inicio)[-2:]
+    if not cercanos or any(1 / ESCALA_MAXIMA < base / c < ESCALA_MAXIMA for _, c in cercanos):
+        return None
+    d, c = cercanos[-1]
+    return (f"el precio congelado ({fmt_precio(base)}) no casa con el cierre del {fmt_fecha(d)} en el histórico "
+            f"({fmt_precio(c)}): están en escalas distintas (un desdoblamiento que la fuente no trae, o un cambio "
+            "de moneda) y medirlo daría un resultado falso")
+
+
+def evaluar_resultado(snap: DecisionSnapshot, cierres: list[tuple[date, float]], hoy: date, *,
+                      splits: list[dict] | None = None, completa_hasta: date | None = None,
+                      motivo: str | None = None) -> dict:
     """Qué pasó desde la instantánea. Puro: no toca la base.
+
+    `cierres`, `splits`, `completa_hasta` y `motivo`: los de `serie_para_medir`. La
+    fuente reescribe TODO el histórico con cada desdoblamiento y la instantánea es
+    inmutable, así que la serie se lleva a la escala del día en que se congeló:
+    NFLX, congelada a 1.120 con el stop en 963, se cerraba tras su 10×1 como «stop,
+    −90 %» a 1 día, para siempre (24 dic). Los niveles y el `precio` del resultado
+    quedan en la escala de la instantánea, y `detalle` dice por cuánto se multiplicó.
 
     Para una compra: el primer cierre que toca el stop o el objetivo cierra la
     cuenta; si no, al llegar al horizonte se cierra con el último cierre; antes,
@@ -641,14 +710,25 @@ def evaluar_resultado(snap: DecisionSnapshot, cierres: list[tuple[date, float]],
     """
     inicio = date.fromisoformat(snap.fecha)
     limite = inicio + timedelta(days=snap.horizonte_dias)
-    posteriores = sorted(
-        (d, datos.precio(c)) for d, c in cierres if d > inicio and datos.precio(c) is not None
-    )
+    # Un cierre ausente no es un precio: ni se mide con él ni se compara la escala.
+    cierres = sorted((d, datos.precio(c)) for d, c in cierres if datos.precio(c) is not None)
     base = datos.precio(snap.precio)
-    detalle = {"base": "cierres diarios, no mínimos ni máximos intradía"}
+    detalle = {"base": "cierres diarios cotizados (sin ajustar por dividendos), no mínimos ni máximos intradía"}
+    factor = desdoblamientos.factor_desde(splits, inicio)
+    if factor != 1.0:
+        cierres = [(d, c * factor) for d, c in cierres]
+        detalle |= {"factor": factor, "desdoblamiento": desdoblamientos.describir(splits, inicio)}
+    posteriores = [(d, c) for d, c in cierres if d > inicio]
     if base is None or not posteriores:
+        motivo = motivo or ("la instantánea no congeló un precio" if base is None
+                            else "ningún cierre posterior a la instantánea todavía")
+    else:
+        motivo = _otra_escala(base, inicio, cierres)
+        if not any(d <= inicio for d, _ in cierres):
+            detalle["escala_sin_comprobar"] = "el histórico no llega al día de la instantánea"
+    if motivo:
         return {"estado": "sin_datos", "precio": None, "retorno_pct": None,
-                "dias": (hoy - inicio).days, "detalle": detalle}
+                "dias": (hoy - inicio).days, "detalle": {**detalle, "motivo": motivo}}
 
     compra = snap.accion == "comprar"
     for d, c in posteriores:
@@ -661,7 +741,10 @@ def evaluar_resultado(snap: DecisionSnapshot, cierres: list[tuple[date, float]],
 
     dentro = [(d, c) for d, c in posteriores if d <= limite]
     ultimo_d, ultimo_c = dentro[-1] if dentro else posteriores[0]
-    estado = "horizonte" if hoy >= limite else "abierta"
+    # El horizonte se cierra cuando la serie LLEGA hasta él, no cuando llega el
+    # calendario: con una copia de seis días, un desplome por debajo del stop en la
+    # última semana no se veía y la cuenta se cerraba como «horizonte, +5 %».
+    estado = "horizonte" if (completa_hasta or hoy) >= limite else "abierta"
     return _cierre(estado, ultimo_d, ultimo_c, base, inicio, detalle, compra)
 
 

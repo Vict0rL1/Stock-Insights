@@ -46,6 +46,13 @@ function OutcomeChip({ scenario }: { scenario: ScenarioRecord }) {
   )
 }
 
+/** Que la acción se ha desdoblado desde que se guardó, o que no se pudo saber: sin
+ *  esto, un precio ancla de 112 no se parece al 1.120 que se escribió. */
+function AvisoDeEscala({ texto }: { texto?: string }) {
+  if (!texto) return null
+  return <p className="mt-1 w-full text-[11px] leading-relaxed text-slate-500">{texto}</p>
+}
+
 function TrackRecordPanel({ record }: { record: TrackRecord }) {
   const { summary } = record
   return (
@@ -126,6 +133,7 @@ function TrackRecordPanel({ record }: { record: TrackRecord }) {
                   </td>
                   <td className="px-2 py-1.5">
                     <OutcomeChip scenario={s} />
+                    <AvisoDeEscala texto={s.aviso_escala} />
                   </td>
                 </tr>
               ))}
@@ -358,6 +366,7 @@ export function MisTesis({ tesis, alCambiar }: { tesis: CargaConReintento<Thesis
                             <span className="ml-2 text-xs text-slate-400">hace {s.days_elapsed} d</span>
                           </span>
                           <OutcomeChip scenario={s} />
+                          <AvisoDeEscala texto={s.aviso_escala} />
                         </li>
                       ))}
                     </ul>

@@ -612,6 +612,9 @@ export interface ScenarioRecord {
   implied_upside_pct: number | null
   estimate_error_pct?: number | null
   reason: string | null
+  /** Los precios de entonces van en la escala de hoy tras un desdoblamiento, o no se
+   *  pudo comprobar si lo hubo. */
+  aviso_escala?: string
 }
 
 export interface ThesisRecord {
@@ -1621,6 +1624,8 @@ export interface Verificacion {
   tasa: number | null
   nota: string
   fallos: { campo: string; cita: string }[]
+  /** «comunicado»: de un 8-K se leyó el anexo, no la portada. */
+  documento?: string
 }
 
 export interface Extraccion {
@@ -1675,7 +1680,9 @@ export interface DatosComparacion {
 export interface Comparacion extends Omit<Extraccion, 'datos'> {
   disponible: true
   datos: DatosComparacion
-  contra: FilingRef
+  /** El reporte anterior del mismo tipo. Estaba declarado como `FilingRef` y el
+   *  backend manda otra forma: el enlace leía `url`, que no existe. */
+  contra: { accession_no: string; form_type: string; filed_at: string; source_url: string }
   nota: string
 }
 
@@ -2014,6 +2021,9 @@ export interface DecisionRegistrada {
   days_elapsed: number
   precio_actual: number | null
   cambio_pct: number | null
+  /** `price_at_decision` va en la escala de hoy tras un desdoblamiento (el congelado,
+   *  en `contexto.precio`), o no se pudo comprobar si lo hubo. */
+  aviso_escala?: string
   /** Lo que la app enseñaba al decidir, no lo que recuerdas que sabías. */
   contexto: {
     precio: number | null
@@ -2700,7 +2710,8 @@ export interface ReplayDecision {
   }
   reglas_version: string
   versiones?: { reglas: string; esquema: number; generado_por: string }
-  resultados: { evaluado_en: string; dias: number; retorno_pct: number | null; estado: string }[]
+  /** `nota`: por qué no se pudo medir, o que se midió a través de un desdoblamiento. */
+  resultados: { evaluado_en: string; dias: number; retorno_pct: number | null; estado: string; nota?: string | null }[]
 }
 
 export interface EventoCatalizador {
@@ -2731,6 +2742,8 @@ export interface ComparacionMetrica {
   /** La expectativa estimó otro trimestre que el del real: se enseña, pero sin
    *  lectura (`desconocido`), sin voto y fuera de la calibración. */
   periodo_distinto?: { estimado_fin: string; real_fin: string; real_periodo: string | null; motivo: string }
+  /** «se desdobló 10×1 el…»: lo esperado va en la escala del BPA publicado. */
+  desdoblamiento?: string
 }
 
 /** Un punto de la tesis frente al trimestre. `tesis_id` y `disparador_id` (el
@@ -2764,9 +2777,31 @@ export interface LecturaEvento {
   sin_resultado: string[]
   /** Métricas con real cuya única expectativa era de otro trimestre. */
   no_comparables?: string[]
+  /** Resultados guardados de otro trimestre (antes del 10-Q): no cuentan. */
+  reales_de_otro_trimestre?: { metrica: string; periodo: string | null; publicado: string | null }[]
   regla_clasificacion: string
   impacto_en_tesis: ImpactoEnTesis[]
   expectativas_por_fuente: Record<string, { metrica: string; fuente: string; valor: number | null; bajo: number | null; alto: number | null; operador: string | null; registrado_en: string; detalle: Record<string, unknown> | null }[]>
+}
+
+export interface CapturaExpectativas {
+  registradas: unknown[]
+  ya_existian: number
+  sin_fuente: string[]
+  fecha_prevista: string | null
+  /** La que tenía el evento, si el calendario la ha movido. */
+  fecha_anterior: string | null
+  /** La fecha la escribió el usuario y el calendario dice otra: no se cambia, se dice. */
+  aviso_fecha: string | null
+}
+
+export interface RegistroResultados {
+  registrados: string[]
+  /** Por qué no se ha registrado nada: el trimestre aún no está en EDGAR. */
+  motivo?: string
+  trimestre?: string | null
+  /** Lo que se ha dejado para otra vez, y por qué (el BPA sin saber si hubo desdoblamiento). */
+  pendiente?: string | null
 }
 
 export interface CalibracionExpectativas {

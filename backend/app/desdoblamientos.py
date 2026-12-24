@@ -171,12 +171,25 @@ def de_servicio(service, symbol: str) -> list[dict] | None:
     None si no se pudieron consultar, que no es «no hubo ninguno» (`[]`). Quien
     juzga un stop con None sigue avisando: un control de riesgo no se calla porque
     falte este dato."""
+    return consultar(service, symbol)["splits"]
+
+
+def consultar(service, symbol: str) -> dict:
+    """`de_servicio`, y si lo que dice llega hasta hoy: {splits, al_dia, hasta}.
+
+    Con Yahoo caído se sirve la copia de ayer. Para ajustar una cifra vale, y es mejor
+    que nada; para escribir una fila que no se corrige, no: puede ser de antes del
+    desdoblamiento. `hasta`: cuándo se obtuvo esa copia vieja."""
+    from app.datos import Estado
     from app.providers.base import DataNotFoundError
     from app.providers.router import AllProvidersFailedError
 
     try:
-        return list(service.get("splits", symbol=symbol).get("splits") or [])
+        r = service.get("splits", symbol=symbol)
+        viejo = r.get("estado") == Estado.VIEJO.value
+        return {"splits": list(r.get("splits") or []), "al_dia": not viejo,
+                "hasta": (r.get("fetched_at") or r.get("as_of")) if viejo else None}
     except DataNotFoundError:
-        return []
+        return {"splits": [], "al_dia": True, "hasta": None}
     except (AllProvidersFailedError, KeyError, AttributeError):
-        return None
+        return {"splits": None, "al_dia": False, "hasta": None}

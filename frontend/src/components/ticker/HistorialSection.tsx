@@ -167,7 +167,10 @@ function Replay({ r }: { r: ReplayDecision }) {
       )}
       {r.resultados.length > 0 && (
         <p className="text-[11px] text-slate-500">
-          Medido después (en filas aparte, sin tocar la instantánea): {r.resultados.map((x) => `${etiqueta(x.estado)} ${fmtPct(x.retorno_pct, 1, { enPuntos: true })} a ${x.dias} días`).join(' · ')}
+          Medido después (en filas aparte, sin tocar la instantánea): {r.resultados
+            // Una fila por día: la nota (el desdoblamiento, por qué no se midió), una vez y no en cada una.
+            .map((x, i) => `${etiqueta(x.estado)} ${fmtPct(x.retorno_pct, 1, { enPuntos: true })} a ${x.dias} días${x.nota && x.nota !== r.resultados[i + 1]?.nota ? ` (${x.nota})` : ''}`)
+            .join(' · ')}
         </p>
       )}
     </div>

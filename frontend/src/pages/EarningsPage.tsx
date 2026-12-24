@@ -125,9 +125,9 @@ function FichaTrimestre({ e }: { e: Extraccion }) {
         </div>
       ) : (
         <p className="mt-4 text-xs text-slate-400">
-          Este documento no da ninguna previsión explícita. No todas las empresas
-          publican guidance, y no hacerlo no es un dato ausente: es una decisión
-          suya.
+          No se encontró ninguna previsión explícita en este {e.form_type}. No quiere
+          decir que la empresa no la dé: no todas publican guidance, y las que sí
+          suelen ponerlo con cifras en la nota de resultados (8-K), no en el 10-Q.
         </p>
       )}
 
@@ -178,7 +178,7 @@ function FichaComparacion({ c }: { c: Comparacion }) {
         <h3 className="text-sm font-semibold text-slate-800">
           Qué cambió desde {fmtFecha(c.contra.filed_at)}
         </h3>
-        <EnlaceSEC url={c.contra.url}>Trimestre anterior</EnlaceSEC>
+        <EnlaceSEC url={c.contra.source_url}>Trimestre anterior ({c.contra.form_type})</EnlaceSEC>
       </div>
       <p className="mt-2 text-sm leading-relaxed text-slate-600">
         {d.resumen_del_cambio}

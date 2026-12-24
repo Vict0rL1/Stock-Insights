@@ -34,6 +34,9 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Callable, Iterable
+from zoneinfo import ZoneInfo
+
+from app.formato import ZONA_MERCADO
 
 DISPONIBLE = "disponible"
 FUTURO = "futuro"
@@ -202,6 +205,68 @@ def barra_disponible(ts, decision, obtenido_en=None) -> bool:
     probar, fuera.
     """
     return disponible_en(str(ts)[:10], decision, obtenido_en) is True
+
+
+# Cuándo está terminada la barra de un día: el cierre de Nueva York con su margen,
+# los mismos que usa la vigilancia (`avisos.CIERRE`, `MARGEN_TRAS_EL_CIERRE`; un test
+# comprueba que coinciden). Asia, Europa y Toronto cierran a esa hora o antes: para
+# ellas es esperar de más, nunca de menos.
+CIERRE_DE_SESION = time(16, 0)
+MARGEN_DEL_CIERRE = timedelta(minutes=20)
+
+
+def cierre_de_la_barra(dia: date, cripto: bool = False) -> datetime:
+    """El instante (UTC) desde el que el cierre de la barra de `dia` es definitivo.
+    La de cripto es el día UTC entero: a las 22:30 de Madrid sigue abierta."""
+    if cripto:
+        return datetime.combine(dia + timedelta(days=1), time(0), tzinfo=timezone.utc)
+    cierre = datetime.combine(dia, CIERRE_DE_SESION, tzinfo=ZoneInfo(ZONA_MERCADO)) + MARGEN_DEL_CIERRE
+    return cierre.astimezone(timezone.utc)
+
+
+def ultimo_dia_cerrado(momento, cripto: bool = False) -> date | None:
+    """El último día cuya barra diaria estaba terminada en `momento`; None sin una hora.
+
+    `barra_disponible` pregunta si la barra se conocía; esto, si su cierre es YA el
+    cierre. El histórico que se pide a las 10:00 de Nueva York trae la de hoy con el
+    precio de ese instante: con el stop en 90 y la acción en 89,5, el comando que
+    mide las decisiones cerraba la cuenta como «stop», en una fila inmutable, aunque
+    el día acabase en 96 (revisión del 24 dic). Un festivo o un fin de semana cuentan
+    como cerrados: no tienen barra que esperar."""
+    m = marca(momento)
+    if m is None or not m[1]:
+        return None
+    dia = m[0].astimezone(ZoneInfo(ZONA_MERCADO)).date() + timedelta(days=1)
+    while cierre_de_la_barra(dia, cripto) > m[0]:
+        dia -= timedelta(days=1)
+    return dia
+
+
+def ultima_sesion_cerrada(momento, cripto: bool = False) -> date | None:
+    """`ultimo_dia_cerrado` sin el fin de semana (salvo cripto): el último día que
+    pudo dejar una barra nueva. Lo descargado después de su cierre está al día."""
+    dia = ultimo_dia_cerrado(momento, cripto)
+    while dia is not None and not cripto and dia.weekday() >= 5:
+        dia -= timedelta(days=1)
+    return dia
+
+
+# Desde cuándo cotiza la acción en la escala nueva el día de un desdoblamiento (la
+# misma hora que `avisos.APERTURA`; un test comprueba que coinciden).
+APERTURA_DE_SESION = time(9, 30)
+
+
+def ultima_apertura(momento) -> datetime | None:
+    """La última vez (UTC) que abrió Nueva York hasta `momento`, sin contar el fin de
+    semana; None sin una hora. Un festivo cuenta: es pedir de más un dato, nunca de menos."""
+    m = marca(momento)
+    if m is None or not m[1]:
+        return None
+    local = m[0].astimezone(ZoneInfo(ZONA_MERCADO))
+    dia = local.date() - timedelta(days=local.time() < APERTURA_DE_SESION)
+    while dia.weekday() >= 5:
+        dia -= timedelta(days=1)
+    return datetime.combine(dia, APERTURA_DE_SESION, tzinfo=ZoneInfo(ZONA_MERCADO)).astimezone(timezone.utc)
 
 
 def estado(publicado, decision, obtenido_en=None) -> str:

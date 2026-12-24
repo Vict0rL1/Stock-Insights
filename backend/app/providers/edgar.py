@@ -682,9 +682,10 @@ class EdgarProvider(DataProvider):
         dates = recent.get("filingDate") or []
         accessions = recent.get("accessionNumber") or []
         docs = recent.get("primaryDocument") or []
+        items = recent.get("items") or []
 
         filings, insider = [], []
-        for form, date, accn, doc in zip(forms, dates, accessions, docs):
+        for i, (form, date, accn, doc) in enumerate(zip(forms, dates, accessions, docs)):
             entry = {
                 "type": form,
                 "filed_at": date,
@@ -694,6 +695,9 @@ class EdgarProvider(DataProvider):
                     f"{accn.replace('-', '')}/{doc}"
                 ),
             }
+            if form == "8-K" and i < len(items):
+                # De qué va: «2.02,9.01» son resultados; «5.02», un cambio de directivos.
+                entry["items"] = items[i]
             if form in _INSIDER_FORMS and len(insider) < 40:
                 insider.append(entry)
             elif form in _COMPANY_FORMS and len(filings) < 40:
