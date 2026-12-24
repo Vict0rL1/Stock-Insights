@@ -237,6 +237,9 @@ class DataRouter:
         # _order permite forzar fuentes para casos especiales (p. ej. índices
         # tipo ^VIX que solo cubre yfinance) sin tocar el orden global.
         order = kwargs.pop("_order", None) or self.source_order.get(data_type, [])
+        # Las demás directivas (`_resultados`) son para la fuente, que las recibe sin el
+        # guion: el guion solo las deja fuera de la clave de caché.
+        kwargs = {k.removeprefix("_"): v for k, v in kwargs.items()}
         for name in order:
             provider = self.providers.get(name)
             if provider is None:

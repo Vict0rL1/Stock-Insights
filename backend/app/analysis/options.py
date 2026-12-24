@@ -17,7 +17,9 @@ Cuatro límites del dato gratuito, dichos aquí y repetidos en cada salida:
    por moneyness disfrazado.
 2. **No hay histórico de IV ni de open interest.** «Inusual respecto a su
    media» necesita una media, y el día uno no existe: se construye guardando
-   instantáneas. Hasta entonces se dice que no hay base, no se inventa.
+   instantáneas. Hasta entonces se dice que no hay base, no se inventa. Y cada
+   lectura cubre unos vencimientos distintos, así que solo se comparan los que
+   están en las dos (ver `_comunes`).
 3. **Muchos contratos cotizan basura.** Strikes ilíquidos con IV de 300 %,
    precios de hace tres días, horquillas del 80 %. Se filtran antes de calcular
    y se informa de cuántos se tiraron.
@@ -28,12 +30,15 @@ Cuatro límites del dato gratuito, dichos aquí y repetidos en cada salida:
 from __future__ import annotations
 
 import math
-from datetime import date, datetime, timezone
-from app.formato import fmt_num, fmt_pct, plural
+from datetime import date, timedelta
+
+from app.formato import fmt_fecha, fmt_num, fmt_pct, plural
 
 # Un contrato cuyo último cruce es de hace días no cotiza: su IV describe otro
-# mundo. Dos sesiones es generoso y aun así tira mucha morralla.
-MAX_DIAS_SIN_CRUZAR = 2
+# mundo. Dos sesiones es generoso y aun así tira mucha morralla. SESIONES, no días
+# naturales: con dos días naturales, un lunes por la mañana se tiraba todo lo que
+# había cruzado el viernes (revisión del 24 dic).
+MAX_SESIONES_SIN_CRUZAR = 2
 # Horquilla relativa por encima de la cual el punto medio no significa nada.
 MAX_HORQUILLA = 0.35
 # IV fuera de esto es error de la fuente, no una opinión del mercado.
@@ -42,8 +47,19 @@ IV_MIN, IV_MAX = 0.01, 3.0
 MIN_CONTRATOS = 6
 # Días objetivo del tenor de referencia. 30 es la convención (VIX, etc.).
 TENOR_REFERENCIA = 30
+# Hasta dónde se miran los vencimientos. Más allá, lo que cotiza es otra pregunta
+# (LEAPS), y ninguna de las señales de aquí la hace.
+HORIZONTE = 120
 # Instantáneas mínimas para que una «media» sea una media y no un punto.
 MIN_BASE_HISTORICA = 10
+# Con más contratos que esto sin bid NI ask, lo que falta es el mercado, no la
+# liquidez. Un strike muerto en plena sesión tiene al menos quien venda (ask); con
+# el mercado cerrado, el 24 dic a las 3:54 ET, les faltaban los dos al 99 % de AAPL y
+# al 85 % de una empresa con 27 contratos.
+PARTE_SIN_HORQUILLA = 0.75
+# La causa, igual a cualquier hora: la da la frontera (`validacion`) y la reconoce la
+# ruta. Lo que se le dice a una persona depende de la hora (`motivo_sin_horquillas`).
+SIN_HORQUILLAS = "Yahoo no da horquillas (bid y ask)"
 
 
 # --- Black-Scholes: solo lo que hace falta ------------------------------------
@@ -74,11 +90,138 @@ def delta_call(spot: float, strike: float, iv: float, años: float, tasa: float)
     return _norm_cdf(d1)
 
 
+# --- Qué vencimientos se leen --------------------------------------------------
+
+
+def elegir_vencimientos(
+    listados: list[date], hoy: date, tope: int, resultados: date | None = None
+) -> list[date]:
+    """Los que contestan a las preguntas de este módulo, por PLAZO y no por orden.
+
+    Cada vencimiento es una petición a Yahoo, así que hay que elegir. Se leían los
+    seis primeros, suponiendo que cubrían tres meses; las empresas líquidas cotizan
+    varios por semana, y el sexto de AAPL estaba a 22 días y el de SPY a 15 (Yahoo,
+    24 dic). La «implícita a 30 días» era de 15, y el panel decía que no cotizaba
+    ningún vencimiento tras los resultados de enero cuando había catorce.
+
+    Por orden, hasta `tope`: los dos que abrazan 30 días, el primero tras los
+    resultados (si se sabe la fecha), el más cercano —el susto de ahora—, el último
+    antes de `HORIZONTE` y, si queda sitio, los de alrededor de 60 y 90 días y los
+    siguientes más cercanos. Los lejanos son además los que siguen ahí mañana, y sin
+    vencimientos en común no hay variación de open interest que medir.
+
+    El que caduca hoy no se pide: no tiene plazo que medir y mañana no existe.
+    """
+    vivos = sorted({v for v in listados if v > hoy})
+    if not vivos:
+        return sorted(listados)[:tope]
+    if len(vivos) <= tope:
+        return vivos
+
+    def dias(v: date) -> int:
+        return (v - hoy).days
+
+    elegidos: list[date] = []
+
+    def elegir(v: date | None) -> None:
+        if v is not None and v not in elegidos and len(elegidos) < tope:
+            elegidos.append(v)
+
+    elegir(max((v for v in vivos if dias(v) <= TENOR_REFERENCIA), default=None))
+    elegir(min((v for v in vivos if dias(v) >= TENOR_REFERENCIA), default=None))
+    elegir(primero_tras(vivos, resultados))
+    elegir(vivos[0])
+    elegir(max((v for v in vivos if dias(v) <= HORIZONTE), default=None))
+    for objetivo in (60, 90):
+        libres = [v for v in vivos if v not in elegidos and dias(v) <= HORIZONTE]
+        elegir(min(libres, key=lambda v: abs(dias(v) - objetivo), default=None))
+    for v in vivos:
+        elegir(v)
+    return sorted(elegidos)
+
+
+def primero_tras(vencimientos, resultados: date | None) -> date | None:
+    """El primer vencimiento DESPUÉS de los resultados; nunca el del mismo día. Casi
+    todas las grandes publican tras el cierre, y con vencimientos los lunes, miércoles
+    y viernes el de ese miércoles caduca horas antes del anuncio: no lo cubre."""
+    if resultados is None:
+        return None
+    return min((v for v in vencimientos if v > resultados), default=None)
+
+
+def falta_el_de_resultados(cadena: dict, resultados: date | None) -> bool:
+    """¿Es una copia leída sin saber la fecha de los resultados, y le falta su vencimiento?
+
+    La fecha no forma parte de la clave de la copia (la mañana después de publicar, o con
+    el calendario caído, no se encontraba la última buena), así que una de hace media hora
+    puede haberse leído sin ella. Si ya se leyó con esta misma fecha, no hay nada que
+    volver a pedir: el vencimiento falló, o no cabía."""
+    if resultados is None or cadena.get("resultados") == resultados.isoformat():
+        return False
+    listados = [date.fromisoformat(v) for v in cadena.get("expiraciones_listadas") or []]
+    primero = primero_tras(listados, resultados)
+    return primero is not None and primero.isoformat() not in (cadena.get("expiraciones") or [])
+
+
 # --- Limpieza de la cadena ----------------------------------------------------
 
 
 def _dias_hasta(vencimiento: date, hoy: date | None = None) -> int:
     return (vencimiento - (hoy or date.today())).days
+
+
+def _sesiones_desde(dia: date, hoy: date) -> int:
+    """Días de lunes a viernes entre `dia` (sin contar) y `hoy`. Sin calendario de
+    festivos: un festivo cuenta como sesión, que solo puede tirar un contrato de más."""
+    semanas, resto = divmod(max((hoy - dia).days, 0), 7)
+    return semanas * 5 + sum((hoy - timedelta(days=i)).weekday() < 5 for i in range(resto))
+
+
+def _cruzo_hace_poco(contrato: dict, hoy: date) -> bool:
+    """Sin fecha de último cruce no se descarta: no saberla no es que no cruce."""
+    ultimo = contrato.get("ultimo_cruce")
+    return ultimo is None or _sesiones_desde(ultimo, hoy) <= MAX_SESIONES_SIN_CRUZAR
+
+
+def _sin_valor(precio) -> bool:
+    return precio is None or precio <= 0
+
+
+def sin_horquillas(contratos: list[dict]) -> bool:
+    """¿Llega la cadena sin bid ni ask en casi todos los contratos?
+
+    Es como sirve Yahoo la cadena con el mercado cerrado. De madrugada, el panel
+    leía 650 contratos de AAPL, no pasaba ninguno, y lo atribuía a strikes ilíquidos:
+    AAPL casi no tenía mercado de opciones (24 dic). La frontera (`validacion`) usa
+    esto mismo para no guardar esa cadena como buena.
+
+    Con menos de `MIN_CONTRATOS` no se juzga: esa cadena es corta a cualquier hora, y
+    lo que hay que decir es que la empresa casi no tiene mercado de opciones.
+    """
+    vacios = sum(_sin_valor(c.get("bid")) and _sin_valor(c.get("ask")) for c in contratos)
+    return len(contratos) >= MIN_CONTRATOS and vacios > len(contratos) * PARTE_SIN_HORQUILLA
+
+
+def motivo_sin_horquillas(en_sesion: bool | None = None) -> str:
+    """Por qué no hay horquillas, para una persona. `en_sesion`, por el reloj de quien
+    llama (`avisos.horario`); None si no se sabe.
+
+    Solo fuera de sesión se afirma que el mercado está cerrado. Un martes a las 11:00 ET
+    se decía «vuelve entre las 9:30 y las 16:00», y que aquello no tenía que ver con la
+    liquidez de la empresa: ni una cosa ni la otra se sabían."""
+    if en_sesion is False:
+        return (
+            f"{SIN_HORQUILLAS} con el mercado cerrado, y ahora casi ningún contrato las trae. "
+            "Sin ellas no hay volatilidad implícita que calcular; no dice nada de la liquidez "
+            "de esta empresa. Vuelve con el mercado abierto: de lunes a viernes, entre las 9:30 "
+            "y las 16:00 ET."
+        )
+    return (
+        f"{SIN_HORQUILLAS} ahora mismo en casi ningún contrato, y sin ellas no hay volatilidad "
+        "implícita que calcular. Puede ser un fallo suyo, un festivo o un cierre adelantado, o "
+        "que nadie esté cotizando las opciones de esta empresa: con esto no se distingue. Prueba "
+        "otra vez dentro de unos minutos."
+    )
 
 
 def limpiar(contratos: list[dict], hoy: date | None = None) -> tuple[list[dict], dict]:
@@ -96,18 +239,20 @@ def limpiar(contratos: list[dict], hoy: date | None = None) -> tuple[list[dict],
     for c in contratos:
         iv = c.get("iv")
         bid, ask = c.get("bid"), c.get("ask")
-        if not iv or not (IV_MIN <= iv <= IV_MAX):
-            motivos["iv_absurda"] += 1
-            continue
-        if not bid or not ask or bid <= 0 or ask <= 0:
+        # El precio, antes que la IV: Yahoo la despeja de la horquilla, y sin ella
+        # manda un 0,001 % de relleno. Con el orden inverso, 299 contratos sin precio
+        # se contaban como «IV absurda».
+        if _sin_valor(bid) or _sin_valor(ask):
             motivos["sin_precio"] += 1
+            continue
+        if iv is None or not (IV_MIN <= iv <= IV_MAX):
+            motivos["iv_absurda"] += 1
             continue
         medio = (bid + ask) / 2
         if medio <= 0 or (ask - bid) / medio > MAX_HORQUILLA:
             motivos["horquilla"] += 1
             continue
-        ultimo = c.get("ultimo_cruce")
-        if ultimo is not None and (hoy - ultimo).days > MAX_DIAS_SIN_CRUZAR:
+        if not _cruzo_hace_poco(c, hoy):
             motivos["sin_cruce_reciente"] += 1
             continue
         limpios.append({**c, "medio": medio})
@@ -119,8 +264,8 @@ def limpiar(contratos: list[dict], hoy: date | None = None) -> tuple[list[dict],
         "descartados": total - len(limpios),
         "motivos": {k: v for k, v in motivos.items() if v},
         "nota": (
-            f"De {total} contratos se usan {len(limpios)}. Se descartan los que no "
-            f"cruzan desde hace más de {MAX_DIAS_SIN_CRUZAR} días, los de horquilla "
+            f"De {total} contratos se usan {len(limpios)}. Se descartan los que no tienen "
+            f"bid o ask, los que no cruzan desde hace más de {MAX_SESIONES_SIN_CRUZAR} sesiones, los de horquilla "
             f"mayor del {fmt_pct(MAX_HORQUILLA, 0)} y los de IV fuera de "
             f"[{fmt_pct(IV_MIN, 0)}, {fmt_pct(IV_MAX, 0)}]: un strike ilíquido con IV de 300\u00a0% "
             "arrastra cualquier media y parece señal."
@@ -203,7 +348,7 @@ def estructura_temporal(cadenas: dict[date, list[dict]], spot: float, hoy: date 
                 ),
                 "backwardation": (
                     "BACKWARDATION: el corto plazo paga más volatilidad que el largo. "
-                    "El mercado dice que el susto es ahora, no dentro de seis meses. "
+                    f"El mercado dice que el susto es ahora, no dentro de {largo['dias']} días. "
                     "Suele haber una fecha concreta detrás: resultados, una sentencia, "
                     "un regulador."
                 ),
@@ -250,8 +395,8 @@ def iv_a_tenor(
             "dias": d,
             "interpolada": False,
             "nota": (
-                f"No hay vencimientos a ambos lados de {dias} días: se usa el de {d} "
-                "días sin interpolar, y ese es el plazo que describe."
+                f"No hay vencimientos utilizables a ambos lados de {dias} días: se usa el de {d} "
+                f"{plural(d, 'día', 'días')} sin interpolar, y ese es el plazo que describe."
             ),
         }
 
@@ -294,7 +439,9 @@ def volatilidad_realizada(cierres: list[float], dias: int = 30) -> float | None:
     return math.sqrt(var * 252)
 
 
-def prima_de_riesgo(iv: float | None, rv: float | None, base: list[float] | None = None) -> dict:
+def prima_de_riesgo(
+    iv: float | None, rv: float | None, base: list[float] | None = None, dias: int = TENOR_REFERENCIA
+) -> dict:
     """IV menos volatilidad realizada: cuánto se paga de más por cubrirse.
 
     Que la prima sea positiva de media es de los hallazgos más sólidos que hay
@@ -310,6 +457,10 @@ def prima_de_riesgo(iv: float | None, rv: float | None, base: list[float] | None
     contra la propia historia de la empresa —`base`—, no contra un umbral
     universal: un 5 % de prima es mucho en una eléctrica y poco en una
     biotecnológica.
+
+    `dias` es el plazo que de verdad mide la IV. Casi siempre 30; cuando no hay
+    vencimientos a los dos lados es otro, y entonces ni se rotula «30 d» ni se
+    compara con las primas guardadas, que sí son a 30.
     """
     if iv is None or rv is None:
         return {
@@ -317,18 +468,29 @@ def prima_de_riesgo(iv: float | None, rv: float | None, base: list[float] | None
             "nota": "Falta la implícita o la realizada para comparar.",
         }
     prima = iv - rv
+    plazo = f"{dias} {plural(dias, 'día', 'días')}"
     salida = {
         "disponible": True,
+        "dias": dias,
         "iv": round(iv, 4),
         "rv": round(rv, 4),
         "prima": round(prima, 4),
         "ratio": round(iv / rv, 3) if rv > 0 else None,
         "aviso_sesgo": (
-            "La IV mira 30 días hacia adelante y la realizada 30 hacia atrás: no son "
+            f"La IV mira {plazo} hacia adelante y la realizada 30 hacia atrás: no son "
             "el mismo periodo. Con la volatilidad subiendo, esta resta exagera la "
             "prima; bajando, la encoge."
         ),
     }
+
+    if dias != TENOR_REFERENCIA:
+        salida["percentil"] = None
+        salida["nota"] = (
+            f"Esta implícita es a {plazo} y las lecturas guardadas son a "
+            f"{TENOR_REFERENCIA}: cada plazo tiene su volatilidad, así que ni se compara "
+            "con ellas ni se guarda."
+        )
+        return salida
 
     if not base or len(base) < MIN_BASE_HISTORICA:
         salida["percentil"] = None
@@ -598,8 +760,58 @@ def comparar_movimiento(implicito: dict, historico: dict) -> dict:
 # --- Actividad inusual --------------------------------------------------------
 
 
-def actividad(contratos: list[dict], base: dict | None = None) -> dict:
+def por_vencimiento(contratos: list[dict], hoy: date) -> dict[str, dict]:
+    """{vencimiento ISO: {oi, volumen}}: lo que se guarda para comparar mañana.
+
+    De la cadena ENTERA, no de los contratos que pasan el filtro: son recuentos, no
+    precios, y una horquilla ancha no quita ni pone contratos cruzados. Contados sobre el
+    filtro, subían y bajaban con lo que dejaba pasar cada mañana: un vencimiento con sus
+    4.000 contratos de siempre y las horquillas al 60 % se guardaba con volumen 0, y el
+    panel decía «está a −35,6 desviaciones: es un salto grande» (revisión del 24 dic).
+
+    El volumen, solo de los que han cruzado hace poco: Yahoo deja en cada strike el del
+    último día que cruzó, aunque fuera hace tres semanas. El 0 es entonces un hecho:
+    nadie ha cruzado ese vencimiento.
+    """
+    mapa: dict[str, dict] = {}
+    for c in contratos:
+        fila = mapa.setdefault(c["vencimiento"].isoformat(), {"oi": 0, "volumen": 0})
+        fila["oi"] += c.get("oi") or 0
+        if _cruzo_hace_poco(c, hoy):
+            fila["volumen"] += c.get("volumen") or 0
+    return mapa
+
+
+def _comunes(mapas: list[dict], campo: str) -> list[str]:
+    """Los vencimientos que están en TODAS las lecturas, que son los comparables.
+
+    Cada día se leen otros: uno caduca y entra otro. Sumándolos todos, el 24 dic el
+    open interest de AAPL «subía un 461 %: se está montando algo» porque había entrado
+    el mensual de enero, con 1,63 millones de contratos frente a los 0,43 de los otros
+    cinco juntos. Nadie había abierto una posición.
+
+    Un open interest de cero en el vencimiento entero no es un dato: es que Yahoo no
+    lo trae (o que se listó hoy), y como base daría una subida infinita. Un volumen de
+    cero sí es un hecho.
+    """
+    presentes = [
+        {v for v, d in m.items() if (d.get(campo) if campo == "oi" else d.get(campo) is not None)} for m in mapas
+    ]
+    return sorted(set.intersection(*presentes)) if presentes else []
+
+
+def _suma(mapa: dict, vencimientos: list[str], campo: str) -> float:
+    return sum(mapa[v][campo] for v in vencimientos)
+
+
+def actividad(
+    contratos: list[dict], base: dict | None = None, todos: list[dict] | None = None, hoy: date | None = None
+) -> dict:
     """Volumen y open interest, y qué tiene de raro lo de hoy.
+
+    `contratos` son los que pasan el filtro; `todos`, la cadena entera (ver
+    `por_vencimiento`). `base["lecturas"]` son las anteriores, de la más antigua a la
+    última: `{fecha, por_vencimiento}`.
 
     Cuatro lecturas que suelen confundirse entre sí:
 
@@ -638,6 +850,9 @@ def actividad(contratos: list[dict], base: dict | None = None) -> dict:
                 {
                     "tipo": c["tipo"],
                     "strike": c["strike"],
+                    # «Call 340» a secas no dice cuál: con vencimientos de una semana
+                    # a cuatro meses, el mismo strike sale en varios.
+                    "vencimiento": c["vencimiento"].isoformat(),
                     "volumen": v,
                     "oi": oi,
                     "ratio": round(v / oi, 2),
@@ -665,11 +880,12 @@ def actividad(contratos: list[dict], base: dict | None = None) -> dict:
         ),
     }
 
-    salida["volumen"] = _contra_su_media(vol_total, (base or {}).get("volumen") or [], "volumen")
-    salida["open_interest"] = _contra_su_media(
-        oi_total, (base or {}).get("oi") or [], "open interest"
-    )
-    salida["variacion_oi"] = _variacion_de_oi(oi_total, (base or {}).get("oi") or [])
+    mapa = por_vencimiento(contratos if todos is None else todos, hoy or date.today())
+    lecturas = (base or {}).get("lecturas") or []
+    salida["por_vencimiento"] = mapa
+    salida["volumen"] = _contra_su_media(mapa, lecturas, "volumen", "volumen")
+    salida["open_interest"] = _contra_su_media(mapa, lecturas, "oi", "open interest")
+    salida["variacion_oi"] = _variacion_de_oi(mapa, lecturas)
 
     # `inusual` y `nota_base` se conservan apuntando al volumen: son lo que ya
     # consumía la pantalla, y romperlos para renombrarlos no arregla nada.
@@ -678,25 +894,46 @@ def actividad(contratos: list[dict], base: dict | None = None) -> dict:
     return salida
 
 
-def _contra_su_media(hoy: float, historico: list[float], etiqueta: str) -> dict:
+def _contra_su_media(mapa_hoy: dict, lecturas: list[dict], campo: str, etiqueta: str) -> dict:
     """Lo de hoy contra su propia media, o por qué todavía no se puede decir.
 
     Un solo sitio para el juicio, porque el volumen y el open interest hacen
     exactamente la misma pregunta y tenerlo duplicado era la forma segura de que
     la guarda de dispersión cero se arreglara en uno y no en el otro.
+
+    La media es de los vencimientos comunes a hoy y a las últimas
+    `MIN_BASE_HISTORICA` lecturas (y de las anteriores que también los tengan): la
+    suma de cada día, con los vencimientos de cada día, mide el calendario.
     """
-    if len(historico) < MIN_BASE_HISTORICA:
+    if len(lecturas) < MIN_BASE_HISTORICA:
         return {
             "disponible": False,
             "detalle": None,
             "nota": (
                 f"«{etiqueta.capitalize()} inusual respecto a su media» necesita una "
-                f"media: hay {len(historico)} instantáneas de las "
-                f"{MIN_BASE_HISTORICA} que hacen falta. Se guarda una por día, así "
-                "que la base se construye sola. Hasta entonces solo se informa del "
-                "dato de hoy."
+                f"media: hay {len(lecturas)} instantáneas de las "
+                f"{MIN_BASE_HISTORICA} que hacen falta. Se guarda una cada día que abres "
+                "este panel, y solo se comparan los vencimientos que estén en todas: "
+                "consultándolo cada dos semanas, casi ninguno llega a estarlo. Hasta "
+                "entonces solo se informa del dato de hoy."
             ),
         }
+
+    mapas = [lectura["por_vencimiento"] for lectura in lecturas]
+    comunes = _comunes([mapa_hoy, *mapas[-MIN_BASE_HISTORICA:]], campo)
+    if not comunes:
+        return {
+            "disponible": False,
+            "detalle": None,
+            "nota": (
+                f"Ningún vencimiento de los leídos hoy está en las {MIN_BASE_HISTORICA} últimas "
+                f"lecturas: no hay {etiqueta} comparable. Sumar vencimientos distintos mediría "
+                "el calendario, no a la gente. Con consultas más seguidas sí se repiten."
+            ),
+        }
+    hoy = _suma(mapa_hoy, comunes, campo)
+    historico = [_suma(m, comunes, campo) for m in mapas if set(comunes) <= set(_comunes([m], campo))]
+    ambito = f"en {len(comunes)} {plural(len(comunes), 'vencimiento común', 'vencimientos comunes')}"
 
     media = sum(historico) / len(historico)
     var = sum((v - media) ** 2 for v in historico) / (len(historico) - 1)
@@ -716,7 +953,7 @@ def _contra_su_media(hoy: float, historico: list[float], etiqueta: str) -> dict:
                 "base_n": len(historico),
             },
             "nota": (
-                f"El {etiqueta} de hoy ({fmt_num(hoy, 0)}) contra una media de "
+                f"El {etiqueta} de hoy {ambito} ({fmt_num(hoy, 0)}) contra una media de "
                 f"{fmt_num(media, 0)} sobre {len(historico)} lecturas, pero esas lecturas "
                 "no varían entre sí: sin dispersión no hay forma de decir si esto es "
                 "mucho. Con más instantáneas distintas el juicio aparece solo."
@@ -734,7 +971,7 @@ def _contra_su_media(hoy: float, historico: list[float], etiqueta: str) -> dict:
             "base_n": len(historico),
         },
         "nota": (
-            f"El {etiqueta} de hoy ({fmt_num(hoy, 0)}) está a {fmt_num(z, 1, signo=True)} desviaciones de su "
+            f"El {etiqueta} de hoy {ambito} ({fmt_num(hoy, 0)}) está a {fmt_num(z, 1, signo=True)} desviaciones de su "
             f"media de {fmt_num(media, 0)} sobre {len(historico)} lecturas. "
             + (
                 "Es un salto grande, y merece mirar qué strikes."
@@ -745,7 +982,7 @@ def _contra_su_media(hoy: float, historico: list[float], etiqueta: str) -> dict:
     }
 
 
-def _variacion_de_oi(hoy: int, historico: list[float]) -> dict:
+def _variacion_de_oi(mapa_hoy: dict, lecturas: list[dict]) -> dict:
     """Cuánto ha cambiado el open interest desde la última lectura.
 
     Es la señal que el volumen no da. El volumen cuenta lo que se cruzó, y se
@@ -754,9 +991,11 @@ def _variacion_de_oi(hoy: int, historico: list[float]) -> dict:
     que QUEDÓ abierto al final del día, así que su variación es lo más cercano a
     «hay más gente dentro que ayer» que dan estos datos.
 
-    Cae del histórico que ya se guarda para la media, sin ninguna llamada extra.
+    Solo entre los vencimientos de las dos lecturas (`_comunes`): uno que caduca o
+    que entra no es nadie cerrando ni abriendo. Sale de lo que ya se guarda, sin
+    ninguna llamada extra.
     """
-    if not historico:
+    if not lecturas:
         return {
             "disponible": False,
             "nota": (
@@ -764,21 +1003,34 @@ def _variacion_de_oi(hoy: int, historico: list[float]) -> dict:
                 "consulta guarda la referencia; a partir de la segunda aparece."
             ),
         }
-    anterior = historico[-1]
-    if not anterior:
-        return {"disponible": False, "nota": "La lectura anterior no tiene open interest."}
+    ultima = lecturas[-1]
+    desde = fmt_fecha(ultima["fecha"])
+    comunes = _comunes([mapa_hoy, ultima["por_vencimiento"]], "oi")
+    if not comunes:
+        return {
+            "disponible": False,
+            "nota": (
+                f"No se puede medir la variación desde la lectura anterior ({desde}): ningún "
+                "vencimiento tiene open interest en las dos."
+            ),
+        }
+    hoy = _suma(mapa_hoy, comunes, "oi")
+    anterior = _suma(ultima["por_vencimiento"], comunes, "oi")
     cambio = hoy - anterior
     pct = cambio / anterior * 100
+    movimiento = f"{'sube' if cambio > 0 else 'baja'} un {fmt_pct(abs(pct), en_puntos=True)}" if cambio else "queda igual"
     return {
         "disponible": True,
+        "desde": ultima["fecha"],
+        "vencimientos": len(comunes),
         "anterior": anterior,
         "hoy": hoy,
         "cambio": cambio,
         "cambio_pct": round(pct, 1),
         "nota": (
-            f"El open interest {'sube' if cambio > 0 else 'baja' if cambio < 0 else 'queda igual'} "
-            f"un {fmt_pct(abs(pct), en_puntos=True)} desde la lectura anterior "
-            f"({fmt_num(anterior, 0)} → {fmt_num(hoy, 0)}). "
+            f"El open interest {movimiento} desde la lectura anterior, del {desde} "
+            f"({fmt_num(anterior, 0)} → {fmt_num(hoy, 0)}), contando solo "
+            f"{plural(len(comunes), 'el vencimiento que está', f'los {len(comunes)} vencimientos que están')} en las dos. "
             + (
                 "Subir es que quedan más posiciones abiertas que antes: se está "
                 "montando algo, no deshaciendo."
@@ -794,6 +1046,56 @@ def _variacion_de_oi(hoy: int, historico: list[float]) -> dict:
 # --- Ensamblado ---------------------------------------------------------------
 
 
+def _implicito_tras_resultados(
+    por_venc: dict[date, list[dict]],
+    leidos: set[date],
+    listados: list[date] | None,
+    spot: float,
+    resultados: date | None,
+) -> dict:
+    """El straddle del primer vencimiento DESPUÉS de los próximos resultados.
+
+    Que falte tiene tres causas y no se confunden: no cotiza ninguno, cotiza y no se
+    ha leído, o se leyó y no tiene contratos limpios. Se decía siempre la primera, y
+    con AAPL era falsa (`elegir_vencimientos`). Sin la lista de los que cotizan no se
+    afirma nada de ella.
+    """
+    if resultados is None:
+        return {"disponible": False, "nota": "No hay fecha de próximos resultados."}
+    cuando = f"a los resultados del {fmt_fecha(resultados)}"
+    primero = primero_tras(leidos if listados is None else listados, resultados)
+    venc = primero_tras(por_venc, resultados)
+    if venc is None:
+        if primero is None and listados is None:
+            nota = f"Entre los vencimientos leídos no hay ninguno posterior {cuando}."
+        elif primero is None:
+            nota = f"No cotiza ningún vencimiento posterior {cuando}."
+        elif primero not in leidos:
+            nota = f"El primer vencimiento posterior {cuando} es el del {fmt_fecha(primero)}, y no se ha leído."
+        else:
+            nota = (
+                f"El vencimiento del {fmt_fecha(primero)}, el primero posterior {cuando}, no tiene "
+                "contratos que pasen el filtro de liquidez."
+            )
+        return {"disponible": False, "nota": nota}
+
+    imp = movimiento_implicito(por_venc[venc], spot)
+    if imp.get("disponible"):
+        dias_tras = (venc - resultados).days
+        imp["vencimiento"] = venc.isoformat()
+        imp["resultados"] = resultados.isoformat()
+        imp["dias_tras_resultados"] = dias_tras
+        if primero is not None and primero < venc:
+            # Con los vencimientos elegidos por plazo, el siguiente puede estar a
+            # meses: el exceso ya no es «algo», y hay que decirlo.
+            motivo = "no tiene contratos que pasen el filtro" if primero in leidos else "no se ha leído"
+            imp["nota"] += (
+                f" Aquí, más de lo habitual: el del {fmt_fecha(primero)}, el primero tras los "
+                f"resultados, {motivo}, y este vence {dias_tras} días después del anuncio."
+            )
+    return imp
+
+
 def panel(
     cadenas: dict[date, list[dict]],
     spot: float,
@@ -802,11 +1104,16 @@ def panel(
     cierres_rv: list[tuple[date, float]] | None = None,
     fechas_resultados: list[date] | None = None,
     proxima_resultados: date | None = None,
+    listados: list[date] | None = None,
     base: dict | None = None,
     hoy: date | None = None,
+    en_sesion: bool | None = None,
     tasa: float = 0.04,
 ) -> dict:
     """Las cuatro señales, cada una con su cobertura y sus límites.
+
+    `cadenas` son los vencimientos leídos; `listados`, todos los que cotizan (None si
+    no se sabe); `en_sesion`, si el mercado está abierto (ver `motivo_sin_horquillas`).
 
     Devuelve piezas separadas a propósito. No hay un `score_opciones` y no lo va
     a haber: la utilidad de esto es que puede contradecir al fundamental, y un
@@ -817,12 +1124,14 @@ def panel(
     todos = [c for lista in cadenas.values() for c in lista]
     limpios, calidad = limpiar(todos, hoy)
 
+    if len(limpios) < MIN_CONTRATOS and sin_horquillas(todos):
+        return {"disponible": False, "calidad": calidad, "nota": motivo_sin_horquillas(en_sesion)}
     if len(limpios) < MIN_CONTRATOS:
         # Dos causas distintas y el usuario necesita saber cuál: una cadena que
         # llegó fina, o una que llegó gorda y se quedó en nada al filtrar. La
         # primera es una empresa sin mercado de opciones; la segunda, un dato
         # malo. «Solo 4 de 4» sugiere un filtrado que no ocurrió.
-        filtrado = calidad["descartados"] > 0
+        filtrado = calidad["recibidos"] >= MIN_CONTRATOS
         return {
             "disponible": False,
             "calidad": calidad,
@@ -862,26 +1171,7 @@ def panel(
         tasa,
     )
 
-    # Movimiento implícito: primer vencimiento DESPUÉS de los próximos resultados.
-    mov_imp = {"disponible": False, "nota": "No hay fecha de próximos resultados."}
-    if proxima_resultados:
-        posteriores = [v for v in sorted(por_venc) if v >= proxima_resultados]
-        if posteriores:
-            venc = posteriores[0]
-            mov_imp = movimiento_implicito(por_venc[venc], spot)
-            if mov_imp.get("disponible"):
-                mov_imp["vencimiento"] = venc.isoformat()
-                mov_imp["resultados"] = proxima_resultados.isoformat()
-                mov_imp["dias_tras_resultados"] = (venc - proxima_resultados).days
-        else:
-            mov_imp = {
-                "disponible": False,
-                "nota": (
-                    f"No cotiza ningún vencimiento posterior a los resultados del "
-                    f"{proxima_resultados.isoformat()}."
-                ),
-            }
-
+    mov_imp = _implicito_tras_resultados(por_venc, set(cadenas), listados, spot, proxima_resultados)
     hist = movimientos_historicos(cierres, fechas_resultados or [])
 
     return {
@@ -892,6 +1182,7 @@ def panel(
             iv30.get("iv") if iv30.get("disponible") else None,
             rv30,
             (base or {}).get("prima"),
+            iv30.get("dias", TENOR_REFERENCIA),
         ),
         "iv_30d": iv30,
         "skew": sk,
@@ -901,7 +1192,7 @@ def panel(
             "historico": hist,
             "comparacion": comparar_movimiento(mov_imp, hist),
         },
-        "actividad": actividad(limpios, base),
+        "actividad": actividad(limpios, base, todos, hoy),
         "aviso": (
             "Estas señales van AL LADO del análisis fundamental, nunca sumadas a él. "
             "No hay un score de opciones porque fundirlas en un número borraría lo "

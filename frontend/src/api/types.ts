@@ -2184,6 +2184,8 @@ export interface CalidadCadena {
 export interface PrimaDeRiesgo {
   disponible: boolean
   nota?: string
+  /** El plazo que de verdad mide la implícita: casi siempre 30, no siempre. */
+  dias?: number
   iv?: number
   rv?: number
   prima?: number
@@ -2259,6 +2261,9 @@ export interface ContraSuMedia {
 export interface VariacionOi {
   disponible: boolean
   nota: string
+  /** Día de la lectura con que se compara, y cuántos vencimientos comparten. */
+  desde?: string
+  vencimientos?: number
   anterior?: number
   hoy?: number
   cambio?: number
@@ -2276,9 +2281,11 @@ export interface ActividadOpciones {
   put_call_volumen: number | null
   put_call_oi: number | null
   volumen_sobre_oi: number | null
+  por_vencimiento?: Record<string, { oi: number; volumen: number }>
   posiciones_nuevas: {
     tipo: string
     strike: number
+    vencimiento: string
     volumen: number
     oi: number
     ratio: number
@@ -2309,8 +2316,11 @@ export interface SeñalesDeOpciones {
   fuente?: string
   cacheado?: boolean
   as_of?: string
+  /** Las fuentes han fallado (o el mercado está cerrado) y esto es la última copia: de cuándo. */
+  aviso_copia?: string | null
   vencimientos_leidos?: string[]
   vencimientos_totales?: number
+  vencimientos_fallidos?: string[]
   base_historica?: { n: number; desde: string | null; nota: string }
   sin_precios?: boolean
   nota_precios?: string | null

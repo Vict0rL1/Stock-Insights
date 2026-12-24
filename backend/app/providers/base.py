@@ -92,8 +92,10 @@ class DataProvider(ABC):
         último. Sin ninguno, una lista vacía: es una respuesta (`app/desdoblamientos.py`)."""
         raise NotSupportedError(f"{self.name} no ofrece desdoblamientos")
 
-    def get_options_chain(self, symbol: str, max_expiraciones: int = 6) -> dict:
-        """Cadena de opciones -> {symbol, spot, contratos: [...], expiraciones}.
+    def get_options_chain(self, symbol: str, max_expiraciones: int = 6, resultados: str | None = None) -> dict:
+        """Cadena de opciones -> {symbol, spot, contratos: [...], expiraciones,
+        expiraciones_listadas, resultados}. `resultados` (YYYY-MM-DD): los próximos,
+        para no dejarse el primer vencimiento posterior.
 
         Cada contrato: {tipo('call'|'put'), strike, vencimiento(YYYY-MM-DD), iv,
         bid, ask, volumen, oi, ultimo_cruce(YYYY-MM-DD|None)}.

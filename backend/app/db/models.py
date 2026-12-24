@@ -482,6 +482,11 @@ class OptionsSnapshot(Base):
 
     Una fila por símbolo y día: consultar el panel diez veces en una tarde no
     debe pesar diez veces en la media.
+
+    `iv_30d` y `prima` van a None si la implícita de ese día no era a 30 días. Las
+    filas anteriores a la migración 0014 no lo garantizan (la de AAPL podía ser de 15)
+    ni dicen qué vencimientos sumaban: tienen `por_vencimiento` a NULL, se conservan y
+    no entran en ninguna comparación.
     """
 
     __tablename__ = "options_snapshots"
@@ -503,6 +508,10 @@ class OptionsSnapshot(Base):
     skew_25d: Mapped[float | None] = mapped_column(Float)
     volumen_total: Mapped[int | None] = mapped_column(Integer)
     oi_total: Mapped[int | None] = mapped_column(Integer)
+    # {vencimiento: {oi, volumen}} (`options.por_vencimiento`). Los totales de arriba
+    # suman cada día unos vencimientos distintos, y comparados entre sí decían «+461 %»
+    # porque había entrado el mensual.
+    por_vencimiento: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
 
 
 # ---------------------------------------------------------------------------

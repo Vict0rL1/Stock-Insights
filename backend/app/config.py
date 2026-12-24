@@ -106,8 +106,14 @@ CACHE_TTL_SECONDS: dict[str, int] = {
     "etf_data": 7 * 24 * 3600,   # composición de ETFs: 7 días
     # Cadena de opciones: 1 h. La IV se mueve durante la sesión, pero cada
     # consulta son seis peticiones HTTP a Yahoo y refrescarla por minuto no
-    # cambiaría ninguna lectura de las que hace este panel.
+    # cambiaría ninguna lectura de las que hace este panel. La del mercado cerrado,
+    # sin horquillas, no se guarda (`validacion._cadena_opciones`).
     "options_chain": 3600,
+    # «Yahoo no da horquillas de este símbolo», para no volver a pedir la cadena en cada
+    # visita. Hasta cuándo vale lo dice la propia fila (la próxima apertura, o unos
+    # minutos en sesión: `routers/options.py`); esto solo tiene que cubrir el cierre más
+    # largo, del viernes por la tarde al lunes a las 9:30.
+    "opciones_sin_horquillas": 3 * 24 * 3600,
     "bulk_momentum": 6 * 3600,   # momentum de un universo entero: 6 h
     "daily_picks": 6 * 3600,     # lista diaria ya puntuada: 6 h
 }

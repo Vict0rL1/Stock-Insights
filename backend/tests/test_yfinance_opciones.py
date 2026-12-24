@@ -31,9 +31,48 @@ def _df(strike=100.0):
 # Guarda de no regresión (pasa también con el código anterior): lo que de
 # verdad no cotiza opciones sigue siendo una ausencia.
 def test_sin_vencimientos_no_cotiza_opciones(monkeypatch):
-    p = _proveedor(monkeypatch, SimpleNamespace(options=()))
+    p = _proveedor(monkeypatch, SimpleNamespace(options=(), _underlying={"symbol": "SHOP.TO"}))
     with pytest.raises(DataNotFoundError, match="no cotiza opciones"):
         p.get_options_chain("SHOP.TO")
+
+
+class _YahooContesta:
+    """El cliente HTTP de yfinance, contestando siempre lo mismo."""
+
+    def __init__(self, cuerpo):
+        self.cuerpo = cuerpo
+
+    def get(self, url, **_):
+        return SimpleNamespace(json=lambda: self.cuerpo)
+
+
+def test_un_401_de_yahoo_no_es_que_la_empresa_no_cotice_opciones(monkeypatch):
+    """Con el `Ticker` de verdad: Yahoo raciona, contesta «Invalid Crumb» y yfinance lo da
+    por una lista vacía. Se leía «KO no cotiza opciones», sin «Reintentar» (24 dic)."""
+    yfinance = pytest.importorskip("yfinance")
+
+    def pedir(cuerpo):
+        ticker = yfinance.Ticker("KO")
+        ticker._data = _YahooContesta(cuerpo)
+        return _proveedor(monkeypatch, ticker).get_options_chain("KO")
+
+    with pytest.raises(ProviderError, match="no ha dado los vencimientos") as e:
+        pedir({"finance": {"result": None, "error": {"code": "Unauthorized", "description": "Invalid Crumb"}}})
+    assert not isinstance(e.value, DataNotFoundError)
+    # La ficha del valor sin fechas sí es la respuesta: no cotiza.
+    with pytest.raises(DataNotFoundError, match="no cotiza opciones"):
+        pedir({"optionChain": {"result": [{"expirationDates": [], "quote": {"symbol": "KO"}, "options": []}]}})
+
+
+def test_un_vencimiento_que_contesta_sin_nada_cuenta_como_fallido(monkeypatch):
+    def option_chain(venc):
+        vacio = venc == "2036-11-21"
+        return SimpleNamespace(calls=None if vacio else _df(), puts=None if vacio else _df(),
+                               underlying={"regularMarketPrice": 100.0})
+
+    p = _proveedor(monkeypatch, SimpleNamespace(options=("2036-10-17", "2036-11-21"), option_chain=option_chain))
+    r = p.get_options_chain("KO")
+    assert r["expiraciones"] == ["2036-10-17"] and r["vencimientos_fallidos"] == ["2036-11-21"]
 
 
 def test_vencimientos_que_fallan_todos_son_un_fallo_no_una_ausencia(monkeypatch):
@@ -83,8 +122,8 @@ def test_una_cadena_sin_precio_es_un_fallo_que_no_se_guarda_en_cache(session_fac
         def __init__(self):
             self.spot = None
 
-        def get_options_chain(self, symbol, max_expiraciones=6):
-            return {"symbol": symbol, "spot": self.spot, "contratos": [{"tipo": "call"}], "expiraciones": ["2026-10-17"],
+        def get_options_chain(self, symbol, max_expiraciones=6, resultados=None):
+            return {"symbol": symbol, "spot": self.spot, "contratos": [{"tipo": "call", "bid": 1.0, "ask": 1.1}], "expiraciones": ["2026-10-17"],
                     "vencimientos_fallidos": [], "expiraciones_totales": 1, "as_of": "2026-10-11T14:00:00+00:00"}
 
     proveedor = SinPrecio()

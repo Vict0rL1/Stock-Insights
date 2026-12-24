@@ -9,10 +9,14 @@ from __future__ import annotations
 
 import logging
 import math
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from app import datos
 from app.analysis import fx
 from app.analysis.decision import vol_diaria_pct
+from app.analysis.options import elegir_vencimientos
+from app.formato import ZONA_MERCADO
 from app.providers.base import (
     BASIC_FUNDAMENTAL_KEYS,
     DataNotFoundError,
@@ -450,14 +454,14 @@ class YFinanceProvider(DataProvider):
             "as_of": iso_utc(),
         }
 
-    def get_options_chain(self, symbol: str, max_expiraciones: int = 6) -> dict:
-        """Cadena de opciones de Yahoo, acotada a los primeros vencimientos.
+    def get_options_chain(self, symbol: str, max_expiraciones: int = 6, resultados: str | None = None) -> dict:
+        """Cadena de opciones de Yahoo, acotada a los vencimientos que hacen falta.
 
         yfinance hace UNA petición HTTP por vencimiento, y una empresa líquida
         cotiza treinta y pico: traerlos todos costaría medio minuto para
-        calcular exactamente lo mismo. Seis cubren ~3 meses, que es donde está
-        todo lo que este módulo mira (el tenor de 30 días, el skew, y el primer
-        vencimiento después de resultados).
+        calcular exactamente lo mismo. Cuáles se piden lo decide
+        `options.elegir_vencimientos`, por plazo: los seis primeros no cubrían ni
+        un mes. `resultados` (AAAA-MM-DD) es la fecha de los próximos, si se sabe.
         """
         ticker = self._ticker(symbol)
         try:
@@ -465,13 +469,26 @@ class YFinanceProvider(DataProvider):
         except Exception as exc:
             raise _traducir(exc, symbol, "opciones") from exc
         if not expiraciones:
+            # Que no cotice lo dice Yahoo devolviendo la ficha del valor sin fechas. Cuando
+            # raciona contesta un 401 sin nada, yfinance lo da por una lista vacía, y se
+            # leía «KO no cotiza opciones» (24 dic, 5:35 ET): una ausencia afirmada, sin
+            # «Reintentar» y sin enseñar la última copia, que solo se rescata de un fallo.
+            # Como un límite, para no insistir tres veces a quien está racionando.
+            if not getattr(ticker, "_underlying", None):
+                raise RateLimitError(f"yfinance: no ha dado los vencimientos de {symbol} (puede estar racionando)")
             raise DataNotFoundError(f"yfinance: {symbol} no cotiza opciones")
 
         contratos: list[dict] = []
         spot: float | None = None
         usadas: list[str] = []
         fallidos: list[str] = []
-        for venc in expiraciones[:max_expiraciones]:
+        elegidas = elegir_vencimientos(
+            [date.fromisoformat(v) for v in expiraciones],
+            datetime.now(ZoneInfo(ZONA_MERCADO)).date(),
+            max_expiraciones,
+            date.fromisoformat(resultados) if resultados else None,
+        )
+        for venc in (v.isoformat() for v in elegidas):
             try:
                 cadena = ticker.option_chain(venc)
             except Exception as exc:  # noqa: BLE001 — yfinance lanza de todo
@@ -480,6 +497,10 @@ class YFinanceProvider(DataProvider):
                 # vencimientos perdidos se leía como una cadena corta.
                 fallidos.append(venc)
                 logger.warning("yfinance: vencimiento %s de %s falló: %s", venc, symbol, exc)
+                continue
+            if cadena.calls is None and cadena.puts is None:
+                # Lo mismo que arriba, en un vencimiento: contestó sin nada. No es «leído».
+                fallidos.append(venc)
                 continue
             if spot is None:
                 sub = getattr(cadena, "underlying", None) or {}
@@ -539,6 +560,11 @@ class YFinanceProvider(DataProvider):
             "expiraciones": usadas,
             "vencimientos_fallidos": fallidos,
             "expiraciones_totales": len(expiraciones),
+            # Todas las que cotizan, leídas o no: sin la lista, el panel decía «no
+            # cotiza» de las que solo no había pedido.
+            "expiraciones_listadas": expiraciones,
+            # Con qué fecha de resultados se eligieron (`options.falta_el_de_resultados`).
+            "resultados": resultados,
             "as_of": iso_utc(),
         }
 
