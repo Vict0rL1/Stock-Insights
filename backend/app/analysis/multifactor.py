@@ -122,7 +122,8 @@ def factores_crudos(
         "roic": metrics.get("roic"),
         "operating_margin": metrics.get("operating_margin"),
         "interest_coverage": metrics.get("interest_coverage"),
-        "low_leverage": -d_e if d_e is not None else None,
+        # Negativo es patrimonio negativo, no poca deuda: sin valor, como un múltiplo negativo.
+        "low_leverage": -d_e if d_e is not None and d_e >= 0 else None,
         # Momentum: llega ya calculado (12-1, saltándose el último mes).
         "momentum_12_1": momentum,
         # Crecimiento: CAGR reales de los estados financieros, no estimaciones.

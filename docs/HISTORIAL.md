@@ -1318,8 +1318,13 @@ opciones», «XIU.TO no es un ETF» o una lista del día completa sin 74 empresa
 **De las costuras**, dos que se veían mucho: una escisión multiplicaba tus acciones (cien Corteva, 666,5)
 y «Crear alerta» se quedaba en «Creando…». `tests/test_costuras.py` y los de cada zona.
 
-**Fuera a propósito**, a la espera de Victor: que ROE y deuda/capital no puntúen con patrimonio negativo,
-porque cambia recomendaciones.
+**Patrimonio negativo en la puntuación** (decisión de Victor, 24 dic). Se dejó fuera del PR 13 porque cambia
+recomendaciones, y se aplicó después: ROE y deuda/capital no puntúan con patrimonio negativo en la lista, el
+Multifactor ni los backtests (`VERSION_METODO` 4 y `VERSION_CALIBRACION` 3). El golden sale igual, pero no
+tiene ningún caso así: no lo avala. Lo que mueve se midió con el S&P 500 entero y datos de Yahoo: 16 acciones
+de 499. La primera medición decía 24 porque no llevaba los intereses de la deuda, y sin ellos la calidad de
+esas empresas se quedaba en un solo dato, el margen. Se probó también que restara (contarla como la peor
+deuda/capital de su sector): cambian 36, y 9 de esas 34 empresas más pasan a «evitar». No se eligió.
 
 ## Informe del repaso de seguridad (0.9)
 

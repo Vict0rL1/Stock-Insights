@@ -114,13 +114,17 @@ SESIONES_SMA = 200
 #      múltiplos con el cierre sin restarle los dividendos posteriores
 #      (`backtest.cierre_para_multiplos`) y sin entradas cuyo seguimiento cruce el
 #      holdout (`experiments.partir_con_corte`).
-VERSION_METODO = 3
+#   4  ROE y deuda/capital, solo con patrimonio positivo
+#      (`backtest.metrics_from_period`; decisión de Victor, 24 dic).
+VERSION_METODO = 4
 
 # Qué hacía mal cada versión anterior, para decirlo donde se dice «sin calibrar».
 _QUE_CAMBIO = {
     2: ("comparaba un precio ya dividido por los desdoblamientos posteriores con el BPA y las acciones de "
         "entonces (NVIDIA salía en 2021 con un PER de 2 cuando era de 80), y le restaba los dividendos "
         "repartidos después (el PER de Verizon en 2019, un 35\u00a0% más barato)"),
+    3: ("leía el ROE y la deuda/capital con patrimonio negativo, que cambian de signo: McDonald's puntuaba "
+        "entre las de menos deuda de su sector"),
 }
 
 # Cuándo entró en el backtest la volatilidad del motor (`vol_diaria_pct`, commit
@@ -840,9 +844,11 @@ def vigencia(guardado: dict, guardado_en=None) -> dict:
             "puntuaba cada empresa contra todo el universo, no dentro de su sector como la lista del día"
         )
     elif version != VERSION_METODO:
+        # Todo lo cambiado desde entonces: uno de la 2 tampoco tenía lo que arregló la 4.
+        cambios = [texto for v, texto in _QUE_CAMBIO.items() if isinstance(version, int) and v >= version]
         diferencias.append(
             f"se midió con la versión {version} del método, y la de ahora es la {VERSION_METODO}"
-            + (f" ({_QUE_CAMBIO[version]})" if version in _QUE_CAMBIO else "")
+            + (f" ({'; y '.join(cambios)})" if cambios else "")
         )
 
     banda = guardado.get("banda_tendencia_pct")

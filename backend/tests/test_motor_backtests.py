@@ -292,8 +292,12 @@ def test_el_script_no_simula_con_medio_universo(monkeypatch, capsys):
 def test_un_backtest_medido_con_el_metodo_anterior_ya_no_calibra():
     guardado = {**marca_del_metodo(), "version_metodo": 2, "n_operaciones": 120, "fiable": True}
     v = vigencia(guardado)
-    assert VERSION_METODO == 3 and v["vigente"] is False
-    assert "desdoblamientos" in " ".join(v["diferencias"]) and "dividendos" in " ".join(v["diferencias"])
+    assert VERSION_METODO == 4 and v["vigente"] is False
+    dicho = " ".join(v["diferencias"])
+    assert "desdoblamientos" in dicho and "dividendos" in dicho and "patrimonio negativo" in dicho
+    # El de la versión 3 ya tenía los desdoblamientos bien: solo se dice lo que le falta.
+    de_ayer = " ".join(vigencia({**guardado, "version_metodo": 3})["diferencias"])
+    assert "patrimonio negativo" in de_ayer and "desdoblamientos" not in de_ayer
 
 
 # --- MOTOR-13 -----------------------------------------------------------------------
@@ -327,6 +331,9 @@ def test_la_probabilidad_de_las_acciones_no_se_ensena_en_cripto(session_factory)
 def test_una_calibracion_medida_con_el_metodo_anterior_no_publica_probabilidades(session_factory):
     with session_factory() as s:
         _guardar_calibracion(s, TABLA)  # como la guardaba la versión anterior: la tabla, sin más
+        assert S._stored_calibration(s) is None
+        # Y la 2, medida con el ROE y la deuda/capital del revés en patrimonio negativo.
+        _guardar_calibracion(s, {"version_metodo": 2, "clase": "accion", "tabla": TABLA})
         assert S._stored_calibration(s) is None
 
 

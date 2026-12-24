@@ -115,12 +115,18 @@ los `splits` de esa misma descarga (un año, sin gastar ninguna llamada:
 ni rentabilidad por FCF. Cómo se hace en la ficha y en el DCF está en
 `docs/VALORACION.md`.
 
-**Con patrimonio negativo, la puntuación aún lee dos ratios del revés.** El P/B
-queda sin valor, pero el ROE y la deuda/capital salen con el signo cambiado, así
-que McDonald's (40 mil M de deuda, −1,8 mil M de patrimonio) puntúa entre las de
-menos deuda. Pasa igual en el Multifactor y en los dos backtests; el informe, las
-tesis y el percentil histórico ya no los leen. Quitarlos mueve la lista del día:
-espera la decisión de Victor (`backtest.metrics_from_period`).
+**Con patrimonio negativo no hay ROE ni deuda/capital que puntúen.** Los dos cambian de
+signo, como el P/B, que ya iba sin valor: McDonald's (40 mil M de deuda, −1,8 mil M de
+patrimonio) puntuaba como la de menos deuda de su sector y, a la vez, como la de peor
+ROE; y con pérdidas los dos signos la favorecían (Boeing, la primera de 81 industriales
+en calidad). Ahora van sin valor en la lista, el Multifactor y los dos backtests
+(`backtest.metrics_from_period`; decisión de Victor, 24 dic), y una deuda/capital
+negativa que mande otra fuente, igual. **No resta ni suma**: la calidad se queda con el
+margen operativo y la cobertura de intereses, que sí mide cuánto le pesa la deuda. Por
+eso alguna sube: medido con el S&P 500 del 24 dic (precios y cuentas de Yahoo, no de
+EDGAR), cambian 16 acciones de 499, y de las 34 con patrimonio negativo pasan de «ninguna»
+a «comprar» Hilton, Yum y Verisign. Que tiene más deudas que activos lo dicen la ficha y
+el informe.
 
 ### Precio y minigráfico gratis
 
@@ -572,10 +578,12 @@ vieja; después, una copia sin actualizar pudo usarla igual). Por eso el criteri
 es la versión, no la fecha. Ninguna fila se borra ni se reescribe: uno de otro
 método llega a la decisión sin sus cifras —ni «calibrada», ni «refutada», ni
 escenarios— y la pantalla dice «sin calibrar», por qué (qué cambió, y lo que salió
-entonces) y cómo volver a ejecutarlo. La versión de ahora es la 3: las cuentas en la
+entonces) y cómo volver a ejecutarlo. La versión de ahora es la 4. La 3 trajo las cuentas en la
 escala del precio, los múltiplos con el cierre sin restarle los dividendos (los dos,
 en «Point-in-time de verdad», abajo) y ninguna entrada cuyo resultado se mida dentro
-del holdout. Lo medido con la 2 está «sin calibrar» hasta relanzarlo. Si cambia algo
+del holdout; la 4, el ROE y la deuda/capital sin valor con patrimonio negativo. Lo medido
+con una anterior está «sin calibrar» hasta relanzarlo, y dice todo lo que cambió desde
+entonces. Si cambia algo
 de lo que el backtest simula (la puntuación, la entrada, la forma de medir el stop),
 se sube `rule_backtest.VERSION_METODO`; la banda, el umbral y los números del stop y
 del objetivo (`decision.TOPES_STOP`, `STOP_VOLATILIDADES`, `CIERRES_VOL`,
@@ -622,7 +630,7 @@ La probabilidad que llevan las filas de la lista y de Señales sale de la primer
 tabla, y su nota lo dice: son las mismas observaciones con que se calculó, así que no
 está comprobada fuera de muestra. La segunda viaja aparte
 (`calibracion_fuera_de_muestra`, en la respuesta de `POST /api/signals/backtest`).
-Cada tabla guardada lleva su versión (`backtest.VERSION_CALIBRACION`, la 2), y una
+Cada tabla guardada lleva su versión (`backtest.VERSION_CALIBRACION`, la 3), y una
 anterior no publica probabilidades. Se mide con acciones puntuadas en valor, calidad
 y momentum, así que en cripto, que solo tiene momentum, no se enseña.
 
