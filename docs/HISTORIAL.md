@@ -1333,6 +1333,24 @@ cambian 29, y las 31 pasan de tener 2 en «evitar» a 9 (quitándolos, 3). Lo ap
 Tras fusionarlo, tres revisores no encontraron ningún camino por el que siguiera puntuando, pero sí que un
 backtest de cripto idéntico al de ahora caducaba por el ROE, y que uno sin versión no decía qué le faltaba.
 
+**Con el calendario de resultados caído, la compra se aplaza** (decisión de Victor, 24 dic). El PR 13 dejó de
+decir «no presenta» cuando no se había podido mirar, pero seguía en «Comprar» con un aviso. Ahora un fallo de
+Finnhub aplaza la compra y la falta de clave solo avisa. La lista y la ficha preguntaban cada una por su lado,
+sin distinguir las dos cosas: ahora es `app/calendario.py`. De paso: la lista guardada se corrige sola cuando el
+calendario vuelve (un fallo de un minuto la dejaba sin compras seis horas), un 200 de Finnhub sin el calendario
+cuenta como fallo y no como «nadie presenta», y «Qué cambió» ya no achaca el paso de «Comprar» a «Vigilar» a
+una instantánea sin traza. El golden sale igual: ningún caso tiene el calendario caído.
+
+Cuatro revisores lo intentaron romper antes de subirlo y encontraron dieciséis fallos, todos reproducidos. Los que
+más importaban: con Finnhub colgado, abrir la lista guardada tardaba 33 s; con la cuota casi gastada, la pantalla
+enseñaba las compras y el registro del día se guardaba sin ellas; la IA podía decir «Comprar» de una acción que
+Explorar tenía aplazada; y sin red, el calendario tapaba el aviso de que el precio era viejo.
+
+Una segunda ronda miró solo esos arreglos y encontró ocho más: la lista esperaba 2 s y los reintentos duran 3, así
+que con una clave rechazada decía siempre «Finnhub está tardando en contestar»; y con el calendario caído por la
+tarde, un día ya registrado decía que no lo estaba y una venta nueva no entraba. Cuatro salían de lo mismo, no
+recordar bien lo último que se supo: ahora hay una sola memoria, que apunta el resultado de cualquier consulta.
+
 ## Informe del repaso de seguridad (0.9)
 
 | Punto | Estado | Detalle |

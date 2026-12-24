@@ -196,6 +196,14 @@ def congelar(
     return snap
 
 
+def dia_registrado(session: Session, origen: str, ahora: datetime) -> bool:
+    """¿Hay ya alguna decisión de `origen` congelada en el día de `ahora`?"""
+    fecha = ahora.astimezone(timezone.utc).date().isoformat()
+    return session.execute(
+        select(DecisionSnapshot.id).where(DecisionSnapshot.origen == origen, DecisionSnapshot.fecha == fecha).limit(1)
+    ).first() is not None
+
+
 def congelar_lista_diaria(session: Session, payload: dict, origen: str, ahora: datetime) -> dict:
     """Congela lo accionable de una lista diaria. Nunca lanza.
 

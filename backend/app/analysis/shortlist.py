@@ -184,13 +184,14 @@ def construir_lista_corta(
     ordena y recorta, no relaja nada. Una empresa que el motor no manda comprar
     no puede aparecer aquí por muy alta que puntúe.
     """
-    comprar, evitar = [], []
+    comprar, evitar, aplazadas = [], [], 0
     for señal in signals:
         accion = (señal.get("decision") or {}).get("action")
         if accion == "comprar":
             comprar.append({**señal, "conviction": conviccion(señal)})
         elif accion == "evitar":
             evitar.append({**señal, "conviction": conviccion(señal)})
+        aplazadas += bool((señal.get("decision") or {}).get("aplazada_por_calendario"))
 
     comprar.sort(key=lambda s: s["conviction"]["valor"], reverse=True)
     # Las peores primero: aquí el valor más negativo es el más informativo.
@@ -210,11 +211,16 @@ def construir_lista_corta(
         "evitar": fuera,
         "candidatas": len(comprar),
         "descartadas_por_sector": max(0, len(comprar) - len(ideas)),
-        "nota": _nota(len(comprar), len(ideas), max_por_sector),
+        "nota": _nota(len(comprar), len(ideas), max_por_sector, aplazadas),
     }
 
 
-def _nota(candidatas: int, elegidas: int, max_sector: int) -> str:
+def _nota(candidatas: int, elegidas: int, max_sector: int, aplazadas: int = 0) -> str:
+    if candidatas == 0 and aplazadas:
+        return (
+            f"{aplazadas} {plural(aplazadas, 'empresa cumple', 'empresas cumplen')} las condiciones de compra, pero "
+            f"{plural(aplazadas, 'espera', 'esperan')}: no se ha podido consultar el calendario de resultados."
+        )
     if candidatas == 0:
         return (
             "Hoy ninguna empresa cumple las condiciones de compra. No actuar "

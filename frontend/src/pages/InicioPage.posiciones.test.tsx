@@ -424,6 +424,19 @@ describe('lo que Inicio afirma, solo si lo ha mirado', () => {
     expect(ideas().textContent).toContain('no trae la lista corta de ideas')
   })
 
+  it('con el calendario de resultados caído no dice «ninguna empresa cumple»: dice cuántas esperan', async () => {
+    servir({}, { conLista: true, cambiarHoy: (hoy) => {
+      ;(hoy.shortlist as { ideas: unknown[] }).ideas = []
+      const filas = hoy.signals as unknown as { decision: Record<string, unknown> }[]
+      filas[0].decision = { ...filas[0].decision, action: 'vigilar', owned: false, aplazada_por_calendario: true }
+      hoy.calendario_sin_consultar = 'Finnhub: API key inválida o sin permiso.'
+    } })
+    pintar()
+    expect(await within(ideas()).findByText(/^1 empresa cumple las reglas de compra, pero espera/, {}, { timeout: 3000 })).toBeInTheDocument()
+    expect(ideas().textContent).toContain('API key inválida')
+    expect(ideas().textContent).not.toContain('ninguna empresa cumple')
+  })
+
   it('con la lista a medias y sin ideas, dice de cuántas analizadas', async () => {
     servir({}, { conLista: true, cambiarHoy: (hoy) => {
       ;(hoy.shortlist as { ideas: unknown[] }).ideas = []

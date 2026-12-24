@@ -44,6 +44,12 @@ describe('la frase de «Qué dice la app»', () => {
       'Es una buena empresa y su precio va al alza, pero presenta resultados el 15 sept 2026 y comprar justo antes es apostar a una sorpresa. ' +
         'La app sugerirá comprar cuando pasen sus resultados del 15 sept 2026.',
     )
+    // Con Finnhub caído no hay fecha: «presenta resultados muy pronto» sería inventarla.
+    expect(frase('vigilar_por_calendario_caido')).toBe(
+      'Es una buena empresa y su precio va al alza, pero no se ha podido consultar el calendario de resultados. Podría presentarlos en los próximos días, y comprar justo antes es apostar a una sorpresa. ' +
+        'La app sugerirá comprar cuando se pueda consultar el calendario de resultados.',
+    )
+    expect(frase('ninguna_con_calendario_caido')).toMatch(/ y se pueda consultar el calendario de resultados\.$/)
     expect(frase('vigilar_por_precio_viejo')).toMatch(/el precio es antiguo .* La app sugerirá comprar cuando vuelva a haber un precio actual\.$/)
   })
 
@@ -60,7 +66,7 @@ describe('la frase de «Qué dice la app»', () => {
 
   it('sin calendario de resultados, la compra lo advierte; lo demás no', () => {
     const aviso = 'Ojo: no se pudo consultar el calendario de resultados'
-    expect(fraseDeLaApp({ ...caso('comprar'), sin_calendario: true })).toContain(aviso)
+    expect(frase('comprar_sin_clave_del_calendario')).toContain(aviso)
     expect(fraseDeLaApp({ ...caso('ninguna'), sin_calendario: true })).not.toContain(aviso)
     expect(frase('comprar')).not.toContain('calendario')
   })

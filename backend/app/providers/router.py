@@ -150,6 +150,17 @@ def trabajo_de_fondo():
         _de_fondo.reset(ficha)
 
 
+@contextmanager
+def primer_plano():
+    """Dentro de un trabajo de fondo, lo que no puede quedarse sin cuota: una sola
+    llamada de la que depende el resultado entero."""
+    ficha = _de_fondo.set(False)
+    try:
+        yield
+    finally:
+        _de_fondo.reset(ficha)
+
+
 def _normalize_windows(value) -> tuple[tuple[int, int], ...]:
     """Acepta (max, ventana) o ((max, v1), (max, v2), ...) — un proveedor
     puede tener límite por minuto Y por día a la vez (p. ej. Twelve Data)."""

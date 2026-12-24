@@ -220,8 +220,10 @@ comprar» pide también `avisoDeLaFila` (costuras H7). Explorar agrupa aparte la
 mercado que una lista parcial aún no ha puntuado («Aún sin puntuar en…») y las que no se pudieron
 puntuar («Sin puntuar en…», con su motivo): no son «de fuera» (costuras H2).
 
-Dos cosas que el aviso no calla. Si no se pudo consultar el calendario de resultados
-(`sin_calendario`), la compra lo advierte: podrían ser mañana. Y de lo que ya no cotiza —comprado,
+Dos cosas que el aviso no calla. Si no hay clave para el calendario de resultados
+(`sin_calendario`), la compra lo advierte: podrían ser mañana. Si el calendario ha fallado, la
+compra pasa a «Esperar» y lo dice (`aplazada_por_calendario`); Inicio y Explorar cuentan arriba
+cuántas esperan, en vez de «hoy ninguna empresa cumple» (`comprasAplazadas`). Y de lo que ya no cotiza —comprado,
 excluido o suspendido— dice «No ha vuelto a cotizar desde el…», no que fallaran las fuentes: si no
 lo tienes, que hoy no se puede comprar; si lo tienes, «Revisar», o «Vender» con el stop perforado.
 

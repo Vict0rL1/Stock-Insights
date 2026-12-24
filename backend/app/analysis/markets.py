@@ -22,7 +22,10 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 # Versión de la forma de la lista diaria en caché (`daily_picks`). Una sola
 # constante para quien la guarda y quien la lee (Hoy, la ficha y los dobles de
 # prueba): antes el 6 estaba escrito a mano en cada sitio.
-VERSION_LISTA_DIARIA = 6
+#
+# La 7: las compras que se guardaron en «Comprar» con el calendario de resultados caído. Al
+# servirlas se aplazan, pero la IA, que no puede volver a preguntar, las leía como estaban.
+VERSION_LISTA_DIARIA = 7
 
 
 def parametros_lista_diaria(market: str) -> dict:

@@ -213,6 +213,7 @@ function clausula(c: CondicionDecision, moneda: string | null | undefined): stri
     return `su puntuación llegue a ${fmtNum(c.umbral, 2, { signo: true })} o más${ahora}`
   }
   if (c.regla === 'resultados_proximos') {
+    if (c.actual === 'desconocido') return 'se pueda consultar el calendario de resultados'
     return typeof c.actual === 'string' && c.actual ? `pasen sus resultados del ${fmtFecha(c.actual)}` : 'pasen sus próximos resultados'
   }
   if (c.regla === 'precio_viejo') return 'vuelva a haber un precio actual'
@@ -245,7 +246,17 @@ const avisoDeRefutada = (decision: Decision) =>
   decision.confidence === 'refutada' &&
   'Ojo: estas reglas se probaron contra el histórico y no funcionaron. Es lo que dictan, no una recomendación.'
 
-/** Con el calendario de resultados caído, «Compra entre…» no decía que la empresa
+/** Las compras que la lista aplaza porque el calendario de resultados ha fallado, en una
+ *  frase, o `null`. Con él caído no queda ninguna compra: «hoy ninguna empresa cumple las
+ *  condiciones» sería falso. */
+export function comprasAplazadas(lista: Pick<TodayResponse, 'signals' | 'calendario_sin_consultar'>): string | null {
+  const n = (lista.signals ?? []).filter((s) => s.decision?.aplazada_por_calendario).length
+  if (!n) return null
+  const motivo = lista.calendario_sin_consultar ? ` ${lista.calendario_sin_consultar}` : ''
+  return `${fmtNum(n, 0)} ${plural(n, 'empresa cumple', 'empresas cumplen')} las reglas de compra, pero ${plural(n, 'espera', 'esperan')} en «Vigilar»: no se ha podido consultar el calendario de resultados y ${plural(n, 'podría presentarlos', 'podrían presentarlos')} en los próximos días.${motivo}`
+}
+
+/** Sin clave de Finnhub no hay calendario de resultados, y «Compra entre…» no decía que la empresa
  *  podía presentar al día siguiente. */
 const avisoSinCalendario = (decision: Decision) =>
   decision.sin_calendario === true &&
@@ -778,6 +789,12 @@ function avisoDeCompra(decision: Decision, tamano: TamanoDeLaIdea | undefined, m
 function avisoDeEspera(decision: Decision, moneda: string | null | undefined): Aviso {
   const alt = hacia(decision, 'comprar')
   const refutada = avisoDeRefutada(decision)
+  // Con o sin traza: la mayoría de las filas no la llevan.
+  if (decision.aplazada_por_calendario)
+    return aviso('esperar', 'Cumple las reglas de compra, pero espera: no se ha podido consultar el calendario de resultados.', [
+      'Podría presentarlos en los próximos días. La app vuelve a mirarlo cada vez que entras.',
+      refutada,
+    ])
   if (!alt) {
     // Sin «qué la cambiaría» no se calcula un precio a partir de los niveles: se
     // dice lo que dicen sus disparadores, que son del motor.

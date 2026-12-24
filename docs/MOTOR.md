@@ -319,17 +319,45 @@ escondido.
 | Puntuación ≥ +0,35 pero por debajo de la media de 200 + 2 % | **Vigilar** — buena empresa sin la tendencia a favor (bajo la media o aún dentro de la banda) |
 | Entre ambos umbrales | **Sin acción** |
 | Tocaría comprar, pero presenta resultados en los próximos 7 días | **Vigilar** — entrar dos días antes es cara o cruz: se aplaza, no se descarta |
-| Tocaría comprar, pero no se pudo consultar el calendario de resultados | **Comprar**, con el aviso de comprobarlo antes de entrar |
+| Tocaría comprar, pero el calendario de resultados ha fallado | **Vigilar** — se aplaza hasta poder consultarlo |
+| Tocaría comprar, pero no hay clave de Finnhub (no hay calendario) | **Comprar**, con el aviso de comprobarlo antes de entrar |
 | Tocaría comprar, pero el precio es viejo (las fuentes fallaron) | **Vigilar** — no se compra sobre un precio que no es de ahora |
 | Tocaría comprar, pero ya no cotiza (más de diez días sin un cruce) | **Vigilar**, sin zona de compra ni disparadores — «hoy no se puede comprar» |
 | Falta el precio o la puntuación | **Sin datos** — no se decide, y se dice qué falta |
 
 **No saber si presenta resultados no es «no presenta».** El calendario solo lo da
-Finnhub: caído o sin su clave, la regla queda «desconocido» en vez de «no cumple»,
-la compra lleva la razón a la vista (y la marca `sin_calendario`, que viaja también
-en las filas sin traza) y la confianza cuenta un punto débil. No aplaza la compra.
-En cripto no hay resultados que presentar y la regla no cambia nada. Antes salía
-«Comprar» sin una palabra la víspera de unos resultados.
+Finnhub (`app/calendario.py`, el mismo para la lista y la ficha): caído o sin su
+clave, la regla queda «desconocido» en vez de «no cumple» y la confianza cuenta un
+punto débil. Antes salía «Comprar» sin una palabra la víspera de unos resultados.
+Qué pasa con la compra depende de por qué no se sabe (decisión de Victor, 24 dic):
+
+- **Ha fallado** (caído, sin cuota, una clave rechazada, una respuesta rota): se
+  aplaza. Dura horas, y esperar no cuesta casi nada. La fila lleva
+  `aplazada_por_calendario`, también sin traza, y la lista dice una vez cuántas esperan
+  y el motivo (`calendario_sin_consultar`). Con una clave mal puesta no habrá ninguna
+  compra de acciones hasta arreglarla: el motivo lo dice.
+- **No hay clave**: solo se avisa (`sin_calendario`). Esperar no la trae, y la app no
+  recomendaría comprar nunca.
+
+En cripto no hay resultados que presentar y la regla no cambia nada.
+
+Una copia caducada del día da sus fechas, pero de las que no salen en ella ya no se
+sabe: también se aplazan. Con el precio viejo manda el precio, que es lo primero que
+hay que recuperar.
+
+La lista se guarda 6 h y un fallo puede durar un minuto: al servirla, si se puntuó sin
+calendario, se vuelve a preguntar y se deciden otra vez las filas que esperaban por él
+(`_calendario_al_servir`). Sin hacer esperar: como mucho 2 s, y tras un fallo no insiste
+hasta pasado un minuto (`calendario.volver_a_consultar`); si la respuesta no llega a
+tiempo, el motivo es el último que se supo, lo preguntara la lista, la ficha o quien
+fuera. El calendario no compite por la cuota con la puntuación, que va de fondo: es una
+llamada y decide la lista entera.
+
+Si las compras van aplazadas y el día aún no tiene registro, no se congela, como con una
+fuente caída: guardaba solo lo de «Evitar» y constaba como registrado. Se congela con la
+primera lista que se puntúe con el calendario, y mientras tanto se dice
+(`instantaneas.sin_congelar`). Con el día ya registrado se congela como siempre: no
+cambia lo de la mañana y una venta de la tarde entra.
 
 El filtro de la media de 200 sesiones es el que evita el error caro de este
 tipo de modelo: comprar algo *barato porque sigue cayendo*. Una empresa puede
@@ -468,7 +496,9 @@ El repaso mira lo mismo que el Portafolio (revisión 13):
   por tuya (`signals.decisiones_con_la_cartera_de_ahora`, con el precio y la
   puntuación de la lista) y la lista corta con su tamaño, con tus posiciones y tu
   efectivo de ahora. Una lectura de la cartera y del efectivo, una decisión por
-  posición; nada del universo. Las instantáneas siguen siendo las de cuando se
+  posición; nada del universo, salvo las filas que se decidieron sin calendario de
+  resultados («No saber si presenta resultados…», arriba). Las instantáneas siguen
+  siendo las de cuando se
   calculó. Hasta entonces la lista guardaba su huella (`huella_cartera`) y Hoy
   servía `lista_desfasada` con lo que había cambiado, remitiendo a «Actualizar»:
   ya no hace falta y se retiró (una lista guardada antes con la huella no la

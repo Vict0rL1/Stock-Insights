@@ -393,8 +393,19 @@ def comparar_decisiones(antes: dict, ahora: dict, pos_antes=None, pos_ahora=None
             f"«{c['texto']}»: {_leer_regla(c['antes'], c['regla'], umbrales_puntuacion['antes'])} → "
             f"{_leer_regla(c['ahora'], c['regla'], umbrales_puntuacion['ahora'])}."
         )
+    if a_accion != b_accion:
+        # La regla sale igual pero ahora mueve la acción: con el calendario sin consultar
+        # los dos días, «Comprar → Vigilar» se achacaba a «una instantánea sin traza».
+        # Solo si la compra queda aplazada o libre: de «Vigilar» a «Evitar» no la libera nadie.
+        for p in papeles:
+            if p["regla"] != "resultados_proximos":
+                continue
+            que = ("ahora aplaza la compra" if a_accion == "comprar" and p["ahora"] == "modifica" else
+                   "ya no aplaza la compra" if b_accion == "comprar" and p["antes"] == "modifica" else None)
+            if que:
+                explicacion.append(f"«{p['texto']}»: sigue «{etiqueta(rb[p['regla']].get('resultado'))}», y {que}.")
     explicacion.extend(_explicar_sin_datos(ra, rb, umbrales_puntuacion["ahora"]))
-    if not cambiaron and a_accion != b_accion:
+    if not cambiaron and not explicacion and a_accion != b_accion:
         explicacion.append("Ninguna regla cambió de resultado: la diferencia viene de una instantánea sin traza (anterior a la traza de reglas).")
     return {
         "antes": a_accion,

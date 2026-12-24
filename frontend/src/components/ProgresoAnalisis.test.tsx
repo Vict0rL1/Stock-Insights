@@ -126,6 +126,12 @@ describe('ProgresoAnalisis', () => {
     rerender(<ProgresoAnalisis lista={con({ estado: 'lista', ocupado: false, progreso: completa })} instantaneas={fallo} />)
     expect(screen.getByRole('status')).toHaveTextContent('La decisión de hoy no se pudo registrar en el historial')
     expect(screen.getByRole('status')).not.toHaveTextContent('database is locked')
+    // Completa, pero con las compras aplazadas porque el calendario de resultados ha fallado.
+    const aplazada = { guardadas: 0, ya_existian: 0, error: null, sin_congelar: '123 compras aplazadas por no poder consultar…' }
+    rerender(<ProgresoAnalisis lista={con({ estado: 'lista', ocupado: false, progreso: completa })} instantaneas={aplazada} />)
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'La decisión de hoy aún no se registra en el historial: se registra con la primera lista que se calcule con el calendario de resultados («Actualizar»).',
+    )
     const bien = { guardadas: 5, ya_existian: 0, error: null, sin_congelar: null }
     rerender(<ProgresoAnalisis lista={con({ estado: 'lista', ocupado: false, progreso: completa })} instantaneas={bien} />)
     expect(container).toBeEmptyDOMElement()

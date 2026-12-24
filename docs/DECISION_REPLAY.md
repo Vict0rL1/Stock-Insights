@@ -36,7 +36,7 @@ instantánea sin ellas se compara igual):
 | `fundamentales.crecimiento_5a.motivos` | Al último ejercicio le falta una partida (o el BPA va sin escala), y sin ella no hay crecimiento que dar |
 | `valoracion.pe.motivo`, `valoracion.pe.nota` | No hay PER, o lo hay sin haber podido comprobar que la acción que cotiza sea la de las cuentas (`docs/VALORACION.md`) |
 | `mercado.precio.ya_no_cotiza` | El último cruce tiene más de diez días |
-| `calendario_sin_consultar` | No se pudo mirar el calendario: `resultados_proximos` en `null` no quiere decir que no presente |
+| `calendario_sin_consultar` | Por qué no se pudo mirar el calendario: `resultados_proximos` en `null` no quiere decir que no presente. Si fue un fallo, la compra va aplazada (`decision.aplazada_por_calendario`) |
 
 **Cuándo se crea una instantánea nueva.** La lista diaria congela la *primera*
 decisión del día (es un experimento de forward testing), y solo de una lista que
@@ -51,6 +51,8 @@ cuota no pudo dar, sus cuentas o su precio (`fallidas`, `router.fallo_de_las_fue
 con EDGAR dando 503 y Finnhub sin cuota para un sector entero, la lista salía `complete`
 y «evitar» salía de 442 empresas en vez de 502; FE quedaba congelado como «evitar»
 y, al volver las fuentes el mismo día, la lista entera decía A (revisión 15, H1).
+Ni una con las compras aplazadas porque el calendario de resultados ha fallado, si el
+día aún no tiene registro.
 «No la tengo» no se arregla reintentando; una caída, sí. Un día sin lista
 completa no tiene instantánea de la lista, y Explorar lo dice junto a la
 cobertura parcial («La decisión de hoy aún no se registra en el historial…»). El análisis de empresa

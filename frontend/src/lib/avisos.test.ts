@@ -7,11 +7,13 @@
  * escriben en español.
  */
 import { describe, expect, it } from 'vitest'
+import motor from '../test/fixtures/decisiones_motor.json'
 import type { AlternativaDecision, ControlDeRiesgo, DailySignal, Decision, DecisionLevels, RecorteDelTamano, ReglaTraza, Shortlist, StopDePosicion, StopsDeCartera } from '../api/types'
 import {
   avisoDe,
   avisoDeLaFila,
   avisosDeCartera,
+  comprasAplazadas,
   contextoDeLaFila,
   limiteNoAplica,
   limiteSinComprobar,
@@ -140,6 +142,34 @@ describe('comprar', () => {
   it('con reglas refutadas contra el histórico, lo dice antes que el tamaño', () => {
     const a = avisoDe({ decision: comprar({ confidence: 'refutada' }), tamano: { pesoFinalPct: 4, recortes: [] } })
     expect(a.pasos[0]).toMatch(/^Ojo: estas reglas se probaron contra el histórico y no funcionaron/)
+  })
+})
+
+describe('una compra aplazada porque el calendario ha fallado (decisión de Victor, 24 dic)', () => {
+  const aplazada = motor.casos.vigilar_por_calendario_caido as unknown as Decision
+
+  it('dice que cumple y por qué espera, con traza y sin ella', () => {
+    for (const d of [aplazada, { ...aplazada, reglas: undefined, cambiaria: undefined }]) {
+      const a = avisoDe({ decision: d })
+      expect(a.tipo).toBe('esperar')
+      expect(a.frase).toBe('Cumple las reglas de compra, pero espera: no se ha podido consultar el calendario de resultados.')
+      expect(JSON.stringify(a)).not.toContain('pasen sus próximos resultados')
+    }
+  })
+
+  it('la que ni destaca pide también el calendario, no «que pasen sus resultados»', () => {
+    const a = avisoDe({ decision: motor.casos.ninguna_con_calendario_caido as unknown as Decision })
+    expect(a.pasos.join(' ')).toMatch(/su puntuación llegue a .* y se pueda consultar el calendario de resultados\./)
+  })
+
+  it('la lista lo cuenta una vez, con su motivo; sin ninguna aplazada, nada', () => {
+    const fila = (d: Decision) => ({ symbol: 'X', decision: d }) as unknown as DailySignal
+    const lista = { signals: [fila(aplazada), fila(aplazada), fila(motor.casos.comprar as unknown as Decision)], calendario_sin_consultar: 'Finnhub: HTTP 502.' }
+    expect(comprasAplazadas(lista)).toBe(
+      '2 empresas cumplen las reglas de compra, pero esperan en «Vigilar»: no se ha podido consultar el calendario de resultados y podrían presentarlos en los próximos días. Finnhub: HTTP 502.',
+    )
+    expect(comprasAplazadas({ signals: lista.signals.slice(0, 1) })).toMatch(/^1 empresa cumple .* podría presentarlos en los próximos días\.$/)
+    expect(comprasAplazadas({ signals: lista.signals.slice(2), calendario_sin_consultar: 'x' })).toBeNull()
   })
 })
 

@@ -74,6 +74,11 @@ function textoDelRegistro(i: InstantaneasDeLista | undefined, completa: boolean)
     return 'La decisión de hoy aún no se registra en el historial: se registra con la primera lista ' +
       'que cubra el mercado entero.'
   }
+  // Completa y sin registrar: las compras van aplazadas porque ha fallado el calendario.
+  if (i.sin_congelar) {
+    return 'La decisión de hoy aún no se registra en el historial: se registra con la primera lista ' +
+      'que se calcule con el calendario de resultados («Actualizar»).'
+  }
   return null
 }
 

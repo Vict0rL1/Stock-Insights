@@ -196,6 +196,13 @@ class FinnhubProvider(DataProvider):
 
     def get_earnings_calendar(self, start: str, end: str) -> dict:
         raw = self._get("/calendar/earnings", {"from": start, "to": end})
+        if not isinstance(raw, dict) or not isinstance(raw.get("earningsCalendar"), list):
+            # Un 200 sin el calendario se leía «nadie presenta» y dejaba comprar la víspera.
+            raise ProviderError("finnhub: respuesta sin calendario de resultados")
+        filas = [ev for ev in raw["earningsCalendar"] if isinstance(ev, dict)
+                 and isinstance(ev.get("symbol"), str) and isinstance(ev.get("date"), str)]
+        if raw["earningsCalendar"] and not filas:
+            raise ProviderError("finnhub: calendario de resultados sin ninguna fila legible")
         events = [
             {
                 "symbol": ev.get("symbol"),
@@ -208,7 +215,7 @@ class FinnhubProvider(DataProvider):
                 "revenue_estimate": ev.get("revenueEstimate"),
                 "revenue_actual": ev.get("revenueActual"),
             }
-            for ev in (raw.get("earningsCalendar") or [])
+            for ev in filas
         ]
         return {"events": events, "as_of": iso_utc()}
 

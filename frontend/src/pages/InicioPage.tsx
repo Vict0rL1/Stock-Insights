@@ -18,7 +18,7 @@ import { alcanceDeLaRegla, atencionDeCartera, decidida, deLaLista, porQueSoloSuS
 import { PreguntaIA } from '../components/ia/PreguntaIA'
 import { useListaDiaria, type ListaDiaria } from '../hooks/useListaDiaria'
 import { REVALIDAR_TESIS_MS, useHaceCuanto, useRefrescarAlVolver } from '../lib/alVolver'
-import { avisoDeLaFila, carteraRepasada, SIN_TESIS, tesisInvalidadas, type AvisoDePosicion, type TesisDeCartera } from '../lib/avisos'
+import { avisoDeLaFila, carteraRepasada, comprasAplazadas, SIN_TESIS, tesisInvalidadas, type AvisoDePosicion, type TesisDeCartera } from '../lib/avisos'
 import { etiqueta, nombreDeSector } from '../lib/etiquetas'
 import { fmtDinero, fmtFecha, fmtNum, fmtPct, fmtPrecio, plural, signoLeido } from '../lib/formato'
 import { RUTAS, rutaCartera, rutaEmpresa, rutaExplorar } from '../lib/rutas'
@@ -629,6 +629,8 @@ function SinIdeas({ datos }: { datos: TodayResponse }) {
       </p>
     )
   }
+  const aplazadas = comprasAplazadas(datos)
+  if (aplazadas) return <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{aplazadas}</p>
   if (datos.complete === false) {
     return (
       <p className="text-sm text-slate-600">

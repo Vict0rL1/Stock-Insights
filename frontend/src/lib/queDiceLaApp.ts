@@ -73,6 +73,7 @@ function condicionEnPalabras(c: CondicionDecision, umbrales: number[], moneda: s
     if (op === '≤') return `el precio baje a ${precio} o menos${stop}${falta}`
     return `el precio baje de ${precio}${stop}${falta}`
   }
+  if (c.regla === 'resultados_proximos' && c.actual === 'desconocido') return 'se pueda consultar el calendario de resultados'
   if (c.regla === 'resultados_proximos' && typeof c.actual === 'string') return `pasen sus resultados del ${fmtFecha(c.actual)}`
   if (c.regla === 'precio_viejo') return 'vuelva a haber un precio actual'
   return c.condicion.replace(/^que /, '')
@@ -178,7 +179,10 @@ function situacion(d: DecisionDelMotor, moneda: string | null): string | null {
       return `Es una buena empresa frente a las de su sector y su precio va al alza.${zona}`
     }
     case 'vigilar': {
-      if (r('resultados_proximos')?.papel === 'modifica') {
+      // Antes que la fecha: no hay ninguna, y «presenta resultados muy pronto» sería falso.
+      if (d.aplazada_por_calendario)
+        return 'Es una buena empresa y su precio va al alza, pero no se ha podido consultar el calendario de resultados. Podría presentarlos en los próximos días, y comprar justo antes es apostar a una sorpresa.'
+      if (r('resultados_proximos')?.papel === 'modifica' && r('resultados_proximos')?.resultado === 'cumple') {
         const fecha = r('resultados_proximos')?.datos?.fecha
         // Cuándo compraría lo dice `cambiaria` («cuando pasen sus resultados…»).
         return `Es una buena empresa y su precio va al alza, pero presenta resultados${typeof fecha === 'string' ? ` el ${fmtFecha(fecha)}` : ' muy pronto'} y comprar justo antes es apostar a una sorpresa.`

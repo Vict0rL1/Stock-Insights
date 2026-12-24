@@ -866,6 +866,9 @@ export interface Decision {
   /** No se pudo consultar el calendario de resultados: la regla de los próximos 7
    *  días está sin comprobar. Ausente si se consultó. */
   sin_calendario?: boolean
+  /** Cumple las reglas de compra y va en «Vigilar» solo porque el calendario de
+   *  resultados ha fallado. Viaja también sin traza. Sin clave no se aplaza: se avisa. */
+  aplazada_por_calendario?: boolean
   /** Cuándo fue el último precio de algo que ya no cotiza (comprada, excluida).
    *  Ausente si cotiza, o si el precio es viejo porque fallaron las fuentes. */
   ya_no_cotiza_desde?: string
@@ -1063,6 +1066,8 @@ export interface TodayResponse {
   complete: boolean
   /** Cuántas van con la última copia de sus cuentas porque EDGAR no responde. */
   cuentas_viejas?: number
+  /** Por qué no se sabe quién presenta resultados. Ausente si se consultó. */
+  calendario_sin_consultar?: string
   fetched_now: number
   data_meta: UniversesMeta | Record<string, never>
   /** Las que no se pudieron puntuar. Sin `name` en una lista guardada de antes: quien

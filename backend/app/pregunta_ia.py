@@ -82,6 +82,7 @@ class SoloLoGuardado:
     """
 
     def __init__(self, service):
+        self.servicio = service  # el de verdad, solo para lo que ya se sabe (`app/calendario.py`)
         self.cache = getattr(service, "cache", None)
 
     def get(self, data_type: str, **kwargs) -> dict:
@@ -215,6 +216,11 @@ def _bloque_lista(lista: dict, estado: str, mercado: str) -> dict:
     lineas.append("Ideas de compra de la lista corta, de más a menos convicción:")
     if ideas:
         lineas.extend(_linea_senal(s) for s in ideas)
+    elif aplazadas := sum(1 for s in lista.get("signals") or [] if (s.get("decision") or {}).get("aplazada_por_calendario")):
+        lineas.append(
+            f"- Ninguna: {fmt_num(aplazadas, 0)} {plural(aplazadas, 'empresa cumple', 'empresas cumplen')} las reglas de compra, pero "
+            f"{plural(aplazadas, 'se aplaza', 'se aplazan')} porque no se pudo consultar el calendario de resultados "
+            f"y {plural(aplazadas, 'podría', 'podrían')} presentarlos en los próximos 7 días. {lista.get('calendario_sin_consultar') or ''}".rstrip())
     else:
         lineas.append("- Ninguna: hoy ninguna empresa pasa las reglas de compra.")
     if mejores:
