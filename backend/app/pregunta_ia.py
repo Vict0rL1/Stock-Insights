@@ -34,21 +34,27 @@ from sqlalchemy.orm import Session
 from app import datos
 from app import snapshots as sn
 from app.analysis.markets import DEFAULT_MARKET, MARKETS, parametros_lista_diaria
-from app.db.models import Instrument, LlmOutput
+from app.cache.cache import con_estado
+from app.db.models import LlmOutput
 from app.etiquetas import etiqueta
 from app.formato import fmt_compacto, fmt_fecha, fmt_frente, fmt_num, fmt_pct, fmt_precio, plural
-from app.llm.base import LLMProvider, LLMUnavailableError
+from app.llm.base import LLMProvider, LLMUnavailableError, una_a_la_vez
 from app.llm.coste import coste_estimado, coste_real
 from app.llm.pregunta_llm import MAX_PREGUNTA, SYSTEM, ZONA_MERCADO, construir_prompt, limpiar_pregunta
 from app.llm.signal_llm import FRONTERAS_ETIQUETA
+from app.instrumentos import buscar_instrumento
 from app.providers.base import DataNotFoundError
+from app.providers.router import AllProvidersFailedError
 from app.registro import log
 
 KIND = "pregunta_ia"
 
-# Tokens de salida que se suponen al estimar: unas 250 palabras son ~600; el
-# tope duro es el `max_tokens` de `interpret` (2048).
-SALIDA_ESTIMADA = 1000
+# Tokens de salida que se suponen al estimar: unas 250 palabras son ~600, y lo que
+# el modelo piensa antes de escribir se cobra también como salida (con 1.000, que
+# solo contaba el texto, el coste enseñado antes de enviar se quedaba corto). Es un
+# supuesto, sin medir, y la estimación lo dice; el coste real sale con la respuesta.
+# El tope duro es `anthropic_provider.MAX_SALIDA`.
+SALIDA_ESTIMADA = 3000
 
 # Cuánto de cada lista entra en el contexto: lo que se ve en Inicio, no el
 # universo entero (500 empresas serían ~100.000 tokens por pregunta).
@@ -84,11 +90,14 @@ class SoloLoGuardado:
             raise DataNotFoundError(f"{data_type}: no hay caché que leer")
         vigente = self.cache.get(data_type, params)
         if vigente is not None:
-            return {**vigente, "estado": datos.Estado.VALIDO.value}
+            return con_estado(data_type, dict(vigente))
         vencido = getattr(self.cache, "get_vencido", None)
         copia = vencido(data_type, params) if vencido is not None else None
         if copia is not None:
-            return {**copia, "estado": datos.Estado.VIEJO.value}
+            return con_estado(data_type, dict(copia), datos.Estado.VIEJO)
+        if data_type == "splits":
+            # Sin copia no es «no hubo ninguno», que es lo que diría «no encontrado».
+            raise AllProvidersFailedError(data_type, {})
         raise DataNotFoundError(f"{data_type}: sin copia guardada")
 
 
@@ -262,6 +271,11 @@ def _linea_posicion(fila: dict, posicion: dict | None, decision: dict | None) ->
     else:
         estado = f"stop sin comprobar ({fila.get('motivo') or 'sin motivo'}): {precio}, {stop}"
     partes.append(estado)
+    # Como el correo: un «perforado» puede ser solo un desdoblamiento que no se conoce.
+    if fila.get("desdoblamientos_sin_comprobar") and fila["estado"] != "sin_comprobar":
+        partes.append("no se pudo comprobar si se ha desdoblado desde que se anotó: el stop podría ir en otra escala")
+    if fila.get("escala_dudosa"):
+        partes.append(f"{fila['escala_dudosa']}: su stop es el más alto de los posibles")
     if decision and decision.get("owned"):
         partes.append(f"la regla de la lista dice: {decision.get('label') or etiqueta(decision.get('action'))}")
     return "- " + "; ".join(partes) + "."
@@ -275,7 +289,7 @@ def _bloque_cartera(session: Session, solo: SoloLoGuardado, lista: dict | None, 
 
     titulo = "Tu cartera y el repaso de sus stops"
     try:
-        posiciones = posiciones_para_decidir(session)
+        posiciones = posiciones_para_decidir(session, service=solo)
         # Con el cierre VIEJO si la lista lo es (la misma regla que Hoy).
         senales = senales_para_el_stop(lista, estado_lista)
         repaso = stops_de_la_cartera(session, solo, senales) if posiciones else {"posiciones": []}
@@ -321,7 +335,10 @@ def _bloque_cartera(session: Session, solo: SoloLoGuardado, lista: dict | None, 
         # siguen dando otra huella.
         "huella": [
             {
-                "fila": {k: v for k, v in f.items() if k != "motivo"},
+                # Cuándo se pidió cada precio (`obtenido`) tampoco: cambia cada minuto
+                # aunque el precio y su fecha sean los mismos.
+                "fila": {**{k: v for k, v in f.items() if k != "motivo"},
+                         "precios": [{k: v for k, v in p.items() if k != "obtenido"} for p in f.get("precios") or []]},
                 "posicion": {k: (posiciones.get(f["symbol"]) or {}).get(k) for k in ("quantity", "cost_basis")},
                 "regla": {k: (decisiones.get(f["symbol"]) or {}).get(k) for k in ("owned", "label", "action")},
             }
@@ -431,15 +448,24 @@ def _texto_analisis(a: dict) -> list[str]:
             f"margen neto {fmt_pct(_valor(m.get('net_margin')))}, flujo de caja libre "
             f"{fmt_compacto(_valor(m.get('fcf')), 'USD')}, deuda neta {fmt_compacto(_valor(m.get('deuda_neta')), 'USD')}, "
             f"BPA diluido {fmt_precio(_valor(m.get('eps_diluted')), 'USD')} (— = sin dato)."
+            # Con el BPA en otra escala que el precio, la IA leía «161 USD» junto a «150 USD».
+            + (f" {fund['nota_escala']}" if fund.get("nota_escala") else "")
         )
     val = a.get("valoracion") or {}
+    pe = val.get("pe") or {}
     if val.get("estado") == "valido":
         lineas.append(
             f"Valoración a ese precio: PER {fmt_num(_valor(val.get('pe')), 1)}, rentabilidad por flujo de caja "
             f"libre {fmt_pct(_valor(val.get('fcf_yield')))} (— = sin dato)."
+            # Por qué falta el PER, o qué no se pudo comprobar de él: sin decirlo, lo saca
+            # ella del precio y el BPA, y en un ADR no son de la misma acción.
+            + "".join(f" {prefijo}{texto}" for prefijo, texto in (
+                ("Sin PER: ", f"{pe['motivo']}." if pe.get("motivo") else None), ("", pe.get("nota"))) if texto)
         )
     if a.get("resultados_proximos"):
         lineas.append(f"Próximos resultados: {fmt_fecha(a['resultados_proximos'])}.")
+    elif a.get("calendario_sin_consultar"):
+        lineas.append(f"No se sabe si presenta resultados en los próximos 7 días: {a['calendario_sin_consultar']}")
     return lineas
 
 
@@ -465,7 +491,7 @@ def _bloque_ficha(session: Session, simbolo: str, lista: dict | None,
     if snap is not None:
         lineas.append(f"Último análisis de su ficha (congelado el {_fecha_dato(sn.iso_utc(snap.creado_en))}):")
         lineas.extend(_texto_analisis((snap.contexto or {}).get("analisis") or {}))
-    instrumento = session.execute(select(Instrument).where(Instrument.symbol == simbolo)).scalar_one_or_none()
+    instrumento = buscar_instrumento(session, simbolo)
     nombre = getattr(instrumento, "name", None)
     return {
         "clave": "ficha",
@@ -626,10 +652,18 @@ def responder(llm: LLMProvider, session: Session, pregunta: str, contexto: dict,
     ahora = ahora or datetime.now(timezone.utc)
     prompt = construir_prompt(pregunta, contexto["bloques"], contexto["ausentes"], ahora)
     huella = _huella(llm.model, pregunta, contexto, ahora)
-    guardada = session.execute(
-        select(LlmOutput).where(LlmOutput.kind == KIND, LlmOutput.prompt_hash == huella)
-        .order_by(LlmOutput.id.desc())
-    ).scalars().first()
+    # Dos pulsaciones a la vez de la misma pregunta: la segunda espera y lee la de la
+    # primera, en vez de pagar otra.
+    with una_a_la_vez(huella):
+        guardada = session.execute(
+            select(LlmOutput).where(LlmOutput.kind == KIND, LlmOutput.prompt_hash == huella)
+            .order_by(LlmOutput.id.desc())
+        ).scalars().first()
+        if guardada is None:
+            r = llm.interpret(SYSTEM, prompt)
+            fila = LlmOutput(kind=KIND, prompt_hash=huella, content_md=r["content"], model=r["model"])
+            session.add(fila)
+            session.commit()
     if guardada is not None:
         content, model, creado, cached = guardada.content_md, guardada.model, guardada.created_at, True
         coste = {"tokens_entrada": None, "tokens_salida": None, "usd": 0.0,
@@ -638,10 +672,6 @@ def responder(llm: LLMProvider, session: Session, pregunta: str, contexto: dict,
                          "llamar al modelo, sin coste nuevo. Si cita la antigüedad de un dato («hace 2 h»), "
                          "es la de entonces."}
     else:
-        r = llm.interpret(SYSTEM, prompt)
-        fila = LlmOutput(kind=KIND, prompt_hash=huella, content_md=r["content"], model=r["model"])
-        session.add(fila)
-        session.commit()
         content, model, creado, cached = r["content"], r["model"], fila.created_at, False
         coste = coste_real(r.get("usage"), r["model"])
     return {

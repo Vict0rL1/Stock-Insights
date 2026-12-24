@@ -33,7 +33,8 @@ import math
 from datetime import date, timedelta
 
 from app import punto_en_el_tiempo as pit
-from app.formato import fmt_num, plural
+from app.etiquetas import etiqueta
+from app.formato import fmt_fecha, fmt_num, plural
 
 # Serie de FRED por divisa, con su dirección explícita.
 #
@@ -279,7 +280,16 @@ def comprobar_serie(serie_id: str | None, valores: list[float | None]) -> None:
     comprobar_banda(moneda, a_por_usd(moneda, utiles[len(utiles) // 2]))
 
 
-def tipo_desde_observaciones(moneda: str, puntos: list[dict], ahora, obtenido_en=None) -> dict:
+def de_donde(tipo: dict) -> str:
+    """De dónde salió un tipo, para escribirlo: «FRED DEXCAUS» o «Yahoo Finance».
+
+    Sin clave de FRED lo da Yahoo, y la pantalla lo seguía firmando con la serie de FRED
+    (24 dic)."""
+    fuente = tipo.get("fuente")
+    return etiqueta(fuente) if fuente and fuente != "fred" else f"FRED {tipo.get('serie')}"
+
+
+def tipo_desde_observaciones(moneda: str, puntos: list[dict], ahora, obtenido_en=None, fuente: str | None = None) -> dict:
     """La última observación de FRED que ya se conocía en `ahora` -> tipo por dólar.
 
     FRED publica huecos como `.` en días de fiesta, así que se busca hacia atrás
@@ -315,6 +325,7 @@ def tipo_desde_observaciones(moneda: str, puntos: list[dict], ahora, obtenido_en
             "dias": antiguedad,
             "fresco": antiguedad is not None and antiguedad <= DIAS_FRESCO,
             "serie": SERIES[moneda]["serie"],
+            **({"fuente": fuente} if fuente else {}),
         }
     raise SinTipo(f"La serie {SERIES[moneda]['serie']} no trae ninguna observación con valor.")
 
@@ -403,7 +414,7 @@ def convertir_con_traza(
     # La fuente es la serie de la moneda que no es el dólar; en un cruce entre
     # dos monedas no-USD se nombran las dos, porque se usan las dos.
     patas = [m for m in (desde, hacia) if m != BASE]
-    fuentes = [f"FRED {tipos[m].get('serie')}" for m in patas if tipos.get(m, {}).get("serie")]
+    fuentes = [de_donde(tipos[m]) for m in patas if tipos.get(m, {}).get("serie")]
     fechas = [tipos[m].get("fecha") for m in patas if tipos.get(m, {}).get("fecha")]
     return {
         "importe": convertido,
@@ -502,7 +513,8 @@ def convertir_cartera(
         "monedas": {k: round(v, 2) for k, v in sorted(monedas.items(), key=lambda x: -x[1])},
         "mezcla_de_divisas": mezcla,
         "tipos_usados": {
-            m: {"por_usd": round(t["por_usd"], 6), "fecha": t.get("fecha"), "serie": t.get("serie")}
+            m: {"por_usd": round(t["por_usd"], 6), "fecha": t.get("fecha"), "serie": t.get("serie"),
+                "fuente": de_donde(t)}
             for m, t in tipos.items()
             if m in monedas
         },
@@ -517,14 +529,13 @@ def _nota(
     if mezcla:
         partes.append(
             f"La cartera tiene {len(monedas)} {plural(len(monedas), 'divisa', 'divisas')} "
-            f"({', '.join(monedas)}) y todo se convierte a {base} antes de sumar. Antes se "
-            "sumaban sin convertir, que es un total creíble y equivocado."
+            f"({', '.join(monedas)}) y todo se convierte a {base} antes de sumar."
         )
     else:
         partes.append(f"Toda la cartera está en {base}: no hay nada que convertir.")
 
     viejos = [
-        f"{m} ({t['fecha']})"
+        f"{m} ({fmt_fecha(t['fecha'])})"
         for m, t in tipos.items()
         if m in monedas and not t.get("fresco") and t.get("fecha")
     ]

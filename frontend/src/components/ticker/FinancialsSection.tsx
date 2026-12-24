@@ -78,9 +78,35 @@ export function FinancialsSection({ symbol }: { symbol: string }) {
   )
 }
 
+const enumerar = (cosas: string[]) =>
+  cosas.length < 2 ? cosas.join('') : `${cosas.slice(0, -1).join(', ')} y ${cosas[cosas.length - 1]}`
+
+/** Una frase por cada juego de ratios sin lectura, con sus ejercicios y su causa.
+ *
+ *  Nombra solo los que el backend marca: decía «el “—” de ROE, ROIC o Deuda / Capital
+ *  no es un dato que falte» de una empresa con patrimonio negativo y sin deuda en el
+ *  filing, y ahí el ROIC sí falta: sin la deuda no hay capital invertido (24 dic). */
+function frasesSinLectura(ratios: Financials['ratios']): string[] {
+  const anosPorClaves = new Map<string, string[]>()
+  for (const r of ratios) {
+    const claves = Object.keys(r.sin_lectura ?? {}).sort().join(',')
+    if (claves) anosPorClaves.set(claves, [...(anosPorClaves.get(claves) ?? []), r.fiscal_year])
+  }
+  return [...anosPorClaves].map(([juntas, anos]) => {
+    const claves = juntas.split(',')
+    const causas = [
+      claves.some((c) => c !== 'roic') && 'el patrimonio neto',
+      claves.includes('roic') && 'el capital invertido',
+    ].filter((c): c is string => !!c)
+    return (
+      `En ${enumerar(anos)}, el “—” de ${enumerar(claves.map((c) => etiqueta(c)))} no es un dato que ` +
+      `falte: ${enumerar(causas)} no ${causas.length > 1 ? 'son positivos' : 'es positivo'} y el cociente no tiene lectura.`
+    )
+  })
+}
+
 function EstadosFinancieros({ data, symbol }: { data: Financials; symbol: string }) {
   const merged = data.ratios.map((r, i) => ({ ...data.periods[i], ...r }))
-
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4">
       <div className="mb-2 flex items-center justify-between">
@@ -106,6 +132,7 @@ function EstadosFinancieros({ data, symbol }: { data: Financials; symbol: string
           <b className="tabular-nums">{fmtPct(data.growth.fcf_cagr)}</b>
         </span>
       </div>
+      {data.nota_escala && <p className="mb-3 text-xs leading-relaxed text-slate-500">{data.nota_escala}</p>}
       {/* Sin `min-w-[640px]`: con tres columnas, a 390 px el rótulo se quedaba
           con todo el ancho y las cifras fuera de la vista, sin pista de que se
           pudiera desplazar (ítem 2.12). Ahora la tabla cabe si puede; si no, se
@@ -129,6 +156,7 @@ function EstadosFinancieros({ data, symbol }: { data: Financials; symbol: string
                 {merged.map((p) => (
                   <td
                     key={p.fiscal_year}
+                    title={p.sin_lectura?.[key]}
                     className="whitespace-nowrap px-2 py-1.5 text-right tabular-nums text-slate-800"
                   >
                     {fmtCell(p[key] as number | null | undefined, kind)}
@@ -143,6 +171,13 @@ function EstadosFinancieros({ data, symbol }: { data: Financials; symbol: string
         Fuente primaria: filings 10-K en SEC EDGAR. “—” = la empresa no reporta esa
         partida con etiquetas XBRL estándar.
       </p>
+      {/* Con patrimonio negativo el ROE y la deuda/capital cambian de signo (MCD salía
+          con −22,33) y se dejan sin cifra: no es que la empresa no los reporte. */}
+      {frasesSinLectura(data.ratios).map((frase) => (
+        <p key={frase} className="mt-1 text-xs text-slate-500">
+          {frase}
+        </p>
+      ))}
     </section>
   )
 }

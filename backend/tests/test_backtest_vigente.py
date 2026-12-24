@@ -424,7 +424,8 @@ def test_el_boton_de_senales_puntua_con_los_sectores_del_mercado(session_factory
     class Servicio:
         def get(self, data_type, **kw):
             return {"financials": {"periods": [{"fiscal_year": 2020}]}, "filings": {"filings": []},
-                    "price_history": {"bars": [{"ts": "2020-01-02", "close": 1.0}]}}[data_type]
+                    "price_history": {"bars": [{"ts": "2020-01-02", "close": 1.0}]},
+                    "splits": {"splits": []}}[data_type]
 
     def sesion():
         s = session_factory()

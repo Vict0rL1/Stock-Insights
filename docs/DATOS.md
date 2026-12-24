@@ -20,20 +20,68 @@ se llama Massive (no se usan).
 
 **Yahoo, con datos reales** (24 dic 2026). Es la fuente que más se usa y la que más
 sorpresas da. Lo que el proveedor (`providers/yfinance_provider.py`) ya tiene en cuenta:
-yfinance se traga los errores y contesta como si el símbolo no existiera, así que se le
-pide que los enseñe y se distingue «no existe» de «falló»; el cierre anterior sale de las
-barras diarias, no del precio fuera de horario; el P/S de quien cotiza en una moneda y
-publica en otra divide dos monedas, y falta; una clase de acción se escribe con guion
-(«BRK-B») aquí y en la SEC, y con punto en Finnhub y Twelve Data (`app/simbolos.py`); y
-el histórico viene reescrito con cada desdoblamiento, así que lo guardado antes y las
-cuentas de la SEC se llevan a la misma escala al leerlos (`app/desdoblamientos.py`).
 
-El calendario del panel de Mercado (`GET /api/market/calendar`) sirve los 120
+- yfinance se traga los errores y contesta como si el símbolo no existiera, así que se le
+  pide que los enseñe y se distingue «no existe» de «falló»;
+- el cierre anterior sale de las barras diarias, no del precio fuera de horario;
+- el P/S de quien cotiza en una moneda y publica en otra divide dos monedas, y falta;
+- una clase de acción se escribe con guion («BRK-B») aquí y en la SEC, y con punto en
+  Finnhub y Twelve Data (`app/simbolos.py`);
+- el histórico viene reescrito con cada desdoblamiento, así que lo guardado antes y las
+  cuentas de la SEC se llevan a la misma escala al leerlos (`app/desdoblamientos.py`);
+- en la misma columna que los desdoblamientos apunta las escisiones (8 de los 18 del
+  S&P 500 en el último año). Se reconocen porque el factor no es una proporción sencilla
+  (`es_desdoblamiento`): ahí cambia la escala del precio, no el número de acciones. Por eso
+  hay dos factores: `factor_desde` para un precio, un coste o un stop, y
+  `factor_de_acciones_desde` para las acciones que tienes y para el BPA que una empresa
+  publica;
+- el cierre ajustado resta también los dividendos de después: Verizon cerró a 56,96 el 1
+  mar 2019 y salía a 36,76. Cada barra trae los dos: `close`, el ajustado (velas,
+  rendimiento, volatilidad), y `close_sin_dividendos` (los múltiplos, y medir cómo salió
+  una decisión congelada);
+- de una empresa comprada o excluida sigue contestando con su último cruce, que no es el
+  precio de ahora: va como viejo y con `ya_no_cotiza` (el criterio, en
+  `docs/PORTFOLIO_RISK.md`);
+- de un fondo cuya composición no publica (GLD, BND) contesta una lista vacía: es una
+  respuesta, y se dice. No haber podido leerla es un fallo, y no se guarda.
+
+**La SEC, cómo se leen las cuentas** (`providers/edgar.py`; escrito sin poder contrastarlo
+con EDGAR, ver `TODO.md`). Se sirven hasta ocho ejercicios y doce trimestres:
+
+- **Cada cifra, la que se publicó primero y en el documento de su periodo.** Una
+  reexpresión posterior no la cambia, y un dato que solo aparece como comparativo en el
+  10-K de otro año no se usa: retrasaría la fecha en que se conoció el ejercicio.
+- **Una etiqueta XBRL por partida:** la primera de la lista que llega al último periodo.
+  Otra completa la historia solo si dan la misma cifra en todos los periodos que comparten;
+  si no, los años de antes del cambio quedan sin ese dato.
+- **El ejercicio se reconoce por su cierre menos diez días** (Johnson & Johnson cerró 2022
+  el 1 ene 2023 y 2023 el 31 dic) y se llama como lo llama la empresa en sus tres últimos
+  10-K (Home Depot: 2024, el que cerró el 2 feb 2025), igual que sus trimestres.
+- **Las acciones, las de la portada del propio 10-K**, no la primera del año natural, que es
+  la del anterior. Sin portada propia, la primera que llegue tras el cierre; nunca una de
+  antes.
+- **`LongTermDebt` incluye la parte que vence en un año**, que se suma aparte: se le resta,
+  y su linaje en `fuentes` lo dice (`derivado`, `restado`).
+
+`GET /api/stocks/{symbol}/financials` las sirve con el BPA y las acciones en la escala del
+precio, y lo dice solo cuando pasa: `periods[].desdoblamiento` en cada ejercicio ajustado, o
+`desdoblamientos_sin_comprobar` si Yahoo no contestó y van como se presentaron. Qué se hace
+con ellas (la escala, los ratios sin lectura, el crecimiento que no se puede medir) está en
+`docs/VALORACION.md`.
+
+**El calendario** del panel de Mercado (`GET /api/market/calendar`) sirve los 120
 resultados más próximos de los 14 días y `total`, cuántos hay antes de recortar
-(la pantalla enseña 40 y dice «40 de N, los más próximos»). Si el calendario no
-responde, `events` y `total` son `null` y `error` dice por qué, y la pantalla lo
+(la pantalla enseña 40 y dice «40 de N, los más próximos»). `tuyos` son los de tu cartera,
+buscados en todo el calendario y con el símbolo como lo tienes anotado; `sin_cubrir`, las
+tuyas de otra bolsa que no salen (SHOP.TO), de las que no se afirma que no presenten. Si el
+calendario no responde, los cuatro son `null` y `error` dice por qué, y la pantalla lo
 pinta como fallo, con «Reintentar»: con `events: []` un calendario caído se leía
 «Ninguna empresa anuncia resultados en los próximos 14 días» (revisión 13).
+
+**La curva de tipos y los datos macro** (`/api/market/yield-curve` y `/macro`) hacen lo
+mismo: `error` si no se leyó ninguna serie de FRED, y `aviso` si faltan algunas o si es la
+última copia guardada, con su antigüedad. Las series se piden desde el día 1 de un mes: con
+el día exacto la clave de la caché cambiaba a diario y la copia de ayer no se encontraba.
 
 ## Cómo se minimiza el gasto de API
 
@@ -41,13 +89,14 @@ El coste es una restricción de diseño, no una optimización posterior:
 
 | Palanca | Detalle |
 |---|---|
-| **EDGAR primero** | Una descarga de `companyfacts` (gratis, caché 24 h) alimenta ratios, crecimiento, DCF, Altman Z y Piotroski F. **También la puntuación diaria**: los múltiplos salen del último ejercicio publicado más el precio que la descarga de momentum ya trajo, así que puntuar las 502 del índice cuesta **cero llamadas de Finnhub**. Antes iban ahí y su tier de 60/min se agotaba en los primeros 60 símbolos, dejando el resto sin puntuar y secando la cuota que necesitan noticias y calendario. |
-| **TTL por tipo de dato** | Cotización 1 min · histórico 6 h (el largo, 7 días) · fundamentales/filings 24 h · calendario 12 h · **pares 7 días · composición de ETFs 7 días**. Una cotización que fallan todas las fuentes (sin copia que rescatar) también se recuerda 1 min (`cache.RECORDAR_FALLO`): con las fuentes caídas, los reintentos (tres por fuente, 3 s de espera por fuente) se pagan una vez por minuto, no en cada petición. |
+| **EDGAR primero** | Una descarga de `companyfacts` (gratis, caché 24 h) alimenta ratios, crecimiento, DCF, Altman Z y Piotroski F. **También la puntuación diaria**: los múltiplos salen del último ejercicio publicado más el precio que la descarga de momentum ya trajo, así que puntuar las 502 del índice cuesta **cero llamadas de Finnhub**. Antes iban ahí y su tier de 60/min se agotaba en los primeros 60 símbolos, dejando el resto sin puntuar y secando la cuota que necesitan noticias y calendario. Los desdoblamientos con que se ajustan esas cuentas vienen en la descarga masiva; quien mira una sola empresa (la ficha, Valoración, el diario de decisiones) los pide aparte, una vez al día. |
+| **TTL por tipo de dato** | Cotización 1 min · histórico 6 h (el largo, 7 días) · fundamentales/filings 24 h · desdoblamientos 24 h · calendario 12 h · cadena de opciones 1 h (sin horquillas no se guarda: `docs/OPCIONES.md`) · **pares 7 días · composición de ETFs 7 días**. La copia de los desdoblamientos deja además de valer cuando abre Nueva York (9:30 ET, `cache.CADUCA_AL_ABRIR`): la de ayer no trae el de hoy. Si no se consigue otra, se sirve marcada como vieja. |
+| **Un fallo se recuerda** | El de una cotización, 1 min; el de los desdoblamientos, 15 (`cache.RECORDAR_FALLO`), haya o no una copia vieja que servir: con las fuentes caídas, los reintentos (tres por fuente, 3 s de espera por fuente) se pagan una vez, no en cada petición. Y quien pide muchos datos seguidos deja de insistir a una fuente que no contesta: tras tres fallos de EDGAR al puntuar un mercado (`app/cuentas_edgar.py`) o dos de FRED en el panel de Mercado (`cache.Pasada`), sigue con las copias guardadas y dice lo que no tiene copia (en el Multifactor, esas empresas quedan fuera del ranking: `docs/MOTOR.md`). |
 | **Carga perezosa en la UI** | La vista de ticker solo pide datos de la pestaña abierta; el resto no gasta nada hasta que la abres. |
 | **LLM bajo demanda** | La interpretación de una noticia solo se genera con botón explícito, con `max_tokens` acotado, y se guarda con hash del prompt: repetirla no vuelve a llamar al API. |
 | **Screener acotado** | Evalúa el universo que le das (máx. 25 tickers) con fundamentales cacheados, en vez de fingir un barrido de mercado imposible con tiers gratuitos. |
 | **Rate limiter multiventana** | Modela límites simultáneos (Twelve Data: 8/min *y* 800/día) y salta un proveedor sin cuota antes de gastar la llamada. |
-| **Bloqueo por resultados** | Una sola llamada al calendario, cacheada 12 h, cubre el mercado entero: aplicar el filtro a 500 empresas cuesta lo mismo que a una. Entrar dos días antes de una presentación convierte una apuesta de factores en cara o cruz, así que la compra se **aplaza**, no se descarta. |
+| **Bloqueo por resultados** | Una sola llamada al calendario, cacheada 12 h, cubre el mercado entero: aplicar el filtro a 500 empresas cuesta lo mismo que a una. Entrar dos días antes de una presentación convierte una apuesta de factores en cara o cruz, así que la compra se **aplaza**, no se descarta. Si el calendario no se pudo consultar (Finnhub caído o sin clave), no se aplaza: la regla queda sin comprobar y la compra lo advierte. |
 | **Cuota para quien mira** | Puntuar el mercado deja libre una de cada cuatro llamadas de cada fuente (`router.trabajo_de_fondo`): si no, abrir una ficha mientras tanto daba error en todo durante un minuto. |
 | **Una descarga, no dos** | Dos pantallas que piden a la vez el mismo dato esperan a la misma descarga (`MarketDataService`), en vez de pagarla dos veces y chocar al guardarla. |
 | **Contador visible** | Cada API muestra sus llamadas restantes en la barra lateral. |
@@ -87,7 +136,11 @@ endpoint HTTP → MarketDataService → CacheStore (SQLite, TTL por tipo de dato
 - **Las API keys nunca llegan al navegador:** el frontend habla solo con el
   backend local (proxy `/api` en Vite).
 - **El precio ancla se captura al crear el escenario**, no al evaluarlo: sin
-  ese ancla el registro de aciertos no podría existir.
+  ese ancla el registro de aciertos no podría existir. Tras un desdoblamiento, el
+  ancla y los valores estimados se llevan a la escala de hoy y se dice
+  (`aviso_escala`), igual que si no se pudo comprobar o solo se sabe hasta una
+  fecha. Un escenario cuyo precio no se ha movido desde que se guardó no es un
+  fallo: no entra en la tasa de aciertos ni en el error mediano.
 
 ## Divisas: sumar dólares con euros es la peor clase de error
 

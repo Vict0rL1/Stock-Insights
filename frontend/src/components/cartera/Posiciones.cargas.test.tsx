@@ -75,6 +75,14 @@ const alerta = () => within(screen.getByRole('form', { name: 'Crear una alerta d
 const fila = (simbolo: string) =>
   screen.getAllByRole('row').find((r) => r.querySelector('a')?.textContent?.includes(simbolo))
 
+/** Anota la venta de KO, el lote entero, en su formulario (era un `window.prompt`). */
+function vender(precio: string) {
+  fireEvent.click(within(fila('KO')!).getByRole('button', { name: 'Anotar venta' }))
+  const venta = within(screen.getByRole('form', { name: 'Anotar la venta de KO' }))
+  fireEvent.change(venta.getByLabelText('Precio de venta por acción'), { target: { value: precio } })
+  fireEvent.click(venta.getByRole('button', { name: 'Guardar la venta' }))
+}
+
 afterEach(() => vi.unstubAllGlobals())
 
 describe('alertas (ítem 2.1)', () => {
@@ -278,6 +286,20 @@ describe('estado del precio de cada fila (ítem 2.1)', () => {
   })
 })
 
+describe('una posición que ya no cotiza (KVUE, 24 dic)', () => {
+  it('no dice que fallaran las fuentes: en la fila y sobre los totales', async () => {
+    const aviso = 'Su último precio es del 30 oct 2026: no ha vuelto a cotizar desde entonces.'
+    servir(con((_, cartera) => {
+      Object.assign(cartera.positions[0], { precio_estado: 'viejo', precio_antiguedad_segundos: 55 * 86400, precio_ya_no_cotiza: aviso })
+      Object.assign(cartera.summary, { precios_viejos: [], ya_no_cotizan: ['KO'] })
+    }))
+    const { container } = pintar()
+    expect(await screen.findByTitle(aviso)).toHaveTextContent('ya no cotiza')
+    expect(container.textContent).toMatch(/KO: no ha vuelto\s+a cotizar/)
+    expect(container.innerHTML).not.toMatch(/[Tt]odas las fuentes\s+fallaron/)
+  })
+})
+
 /** Como `servir`, pero distingue el método y deja colgadas las rutas marcadas:
  *  sirve para ver la pantalla A MITAD de una recarga. */
 function servirConMetodo(rutas: Record<string, { status: number; json: unknown } | 'pendiente'>) {
@@ -383,11 +405,10 @@ describe('acciones rechazadas (ítem 2.1: fallaban en silencio)', () => {
       ...base,
       'POST /api/portfolio/positions/1/close': { status: 409, json: { detail: 'la posición ya está cerrada' } },
     })
-    vi.spyOn(window, 'prompt').mockReturnValue('60')
     pintar()
     await screen.findByText('Invertido')
-    fireEvent.click(within(fila('KO')!).getByRole('button', { name: 'Anotar venta' }))
-    expect(await screen.findByText('KO: la posición ya está cerrada')).toBeInTheDocument()
+    vender('60')
+    expect(await screen.findByText('la posición ya está cerrada')).toBeInTheDocument()
   })
 
   it('quitar de la lista de seguimiento rechazado dice su motivo', async () => {
@@ -408,6 +429,7 @@ describe('acciones rechazadas (ítem 2.1: fallaban en silencio)', () => {
       'POST /api/portfolio/alerts': { status: 422, json: { detail: 'el precio tiene que ser positivo' } },
       'DELETE /api/portfolio/alerts/7': { status: 409, json: { detail: 'no se pudo borrar la alerta' } },
     })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
     pintar()
     fireEvent.click(await screen.findByRole('button', { name: 'Borrar' }))
     expect(await screen.findByText('no se pudo borrar la alerta')).toBeInTheDocument()
@@ -459,10 +481,9 @@ describe('cifras escritas a mano (tercera pasada de la revisión del 2.1)', () =
 
   it('una venta a «1.250,00» se registra a 1250', async () => {
     const cuerpos = conCuerpos({ ...base, 'POST /api/portfolio/positions/1/close': { status: 200, json: { id: 1, realized_pnl: 1 } } })
-    vi.spyOn(window, 'prompt').mockReturnValue('1.250,00')
     pintar()
     await screen.findByText('Invertido')
-    fireEvent.click(within(fila('KO')!).getByRole('button', { name: 'Anotar venta' }))
+    vender('1.250,00')
     await waitFor(() => expect(cuerpos).toHaveLength(1))
     expect(cuerpos[0].cuerpo).toEqual({ exit_price: 1250 })
   })
@@ -495,7 +516,7 @@ describe('la tabla de posiciones (revisión 14)', () => {
     }))
     pintar()
     const tabla = await screen.findByRole('table')
-    const pesos = within(tabla).getAllByRole('row').slice(1).map((f) => f.querySelectorAll('td')[9].textContent)
+    const pesos = within(tabla).getAllByRole('row').slice(1).map((f) => f.querySelector('[title^="Lo que pesa"]')!.textContent)
     // Decía «100,0 %» en las dos filas.
     expect(pesos).toEqual(['75,0 %', '25,0 %'])
   })

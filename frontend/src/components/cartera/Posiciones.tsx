@@ -4,13 +4,14 @@ import { CompanyLogo } from '../CompanyLogo'
 import { BloqueDatos } from '../EstadoDato'
 import { carteraEnGanancia, CurvaDeCartera, Sparkline } from '../Sparkline'
 import { MarcoTabla } from '../MarcoTabla'
-import { api } from '../../api/client'
-import type { DivisasDeCartera, HistorialDeCartera, Portfolio, PortfolioPosition } from '../../api/types'
+import { api, ApiError, POSICION_DUPLICADA } from '../../api/client'
+import type { ClosedPosition, DivisasDeCartera, HistorialDeCartera, Portfolio, PortfolioPosition, PosicionNueva } from '../../api/types'
 import { etiqueta, nombreDeSector } from '../../lib/etiquetas'
 import { decimalesPrecio, fmtAntiguedad, fmtDinero, fmtFecha, fmtNum, fmtPct, fmtPrecio, plural, signoLeido } from '../../lib/formato'
-import { leerNumero, textoDeCampo } from '../../lib/entrada'
-import { useDato, type CargaConReintento } from '../../lib/useDato'
+import { diaSiNoEsHoy, hoyEnCampo, leerNumero, textoDeCampo } from '../../lib/entrada'
+import { mensajeDeError, useDato, type CargaConReintento } from '../../lib/useDato'
 import { AlertasDePrecio } from './AlertasDePrecio'
+import { acciones, AnotarVenta } from './AnotarVenta'
 import { estadoDelStop } from './atencion'
 import { EfectivoPanel } from './RiesgoYOportunidad'
 import { tonoLeido } from './tono'
@@ -54,7 +55,7 @@ function DivisasPanel({ d }: { d: DivisasDeCartera }) {
             <li key={m} className="tabular-nums">
               1 {d.base} = {fmtNum(t.por_usd, 4)} {m}
               <span className="ml-2 text-sky-700">
-                ({t.serie}{t.fecha ? ` · ${fmtFecha(t.fecha)}` : ''})
+                ({t.fuente}{t.fecha ? ` · ${fmtFecha(t.fecha)}` : ''})
               </span>
             </li>
           ))}
@@ -257,9 +258,9 @@ function EstadoDelPrecio({ p }: { p: PortfolioPosition }) {
     return (
       <span
         className="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800"
-        title="Todas las fuentes fallaron: es la última copia guardada."
+        title={p.precio_ya_no_cotiza ?? 'Todas las fuentes fallaron: es la última copia guardada.'}
       >
-        viejo · {s == null ? 'antigüedad desconocida' : fmtAntiguedad(new Date(Date.now() - s * 1000))}
+        {p.precio_ya_no_cotiza ? 'ya no cotiza' : 'viejo'} · {s == null ? 'antigüedad desconocida' : fmtAntiguedad(new Date(Date.now() - s * 1000))}
       </span>
     )
   }
@@ -320,7 +321,8 @@ function EstadoDelStop({ p, moneda }: { p: PortfolioPosition; moneda: string | n
         </span>
       )}
       {e.estado === 'perforado' && (
-        <span className="ml-1 rounded bg-red-100 px-1 text-[10px] font-medium text-red-800">
+        // En su línea: al lado ensanchaba la columna y dejaba «Anotar venta» fuera.
+        <span className="block w-fit rounded bg-red-100 px-1 text-[10px] font-medium text-red-800">
           {etiqueta('perforado')}
         </span>
       )}
@@ -356,6 +358,8 @@ function Seccion({ titulo, subtitulo, children }: { titulo: string; subtitulo?: 
   )
 }
 
+const COMPRA_VACIA = { symbol: '', quantity: '', cost: '', fecha: '' }
+
 /** La pestaña Posiciones de Mi cartera: lo que tienes, con su límite de
  *  pérdida, lo que ya vendiste, el efectivo y las alertas de precio. Era la
  *  pestaña «Portafolio» del Portafolio; el riesgo abierto, el estrés, la
@@ -377,21 +381,44 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
     cartera.refrescar()
     historial.refrescar()
   }
-  const [form, setForm] = useState({ symbol: '', quantity: '', cost: '' })
+  const [form, setForm] = useState(COMPRA_VACIA)
   const [error, setError] = useState<string | null>(null)
-  // El rechazo de «Fijar stop» o «Anotar venta», con su símbolo y junto a la
-  // tabla: con un solo `error`, «No se puede bajar un stop ya fijado» salía bajo
-  // «Anotar una compra», debajo de toda la tabla, y se leía como un fallo de la
-  // compra (revisión 14).
+  // Con el histórico sin descargar, anotar una compra tarda, y nada lo decía: el
+  // segundo clic guardaba otro lote igual y el valor, el peso y el riesgo salían
+  // al doble (24 dic).
+  const [guardando, setGuardando] = useState(false)
+  // La compra que el servidor no guardó por ser igual a otra recién anotada, tal
+  // como se envió. El mensaje pedía «repite con `confirmar_duplicado: true`» y en
+  // la pantalla no había dónde (24 dic).
+  const [duplicada, setDuplicada] = useState<PosicionNueva | null>(null)
+  // El lote cuya venta se está anotando, y lo que se dice al guardarla.
+  const [vendiendo, setVendiendo] = useState<PortfolioPosition | null>(null)
+  const [hecho, setHecho] = useState<{ texto: string; aviso: string | null } | null>(null)
+  // El rechazo de «Fijar stop» o «Borrar», con su símbolo y junto a la tabla (el de
+  // una cerrada, junto a su lista): con un solo `error`, «No se puede bajar un stop
+  // ya fijado» salía bajo «Anotar una compra», debajo de toda la tabla, y se leía
+  // como un fallo de la compra (revisión 14).
   const [errorDeFila, setErrorDeFila] = useState<string | null>(null)
+  const [errorDeCerrada, setErrorDeCerrada] = useState<string | null>(null)
   // Abierta sin histórico que medir: su stop es el punto medio de la clase; la
   // respuesta lo decía y nadie lo leía (revisión 9). Desde el 30 nov es
-  // provisional: no queda fijado y se recalcula cuando haya histórico.
-  const [avisoStop, setAvisoStop] = useState<string | null>(null)
+  // provisional: no queda fijado y se recalcula cuando haya histórico. Y si lo
+  // tecleado estaba en la escala de antes de un desdoblamiento, en qué quedó.
+  const [avisosDeCompra, setAvisosDeCompra] = useState<string[]>([])
+
+  const cambiarCompra = (cambio: Partial<typeof COMPRA_VACIA>) => {
+    setForm({ ...form, ...cambio })
+    // Lo rechazado ya no es lo que se ve: no se confirma otra compra a ciegas.
+    if (duplicada) {
+      setDuplicada(null)
+      setError(null)
+    }
+  }
 
   const addPosition = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
+    setDuplicada(null)
     const quantity = leerNumero(form.quantity)
     const cost = leerNumero(form.cost)
     if (quantity === null || cost === null) {
@@ -402,22 +429,33 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
       )
       return
     }
-    setAvisoStop(null)
+    const opened_at = diaSiNoEsHoy(form.fecha)
+    await anotar({ symbol: form.symbol.trim().toUpperCase(), quantity, cost_basis: cost, ...(opened_at ? { opened_at } : {}) })
+  }
+
+  const anotar = async (compra: PosicionNueva) => {
+    if (guardando) return
+    setGuardando(true)
+    setError(null)
+    setAvisosDeCompra([])
     try {
-      const creada = await api.addPosition({
-        symbol: form.symbol.trim().toUpperCase(),
-        quantity,
-        cost_basis: cost,
-      })
-      if (creada.stop_provisional) {
-        setAvisoStop(
-          `${creada.symbol}: no había histórico para medir su volatilidad, así que su límite de pérdida (stop) es provisional: el punto medio de su clase, no uno medido. No queda fijado: se recalcula cuando haya histórico, y puedes fijarlo tú en su fila («Fijar stop»).`,
-        )
-      }
-      setForm({ symbol: '', quantity: '', cost: '' })
+      const creada = await api.addPosition(compra)
+      setAvisosDeCompra([
+        ...(creada.aviso_desdoblamiento ? [creada.aviso_desdoblamiento] : []),
+        ...(creada.stop_provisional
+          ? [
+              `${creada.symbol}: no había histórico para medir su volatilidad, así que su límite de pérdida (stop) es provisional: el punto medio de su clase, no uno medido. No queda fijado: se recalcula cuando haya histórico, y puedes fijarlo tú en su fila («Fijar stop»).`,
+            ]
+          : []),
+      ])
+      setDuplicada(null)
+      setForm(COMPRA_VACIA)
       load()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Error')
+      setError(mensajeDeError(err))
+      setDuplicada(err instanceof ApiError && err.codigo === POSICION_DUPLICADA ? compra : null)
+    } finally {
+      setGuardando(false)
     }
   }
 
@@ -425,7 +463,11 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
   // se recalcula con la volatilidad de hoy y en una caída se aleja solo. Fijarlo
   // lo congela. El servidor rechaza BAJAR un stop ya fijado, y el motivo sale
   // en el mensaje de error.
-  const fijarStop = async (id: number, symbol: string, sugerido: number | null | undefined) => {
+  const fijarStop = async (
+    { id, symbol, price, precio_estado }: PortfolioPosition,
+    sugerido: number | null | undefined,
+    moneda: string | null,
+  ) => {
     setErrorDeFila(null)
     // Propuesto como lo escribe la app («50,25», no «50.25»), con los decimales
     // de su precio: `leerNumero` lee las dos, pero la columna de al lado dice 50,25.
@@ -439,6 +481,23 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
       setErrorDeFila(`${symbol}: «${raw}» no es un precio de stop: ${EJEMPLO}.`)
       return
     }
+    // «736» por «73,6» con la acción a 93,59 se mandaba sin más, la fila pasaba a
+    // «perforado» y ya no se podía corregir: un stop fijado no se baja (24 dic). Se
+    // pregunta por la cifra, sin prometer que se fijará: con una cotización que vale el
+    // servidor lo rechaza y dice por qué; con una vieja no, y esta pregunta es lo único
+    // que queda. Se hace siempre, porque el precio de la fila es el de cuando se cargó.
+    // Sin precio con que comparar se manda: fijar un stop no depende de un dato.
+    if (
+      price !== null &&
+      stop >= price &&
+      !window.confirm(
+        `Has escrito ${fmtPrecio(stop, moneda)} como límite de pérdida (stop) de ${symbol}, y su último precio` +
+          `${precio_estado === 'viejo' ? ', que es viejo,' : ''} es ${fmtPrecio(price, moneda)}. Un stop va por debajo del precio: ` +
+          'así saldría perforado desde el primer momento, y una vez fijado no se puede bajar. ¿Es la cifra que querías?',
+      )
+    ) {
+      return
+    }
     try {
       await api.fijarStop(id, stop)
       load()
@@ -447,21 +506,27 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
     }
   }
 
-  const close = async (id: number, symbol: string) => {
-    setErrorDeFila(null)
-    const raw = window.prompt('Precio de venta por acción:')
-    if (!raw) return
-    const price = leerNumero(raw)
-    if (price === null) {
-      setErrorDeFila(`${symbol}: «${raw}» no es un precio de venta: ${EJEMPLO}.`)
-      return
-    }
-    // Sin capturar, un cierre rechazado no decía nada (ítem 2.1).
+  // Un lote anotado por error no tenía salida en la pantalla: «Anotar venta» lo
+  // cerraba con una ganancia que nunca existió, y se quedaba para siempre en
+  // «Realizado» y en el recorrido (24 dic).
+  const borrar = async (p: PortfolioPosition | ClosedPosition, moneda: string | null) => {
+    const lote = `${p.symbol}, ${acciones(p.quantity)} a ${fmtPrecio(p.cost_basis, moneda)}`
+    const pregunta =
+      'closed_at' in p
+        ? `¿Borrar ${lote}, venta del ${fmtFecha(p.closed_at)}? El lote desaparece del realizado y del recorrido. Si solo está mal la venta, vuelve a anotar después la compra.`
+        : `¿Borrar ${lote}? El lote desaparece como si no se hubiera anotado. Si lo vendiste, usa «Anotar venta».`
+    if (!window.confirm(pregunta)) return
+    const decirFallo = 'closed_at' in p ? setErrorDeCerrada : setErrorDeFila
+    decirFallo(null)
+    setHecho(null)
     try {
-      await api.closePosition(id, price)
+      await api.deletePosition(p.id)
+      if (vendiendo?.id === p.id) setVendiendo(null)
       load()
     } catch (err) {
-      setErrorDeFila(`${symbol}: ${err instanceof Error ? err.message : 'Error'}`)
+      // Un 404 es que ya no existía (otro clic, otra pestaña): no es un fallo.
+      if (err instanceof ApiError && err.status === 404) load()
+      else decirFallo(`${p.symbol}: ${mensajeDeError(err)}`)
     }
   }
 
@@ -549,6 +614,15 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
                   </p>
                 )}
 
+                {(data.summary.ya_no_cotizan?.length ?? 0) > 0 && (
+                  <p className="rounded-lg border border-amber-100 bg-amber-50 p-2 text-xs text-amber-800">
+                    {data.summary.ya_no_cotizan!.join(', ')}: no {plural(data.summary.ya_no_cotizan!.length, 'ha', 'han')} vuelto
+                    a cotizar (por una compra, una exclusión de la bolsa o una suspensión). El valor, el P&L y el riesgo de
+                    arriba cuentan con su último precio: mira en tu broker qué ha sido de tus acciones y anota la venta si
+                    te las han pagado.
+                  </p>
+                )}
+
                 {data.summary.priced_positions < data.summary.total_positions && (
                   <p className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800">
                     {data.summary.total_positions - data.summary.priced_positions}{' '}
@@ -577,11 +651,10 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
                             <tr className="border-b border-slate-200 text-left text-xs text-slate-400">
                               {/* «1 año» y no una cabecera vacía: `key={h}` haría colisión
                                   con la columna en blanco del final, y además dice qué
-                                  periodo dibuja la línea. Sin partir: «Límite de pérdida
-                                  (stop)» en tres líneas es texto palabra a palabra. */}
-                              {['Ticker', '1 año', 'Sector', 'Acciones', 'Precio de compra', 'Precio', 'Límite de pérdida (stop)',
-                                'Valor', 'No realizado', 'Peso', ''].map((h) => (
-                                <th key={h} className="whitespace-nowrap px-2 py-1 font-normal">
+                                  periodo dibuja la línea. */}
+                              {['Ticker', '1 año', 'Acciones', 'Precio de compra', 'Precio', 'Límite de pérdida (stop)',
+                                'Valor y peso', 'No realizado', ''].map((h) => (
+                                <th key={h} className={`px-2 py-1 align-bottom font-normal ${h.startsWith('Límite') ? '' : 'whitespace-nowrap'}`}>
                                   {h}
                                 </th>
                               ))}
@@ -623,11 +696,29 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
                                         </span>
                                       )}
                                     </Link>
+                                    {/* Debajo del símbolo y no en su columna: con ella, «Anotar
+                                        venta» quedaba cortado hasta con 1.440 px. */}
+                                    <span className="mt-0.5 block text-[11px] text-slate-500">{nombreDeSector(p.sector)}</span>
+                                    {p.desdoblamiento && (
+                                      <span
+                                        className="mt-0.5 inline-block rounded bg-slate-100 px-1 text-[10px] text-slate-600"
+                                        title="Las acciones, el precio de compra y el límite de pérdida de esta fila están en la escala de hoy."
+                                      >
+                                        {p.desdoblamiento}
+                                      </span>
+                                    )}
+                                    {p.desdoblamientos_sin_comprobar && (
+                                      <span
+                                        className="mt-0.5 inline-block rounded bg-amber-100 px-1 text-[10px] text-amber-800"
+                                        title="No se ha podido comprobar si se ha desdoblado desde que la anotaste: las acciones, el precio de compra y el límite podrían no ir en la escala del precio."
+                                      >
+                                        ¿desdoblada? sin comprobar
+                                      </span>
+                                    )}
                                   </td>
                                   <td className="px-2 py-1.5">
-                                    <Sparkline valores={p.spark} width={64} height={20} />
+                                    <Sparkline valores={p.spark} width={52} height={20} />
                                   </td>
-                                  <td className="px-2 py-1.5 text-xs text-slate-500">{nombreDeSector(p.sector)}</td>
                                   <td className="px-2 py-1.5 tabular-nums">{/* Con sus decimales: 0,05 bitcoins se leían «0» y 1,5 acciones, «2». */}
                                     {fmtNum(p.quantity, 8, { ceros: false })}
                                   </td>
@@ -641,19 +732,19 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
                                   </td>
                                   <td className="px-2 py-1.5 tabular-nums">
                                     {fmtDinero(p.market_value, monedaDe(p.currency))}
+                                    <span className="block text-xs text-slate-500" title="Lo que pesa este lote en tu cartera">
+                                      {fmtPct(peso)}
+                                    </span>
                                   </td>
                                   <td className="px-2 py-1.5">
                                     <Pnl value={p.unrealized_pnl} pct={p.unrealized_pct} moneda={monedaDe(p.currency)} />
                                   </td>
-                                  <td className="px-2 py-1.5 tabular-nums text-slate-600">
-                                    {fmtPct(peso)}
-                                  </td>
-                                  <td className="whitespace-nowrap px-2 py-1.5 text-right">
+                                  <td className="py-1.5 pl-1 pr-2 text-right">
                                     {p.stop_fijado_al_abrir === false && (
                                       <button
                                         // Sin proponer un stop que no se midió: con un Enter se
                                         // congelaba el supuesto (revisión 9).
-                                        onClick={() => fijarStop(p.id, p.symbol, p.stop_por_clase ? null : p.stop)}
+                                        onClick={() => fijarStop(p, p.stop_por_clase ? null : p.stop, monedaDe(p.currency))}
                                         title={
                                           p.stop_por_clase
                                             ? `Su stop ${p.stop_provisional ? 'es provisional: ' : ''}se recalcula y ahora mismo no hay histórico para medir la volatilidad: es el punto medio de su clase, no uno medido. Mejor fijarlo con el histórico a mano.`
@@ -667,10 +758,22 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
                                     {/* «Cerrar» se leía como cerrar una ventana: lo que hace
                                         es anotar que vendiste. */}
                                     <button
-                                      onClick={() => close(p.id, p.symbol)}
+                                      onClick={() => {
+                                        setErrorDeFila(null)
+                                        setHecho(null)
+                                        setVendiendo(p)
+                                      }}
                                       className="text-xs text-slate-500 hover:text-slate-800"
                                     >
                                       Anotar venta
+                                    </button>
+                                    <button
+                                      onClick={() => borrar(p, monedaDe(p.currency))}
+                                      aria-label="Borrar (anotada por error)"
+                                      title="Borrar, si la anotaste por error. Si has vendido, usa «Anotar venta»."
+                                      className="mt-1 block w-full text-right text-[10px] text-slate-400 hover:text-red-600"
+                                    >
+                                      Borrar
                                     </button>
                                   </td>
                                 </tr>
@@ -698,35 +801,94 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
         </BloqueDatos>
       )}
 
+      {/* Fuera de `BloqueDatos`, que remonta su contenido al refrescar: lo escrito
+          a medias no se pierde si la cartera se actualiza mientras. */}
+      {vendiendo && (
+        <AnotarVenta
+          key={vendiendo.id}
+          lote={vendiendo}
+          moneda={monedaDe(vendiendo.currency)}
+          alAnotar={(texto, aviso) => {
+            // Solo el suyo: mientras se guardaba se pudo abrir el de otro lote.
+            setVendiendo((v) => (v?.id === vendiendo.id ? null : v))
+            setHecho({ texto, aviso })
+            load()
+          }}
+          alCancelar={() => setVendiendo(null)}
+        />
+      )}
+      {hecho && (
+        <div role="status" className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700">
+          <p>{hecho.texto}</p>
+          {hecho.aviso && <p className="mt-1 text-amber-800">{hecho.aviso}</p>}
+        </div>
+      )}
+
       <Seccion
         titulo="Anotar una compra"
-        subtitulo="Ticker, número de acciones y precio pagado por cada una. La app le pone su límite de pérdida (stop) al anotarla."
+        subtitulo="Ticker, número de acciones, precio pagado por cada una y, si no fue hoy, qué día. La app le pone su límite de pérdida (stop) con la volatilidad de ese día."
       >
         <form aria-label="Anotar una compra" onSubmit={addPosition} className="flex flex-wrap items-end gap-2">
-          <input
-            className={`${inputCls} w-36`}
-            placeholder="Ticker (p. ej. KO)"
-            value={form.symbol}
-            onChange={(e) => setForm({ ...form, symbol: e.target.value })}
-          />
-          <input
-            className={`${inputCls} w-32`}
-            placeholder="Nº de acciones"
-            value={form.quantity}
-            onChange={(e) => setForm({ ...form, quantity: e.target.value })}
-          />
-          <input
-            className={`${inputCls} w-64`}
-            placeholder="Precio de compra por acción"
-            value={form.cost}
-            onChange={(e) => setForm({ ...form, cost: e.target.value })}
-          />
-          <button className="rounded-lg bg-slate-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-slate-700">
-            Anotar compra
-          </button>
+          {/* Fijo mientras se guarda: si el servidor la rechaza por repetida, lo que se
+              confirma tiene que ser lo que se ve. Y al vaciarlo no se pierde nada
+              escrito entretanto. */}
+          <fieldset disabled={guardando} className="contents">
+            <input
+              className={`${inputCls} w-36`}
+              placeholder="Ticker (p. ej. KO)"
+              value={form.symbol}
+              onChange={(e) => cambiarCompra({ symbol: e.target.value })}
+            />
+            <input
+              className={`${inputCls} w-32`}
+              placeholder="Nº de acciones"
+              value={form.quantity}
+              onChange={(e) => cambiarCompra({ quantity: e.target.value })}
+            />
+            <input
+              className={`${inputCls} w-64`}
+              placeholder="Precio de compra por acción"
+              value={form.cost}
+              onChange={(e) => cambiarCompra({ cost: e.target.value })}
+            />
+            {/* Sin ella, una compra de marzo quedaba fechada hoy: el P&L en otra
+                divisa cambiaba de signo, porque se convertía con el tipo de hoy, y
+                un stop ya perforado salía «sin comprobar» (24 dic). */}
+            <label className="flex flex-col gap-0.5 text-xs text-slate-500">
+              Fecha de compra (vacío = hoy)
+              <input
+                type="date"
+                className={`${inputCls} w-44 text-slate-900`}
+                // Tecleando «26», el campo entrega el año 0026 y lo da por bueno: el
+                // recorrido empezaba con el primer dato que hubiera y el stop quedaba
+                // sin medir (24 dic).
+                min="1970-01-01"
+                max={hoyEnCampo()}
+                value={form.fecha}
+                onChange={(e) => cambiarCompra({ fecha: e.target.value })}
+              />
+            </label>
+            <button className="rounded-lg bg-slate-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50">
+              {guardando ? 'Anotando…' : 'Anotar compra'}
+            </button>
+          </fieldset>
         </form>
         {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
-        {avisoStop && <p className="mt-2 text-sm text-amber-800">{avisoStop}</p>}
+        {duplicada && (
+          <button
+            type="button"
+            disabled={guardando}
+            onClick={() => void anotar({ ...duplicada, confirmar_duplicado: true })}
+            className="mt-2 rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            Anotarla igualmente
+          </button>
+        )}
+        {avisosDeCompra.map((aviso) => (
+          <p key={aviso} role="status" className="mt-2 text-sm text-amber-800">
+            {aviso}
+          </p>
+        ))}
       </Seccion>
 
       <HistorialPanel historial={historial} conCodigo={conCodigo} />
@@ -735,13 +897,18 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
         <BloqueDatos carga={cartera} que="las posiciones cerradas">
           {(data) => (
             <Seccion titulo="Posiciones cerradas" subtitulo="Lo que ya vendiste y lo que ganaste o perdiste con ello.">
+              {errorDeCerrada && (
+                <p role="alert" className="mb-2 text-sm text-red-600">
+                  {errorDeCerrada}
+                </p>
+              )}
               <ul className="space-y-1 text-sm">
                 {data.closed_positions.map((p) => (
-                  <li key={p.id} className="flex justify-between border-b border-slate-100 py-1">
+                  <li key={p.id} className="flex flex-wrap justify-between gap-x-3 border-b border-slate-100 py-1">
                     <span className="text-slate-700">
                       {p.symbol}
                       <span className="ml-2 text-xs text-slate-400">
-                        {fmtFecha(p.closed_at)}
+                        {acciones(p.quantity)} · {fmtFecha(p.closed_at)}
                       </span>
                     </span>
                     {/* En la moneda de la posición, con su código si hay más de
@@ -756,6 +923,13 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
                           sin convertir
                         </span>
                       )}
+                      {/* Aquí es donde se queda la ganancia falsa de una venta que no fue. */}
+                      <button
+                        onClick={() => borrar(p, monedaDe(p.currency))}
+                        className="ml-3 text-[10px] text-slate-400 hover:text-red-600"
+                      >
+                        Borrar (anotada por error)
+                      </button>
                     </span>
                   </li>
                 ))}

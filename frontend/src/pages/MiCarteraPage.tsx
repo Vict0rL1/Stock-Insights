@@ -2,11 +2,12 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type { Portfolio, RepasoDeCartera, VigilanciaResponse } from '../api/types'
 import { AvisoDeAccion } from '../components/AvisoDeAccion'
-import { ErrorDeCarga } from '../components/EstadoDato'
+import { ErrorDeCarga, VolverAComprobar } from '../components/EstadoDato'
 import { alcanceDeLaRegla, atencionDeCartera, deLaLista } from '../components/cartera/atencion'
 import { Posiciones } from '../components/cartera/Posiciones'
 import { Riesgo } from '../components/cartera/Riesgo'
 import { TesisYVigilancia } from '../components/cartera/TesisYVigilancia'
+import { REVALIDAR_TESIS_MS, useHaceCuanto, useRefrescarAlVolver } from '../lib/alVolver'
 import { tesisInvalidadas } from '../lib/avisos'
 import { fmtAntiguedad, plural } from '../lib/formato'
 import { rutaEmpresa } from '../lib/rutas'
@@ -37,7 +38,9 @@ export function pestanaDe(valor: string | null): Pestana {
  *  reducir o sin comprobar). Es la misma en las tres pestañas, y por eso dice
  *  también, una sola vez, si la cartera está cargando o no cargó: sin datos no
  *  se cuenta «0 necesitan atención», se dice que no se sabe. Sin repaso, igual:
- *  ningún stop se ha comprobado. */
+ *  ningún stop se ha comprobado. Con la página abierta un rato, de cuándo es:
+ *  vale también para los precios de la tabla de debajo, que son de esa misma
+ *  respuesta. */
 function ResumenDeCartera({
   cartera,
   vigilancia,
@@ -45,6 +48,7 @@ function ResumenDeCartera({
   cartera: CargaConReintento<Portfolio>
   vigilancia: CargaConReintento<VigilanciaResponse>
 }) {
+  const hace = useHaceCuanto(cartera.recibidaEn)
   if (cartera.estado === 'cargando') {
     return (
       <p role="status" className="text-sm text-slate-400">
@@ -96,7 +100,9 @@ function ResumenDeCartera({
         {avisos.length === 0
           ? 'ninguna necesita atención'
           : `${avisos.length} ${plural(avisos.length, 'necesita', 'necesitan')} atención`}
+        {hace && ` (comprobado ${hace})`}
       </p>
+      {hace && <VolverAComprobar ocupado={cartera.pidiendo} />}
       {avisos.length > 0 && (
         <ul className="mt-1.5 space-y-1">
           {avisos.map((x) => (
@@ -114,7 +120,7 @@ function ResumenDeCartera({
           ))}
         </ul>
       )}
-      <NotaDeLaLista lista={lista} deLaLista={avisos.some(deLaLista)} alcance={alcanceDeLaRegla(a)} />
+      <NotaDeLaLista lista={lista} deLaLista={avisos.some(deLaLista)} alcance={alcanceDeLaRegla(a)} hace={hace} />
       {vigilancia.estado === 'error' && (
         <p className="mt-1 text-xs text-amber-800">
           Tus tesis no se han podido comprobar ({vigilancia.error}): no se sabe si alguna está invalidada.
@@ -126,7 +132,8 @@ function ResumenDeCartera({
 
 /** De qué lista salen las decisiones que se cuentan (las ventas por
  *  puntuación): sin lista guardada no se han mirado, y se dice; de una lista
- *  vieja, de cuándo es. El repaso del stop sí es de ahora.
+ *  vieja, de cuándo es. El repaso del stop es de cuando llegó la cartera: «de
+ *  ahora» solo mientras lo es (`hace`, de `useHaceCuanto`).
  *
  *  Con `alcance` (la línea de Mi cartera), también cuando la regla no manda
  *  nada: «ninguna necesita atención» con un «Mantener» de la lista de hace 3
@@ -137,11 +144,15 @@ export function NotaDeLaLista({
   lista,
   deLaLista,
   alcance,
+  hace = null,
 }: {
   lista: RepasoDeCartera['lista']
   deLaLista: boolean
   alcance?: ReturnType<typeof alcanceDeLaRegla>
+  /** «hace 3 h»: cuándo se comprobó el límite de pérdida; `null`, ahora mismo. */
+  hace?: string | null
 }) {
+  const elLimite = hace ? `el límite de pérdida se comprobó ${hace}` : 'el límite de pérdida sí es de ahora'
   if (lista === null) {
     return (
       <p className="mt-1 text-xs leading-relaxed text-slate-600">
@@ -153,7 +164,7 @@ export function NotaDeLaLista({
   if (alcance) {
     const vieja =
       alcance.vieja && alcance.decididas > 0
-        ? `Lo que dice la regla (vender, reducir o mantener) sale de ${alcance.vieja}; el límite de pérdida sí es de ahora. Explorar la recalcula.`
+        ? `Lo que dice la regla (vender, reducir o mantener) sale de ${alcance.vieja}; ${elLimite}. Explorar la recalcula.`
         : null
     if (!vieja && !alcance.soloSuStop) return null
     return <p className="mt-1 text-xs leading-relaxed text-slate-600">{[vieja, alcance.soloSuStop].filter(Boolean).join(' ')}</p>
@@ -162,8 +173,8 @@ export function NotaDeLaLista({
   return (
     <p className="mt-1 text-xs leading-relaxed text-slate-600">
       Las ventas y reducciones por la regla salen de la lista del día guardada{' '}
-      {lista.as_of ? fmtAntiguedad(lista.as_of) : '(sin fecha)'}, que ya caducó; el límite de pérdida sí es de ahora.
-      Explorar la recalcula.
+      {lista.as_of ? fmtAntiguedad(lista.as_of) : '(sin fecha)'}, que ya caducó; {elLimite}. Explorar la
+      recalcula.
     </p>
   )
 }
@@ -176,6 +187,7 @@ export function MiCarteraPage() {
   const cartera = useDato(() => api.portfolio(), 'cartera')
   // Una vez para la página: la línea de arriba y la pestaña de tesis.
   const vigilancia = useDato(() => api.vigilancia(), 'vigilancia')
+  useRefrescarAlVolver([{ carga: cartera }, { carga: vigilancia, tras: REVALIDAR_TESIS_MS }])
 
   return (
     <div className="space-y-4">

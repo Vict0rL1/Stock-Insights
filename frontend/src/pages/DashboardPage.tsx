@@ -42,11 +42,11 @@ export function Procedencia({ quotes, className }: { quotes: (Quote | null)[]; c
   )
 }
 
-/** Qué sectores van con la última copia guardada o sin dato. Una variación
- *  rescatada de la caché salía como la de hoy, y un sector sin cotización era
- *  un «—» sin explicación (revisión del 2.1). Una fila por sector no cabe: se
- *  dice junto a la lista. */
-function AvisoSectores({ lista }: { lista: SectorEntry[] }) {
+/** Qué sectores (o índices) van con la última copia guardada o sin dato. Una
+ *  variación rescatada de la caché salía como la de hoy, y un sector sin
+ *  cotización era un «—» sin explicación (revisión del 2.1). Una fila por sector no
+ *  cabe: se dice junto a la lista. En Inicio seguía callado (revisión del 24 dic). */
+export function AvisoDeCotizaciones({ lista }: { lista: Pick<SectorEntry, 'symbol' | 'label' | 'quote'>[] }) {
   const viejos = lista.filter((s) => s.quote && s.quote.estado !== undefined && s.quote.estado !== 'valido')
   const sinDato = lista.filter((s) => !s.quote)
   if (viejos.length === 0 && sinDato.length === 0) return null
@@ -62,6 +62,21 @@ function AvisoSectores({ lista }: { lista: SectorEntry[] }) {
   )
 }
 
+function sinError<T extends { error?: string | null }>(d: T): T {
+  if (d.error) throw new Error(d.error)
+  return d
+}
+
+/** Lo que el backend dice de un bloque que llegó a medias o de una copia guardada. */
+function AvisoDelBloque({ texto }: { texto: string | null | undefined }) {
+  return texto ? <p className="mb-2 text-[11px] leading-relaxed text-amber-800">{texto}</p> : null
+}
+
+/** La fecha del punto más reciente (día, en ISO), o `null` sin ninguno. */
+function ultimaFecha(puntos: { ts: string | null }[]): string | null {
+  return puntos.reduce<string | null>((max, p) => (p.ts !== null && (max === null || p.ts > max) ? p.ts : max), null)
+}
+
 export function DashboardPage() {
   // Cada bloque con su propio estado: un fallo se dice como fallo y se puede
   // reintentar. Índices y sectores hacían `() => setX([])`, y un error salía
@@ -69,9 +84,11 @@ export function DashboardPage() {
   // (1.10 y revisión de la Fase 1); ahora con las mismas palabras que el resto.
   const indices = useDato(() => api.marketOverview().then((d) => d.indices), 'indices')
   const sectores = useDato(() => api.marketSectors().then((d) => d.sectors), 'sectores')
-  const curva = useDato(() => api.yieldCurve(), 'curva')
-  const macro = useDato(() => api.macro().then((d) => d.indicators), 'macro')
-  // Un 200 con `error` es un fallo, con su «Reintentar»: solo se leía `events`,
+  // Un 200 con `error` es un fallo, con su «Reintentar» (`sinError`). Con FRED caído,
+  // la curva y macro eran guiones y «sin fecha» (revisión del 24 dic).
+  const curva = useDato(() => api.yieldCurve().then(sinError), 'curva')
+  const macro = useDato(() => api.macro().then(sinError), 'macro')
+  // Igual el calendario: solo se leía `events`,
   // que llegaba vacío, y un calendario caído se pintaba «Ninguna empresa anuncia
   // resultados en los próximos 14 días» (revisión 13).
   const eventos = useDato(
@@ -124,7 +141,7 @@ export function DashboardPage() {
           <BloqueDatos carga={sectores} que="los sectores" vacio={(d) => d.length === 0} mensajeVacio="Ninguna fuente devolvió sectores.">
             {(lista) => (
               <>
-                <AvisoSectores lista={lista} />
+                <AvisoDeCotizaciones lista={lista} />
                 <ul className="space-y-1">
                   {lista.map((s) => {
                     const pct = s.change_pct
@@ -163,11 +180,12 @@ export function DashboardPage() {
         <section className="rounded-xl border border-slate-200 bg-white p-4">
           <h2 className="mb-2 text-sm font-semibold text-slate-700">
             Curva de rendimientos EE. UU.{' '}
-            <span className="font-normal text-slate-400">(FRED, cierre anterior)</span>
+            <span className="font-normal text-slate-400">(bonos del Tesoro)</span>
           </h2>
           <BloqueDatos carga={curva} que="la curva">
             {(curve) => (
               <>
+                <AvisoDelBloque texto={curve.aviso} />
                 <div className="flex items-end gap-2">
                   {curve.curve.map((point) => (
                     <div key={point.series_id} className="flex flex-1 flex-col items-center gap-1">
@@ -193,6 +211,8 @@ export function DashboardPage() {
                   </span>{' '}
                   · {curve.note}
                 </p>
+                {/* Decía «cierre anterior» siempre, fuera de cuando fuera el dato. */}
+                <p className="mt-1 text-[11px] text-slate-400">FRED · último dato del {fmtFecha(ultimaFecha(curve.curve))}</p>
               </>
             )}
           </BloqueDatos>
@@ -202,10 +222,12 @@ export function DashboardPage() {
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="rounded-xl border border-slate-200 bg-white p-4">
           <h2 className="mb-2 text-sm font-semibold text-slate-700">Macro (FRED)</h2>
-          <BloqueDatos carga={macro} que="los indicadores" vacio={(d) => d.length === 0} mensajeVacio="FRED no devolvió ningún indicador.">
-            {(lista) => (
+          <BloqueDatos carga={macro} que="los indicadores">
+            {(d) => (
+              <>
+              <AvisoDelBloque texto={d.aviso} />
               <dl className="grid grid-cols-3 gap-3">
-                {lista.map((m) => (
+                {d.indicators.map((m) => (
                   <div key={m.series_id}>
                     <dt className="text-xs text-slate-400">{m.label}</dt>
                     <dd className="text-lg font-semibold tabular-nums text-slate-800">
@@ -216,6 +238,7 @@ export function DashboardPage() {
                   </div>
                 ))}
               </dl>
+              </>
             )}
           </BloqueDatos>
         </section>

@@ -31,10 +31,16 @@ from __future__ import annotations
 import math
 from datetime import date, timedelta
 from statistics import NormalDist
-from app.formato import fmt_num, fmt_pct, plural
+from app.formato import fmt_fecha, fmt_num, fmt_pct, plural
 
 # Fracción final del periodo que queda reservada e intocable.
 FRACCION_HOLDOUT = 0.30
+
+# Cuánto puede tardar en resolverse una operación desde su señal: 252 sesiones
+# (`rule_backtest.MAX_SESIONES`) más la de entrada, en días naturales y con los
+# festivos. Las entradas de desarrollo de ese último tramo antes del corte se
+# seguirían con precios del holdout.
+DIAS_DE_SEGUIMIENTO = 371
 
 EULER_MASCHERONI = 0.5772156649015329
 _N = NormalDist()
@@ -119,26 +125,43 @@ def corte_fijo(session, fechas: list[date]) -> date | None:
     return corte
 
 
-def partir_con_corte(fechas: list[date], corte: date | None) -> dict:
-    """Desarrollo = antes del corte; holdout = desde el corte. Sin corte, nada."""
+def partir_con_corte(fechas: list[date], corte: date | None, seguimiento: int = DIAS_DE_SEGUIMIENTO) -> dict:
+    """Desarrollo = lo que se resuelve entero antes del corte; holdout = desde el
+    corte. Sin corte, nada.
+
+    El corte miraba solo la fecha de ENTRADA: una operación abierta el 1 de junio
+    con el corte el 15 se seguía hasta un año dentro del tramo reservado, y ese
+    resultado calibraba las reglas bajo la nota «ninguna ejecución de desarrollo
+    mira después de esa fecha» (24 dic). Las entradas de ese último año quedan
+    fuera de los dos lados (`purgadas`): cerrarlas en el corte contaría solo las
+    que se resuelven rápido.
+
+    `seguimiento`: cuántos días después de la entrada se mide el resultado. El del
+    backtest de reglas, por defecto; en el del modelo, su horizonte."""
     if corte is None:
         return {
             "desarrollo": [],
             "holdout": [],
             "suficiente": False,
+            "purgadas": 0,
             "corte": None,
             "nota": "Periodo demasiado corto para fijar un holdout: no se ejecuta.",
         }
-    desarrollo = [f for f in sorted(fechas) if f < corte]
+    limite = corte - timedelta(days=seguimiento)
+    desarrollo = [f for f in sorted(fechas) if f < limite]
+    purgadas = sum(1 for f in fechas if limite <= f < corte)
     holdout = [f for f in sorted(fechas) if f >= corte]
     return {
         "desarrollo": desarrollo,
         "holdout": holdout,
+        "purgadas": purgadas,
         "suficiente": len(desarrollo) >= 10,
         "corte": corte.isoformat(),
         "nota": (
-            f"Holdout fijo desde el {corte}: ninguna ejecución de desarrollo mira "
+            f"Holdout fijo desde el {fmt_fecha(corte)}: ninguna ejecución de desarrollo mira "
             "después de esa fecha, pida la ventana que pida."
+            + (f" Por eso no entran {purgadas} {plural(purgadas, 'fecha', 'fechas')} justo anteriores: su "
+               "resultado se mediría dentro del tramo reservado." if purgadas else "")
         ),
     }
 
@@ -335,21 +358,6 @@ def corregir_multiples(pvalores: dict[str, float], alfa: float = 0.05) -> dict:
             "adecuado cuando lo que buscas son candidatos a verificar después."
         ),
     }
-
-
-def pvalor_desde_bootstrap(diferencias: list[float]) -> float:
-    """p-valor a dos colas de una distribución bootstrap de diferencias.
-
-    No se asume normalidad: se cuenta directamente qué proporción de la
-    distribución queda al otro lado del cero. Los retornos financieros tienen
-    colas gordas y asumir normalidad aquí estrecharía el resultado.
-    """
-    if not diferencias:
-        return 1.0
-    n = len(diferencias)
-    por_debajo = sum(1 for d in diferencias if d <= 0) / n
-    por_encima = sum(1 for d in diferencias if d >= 0) / n
-    return min(1.0, 2 * min(por_debajo, por_encima))
 
 
 # --- El registro --------------------------------------------------------------

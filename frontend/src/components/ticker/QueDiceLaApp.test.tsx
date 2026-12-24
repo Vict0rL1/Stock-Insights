@@ -45,7 +45,7 @@ function pintar(datos: AnalisisEmpresaResponse) {
   render(
     <MemoryRouter>
       <QueDiceLaApp
-        carga={{ estado: 'listo', datos, error: null, reintentar: () => {}, refrescar: () => {}, refrescando: false }}
+        carga={{ estado: 'listo', datos, error: null, reintentar: () => {}, refrescar: () => {}, refrescando: false, revalidar: () => {}, pidiendo: false }}
         moneda="USD"
         alExplicar={() => {}}
       />
@@ -95,6 +95,17 @@ describe('la ficha de una posición avisa con el repaso de su stop (H1)', () => 
     }))
     expect(aviso).toBe('mantener')
     expect(texto).toContain('La tienes en cartera y nada pide tocarla')
+  })
+
+  it('sin puntuación, «Mantener» dice por qué: su stop, no «la app no puede decidir» (AAPL, 24 dic)', () => {
+    const { aviso, texto } = pintar(respuesta((r) => {
+      r.analisis.symbol = 'KO'
+      r.analisis.decision = { ...r.analisis.decision, ...MANTENER_CON_70, action: 'sin_datos', label: 'Sin datos', levels: null, faltan: ['puntuación'] } as Decision
+      r.repaso = repasoDe([posicionDelRepaso({ symbol: 'KO', precio: 104, stop: 70 })])
+    }))
+    expect(aviso).toBe('mantener')
+    expect(texto).toContain(') de 70,00 USD. De momento, nada que vender. La lista no tiene datos para decidir sobre ella: solo se ha mirado')
+    expect(texto).not.toContain('La app no puede decidir')
   })
 
   it('sin ninguna cotización, el cierre de la lista no basta: «Revisar», con el motivo del repaso (30 nov)', () => {

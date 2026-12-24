@@ -20,9 +20,22 @@ export type CargaConReintento<T> = Carga<T> & {
   refrescar: () => void
   /** Hay un `refrescar()` en marcha: lo que se ve es lo anterior. */
   refrescando: boolean
+  /** Pide otra vez sin que nadie haya cambiado nada («Volver a comprobar», volver a
+   *  la pestaña): lo que se ve sigue valiendo con su fecha, así que no marca
+   *  `refrescando` y `BloqueDatos` ni lo apaga ni lo remonta. Con `refrescar()`, el
+   *  primer clic al volver a la ventana caía en un botón que acababa de desaparecer:
+   *  el `focus` llega antes que el clic (revisión del 24 dic). */
+  revalidar: () => void
+  /** Hay una petición en marcha detrás de lo que se ve, de `refrescar` o `revalidar`. */
+  pidiendo: boolean
+  /** Cuándo llegó `datos` (ms), o `null` sin datos. Solo lo cambia una respuesta
+   *  buena: quien afirma algo de «ahora» («sigue por encima de su límite») lo
+   *  necesita para decir de cuándo es (`lib/alVolver.ts`). */
+  recibidaEn?: number | null
 }
 
 const CARGANDO = { estado: 'cargando', datos: null, error: null } as const
+const VACIO = { carga: CARGANDO, refrescando: false, pidiendo: false, recibidaEn: null } as const
 
 type Clave = string | number | null
 
@@ -86,17 +99,20 @@ export function nullSi404<T>(peticion: Promise<T>): Promise<T | null> {
  *    enseñar el precio de la primera visita como si fuera de ahora (tercera
  *    pasada). */
 export function useDato<T>(cargar: () => Promise<T>, clave: Clave): CargaConReintento<T> {
-  const [estado, setEstado] = useState<{ de: Clave | undefined; carga: Carga<T>; refrescando: boolean }>({
-    de: undefined,
-    carga: CARGANDO,
-    refrescando: false,
-  })
+  const [estado, setEstado] = useState<{
+    de: Clave | undefined
+    carga: Carga<T>
+    refrescando: boolean
+    pidiendo: boolean
+    recibidaEn: number | null
+  }>({ de: undefined, ...VACIO })
   const [intento, setIntento] = useState(0)
   // `cargar` suele ser una función nueva en cada render; lo que decide cuándo
   // pedir es la clave, no la identidad de la función.
   const ref = useRef(cargar)
   ref.current = cargar
-  const conservar = useRef(false)
+  // Con qué se pidió esta vez; solo estas dos conservan lo que se ve.
+  const conserva = useRef<'refrescar' | 'revalidar' | null>(null)
   const enCurso = useRef<{ clave: Clave; intento: number; promesa: Promise<T> } | null>(null)
 
   useEffect(() => {
@@ -105,16 +121,13 @@ export function useDato<T>(cargar: () => Promise<T>, clave: Clave): CargaConRein
       return
     }
     let vigente = true
-    if (conservar.current) {
-      setEstado((e) =>
-        e.de === clave && e.carga.estado === 'listo'
-          ? { ...e, refrescando: true }
-          : { de: clave, carga: CARGANDO, refrescando: false },
-      )
-    } else {
-      setEstado({ de: clave, carga: CARGANDO, refrescando: false })
-    }
-    conservar.current = false
+    const modo = conserva.current
+    conserva.current = null
+    setEstado((e) =>
+      modo !== null && e.de === clave && e.carga.estado === 'listo'
+        ? { ...e, refrescando: e.refrescando || modo === 'refrescar', pidiendo: true }
+        : { de: clave, ...VACIO },
+    )
     const previa = enCurso.current
     const promesa = previa && previa.clave === clave && previa.intento === intento ? previa.promesa : ref.current()
     enCurso.current = { clave, intento, promesa }
@@ -125,10 +138,12 @@ export function useDato<T>(cargar: () => Promise<T>, clave: Clave): CargaConRein
     }
     void promesa.then(soltar, soltar)
     promesa.then(
-      (datos) => vigente && setEstado({ de: clave, carga: { estado: 'listo', datos, error: null }, refrescando: false }),
+      (datos) =>
+        vigente &&
+        setEstado({ de: clave, ...VACIO, carga: { estado: 'listo', datos, error: null }, recibidaEn: Date.now() }),
       (e: unknown) =>
         vigente &&
-        setEstado({ de: clave, carga: { estado: 'error', datos: null, error: mensajeDeError(e) }, refrescando: false }),
+        setEstado({ de: clave, ...VACIO, carga: { estado: 'error', datos: null, error: mensajeDeError(e) } }),
     )
     return () => {
       vigente = false
@@ -137,9 +152,22 @@ export function useDato<T>(cargar: () => Promise<T>, clave: Clave): CargaConRein
 
   const reintentar = useCallback(() => setIntento((n) => n + 1), [])
   const refrescar = useCallback(() => {
-    conservar.current = true
+    conserva.current = 'refrescar'
+    setIntento((n) => n + 1)
+  }, [])
+  const revalidar = useCallback(() => {
+    // Un `refrescar()` pedido a la vez manda: hay algo que ya no vale.
+    conserva.current ??= 'revalidar'
     setIntento((n) => n + 1)
   }, [])
   const propia = estado.de === clave
-  return { ...(propia ? estado.carga : CARGANDO), refrescando: propia && estado.refrescando, reintentar, refrescar }
+  return {
+    ...(propia ? estado.carga : CARGANDO),
+    refrescando: propia && estado.refrescando,
+    pidiendo: propia && estado.pidiendo,
+    recibidaEn: propia ? estado.recibidaEn : null,
+    reintentar,
+    refrescar,
+    revalidar,
+  }
 }

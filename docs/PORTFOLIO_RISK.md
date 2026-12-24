@@ -34,15 +34,17 @@ Solo lee el histórico de la caché, salvo que se pida descargar.
 lo pide en cada petición (`cartera` en `/api/signals/today`, fuera de la caché de
 la lista) para TODAS las posiciones abiertas, también las que la lista del mercado
 no puntúa, que antes nadie miraba. También cuando se sirve al momento la lista
-guardada y caducada (`vencida=aceptar`, `estado: "viejo"`; README, «La primera
+guardada y caducada (`vencida=aceptar`, `estado: "viejo"`; `docs/MOTOR.md`, «La primera
 carga, sin bloquear»): la lista es de cuando se calculó, el repaso es de ahora. Y
 las pantallas que comparten la lista (`useListaDiaria`) la vuelven a pedir al
 montar si la recibieron hace más de un minuto, lo que vive una cotización en la
-caché: un repaso de hace horas no se enseña como si fuera de ahora. La comparación es una sola, `decision.stop_perforado` (precio
-en o por debajo del stop; sin precio o sin stop, `None`: no se sabe), la misma del
-motor, del riesgo abierto (`risk_budget`) y de cada fila de `/api/portfolio`
-(`stop_perforado`), donde la tabla enseña el stop y el perforado en rojo. El
-panel de riesgo abierto nombra la posición que cuenta entera por su stop perforado.
+caché: un repaso de hace horas no se enseña como si fuera de ahora. Tampoco en Inicio
+ni en Mi cartera, que dicen de cuándo es y lo repiten al volver a la pestaña
+(`docs/PLAN_NAVEGACION.md`, «La primera carga, sin bloquear»). La comparación es una
+sola, `decision.stop_perforado` (precio en o por debajo del stop; sin precio o sin
+stop, `None`: no se sabe), la misma del motor, del riesgo abierto (`risk_budget`) y de
+cada fila de `/api/portfolio` (`stop_perforado`), donde la tabla enseña el stop y el
+perforado en rojo. El panel de riesgo abierto nombra la posición que cuenta entera por su stop perforado.
 
 **Una fuente para Inicio, Mi cartera y Explorar (revisión 14).** La misma posición
 se juzgaba distinto según la pantalla: Explorar con este repaso y las decisiones
@@ -59,13 +61,13 @@ contaba lotes como posiciones y repetía el aviso de cada uno. Ahora:
   de la cartera y se movió al dominio sin cambiar nada para que la vigilancia con la
   app cerrada, `scripts/revisar_alertas.py`, avise de los stops con este mismo repaso:
   un stop perforado avisa por correo al entrar en `perforado`, y `sin_comprobar` tras
-  tres revisiones seguidas, con enfriamiento de 24 h; README, «Alertas que avisan con
-  la app cerrada»). Trae lo mismo que `cartera` en `/api/signals/today` (`abiertas`,
-  `en_lista`, `posiciones` o `error`), más `senales` —las filas de esa lista de lo
-  que sigue abierto, con su decisión— y `lista` (`mercado`, `as_of`, `estado`,
-  `antiguedad_segundos`; `null` si no había ninguna guardada: solo la cotización, y
-  la pantalla dice que no se ha mirado la decisión de la lista). Un fallo del repaso
-  no cuesta la cartera: `error`, y ninguna pantalla dice «en orden».
+  tres revisiones seguidas, con enfriamiento de 24 h; `docs/AVISOS.md`). Trae lo mismo
+  que `cartera` en `/api/signals/today` (`abiertas`, `en_lista`, `posiciones` o
+  `error`), más `senales` —las filas de esa lista de lo que sigue abierto, con su
+  decisión— y `lista` (`mercado`, `as_of`, `estado`, `antiguedad_segundos`; `null` si no
+  había ninguna guardada: solo la cotización, y la pantalla dice que no se ha mirado la
+  decisión de la lista). Un fallo del repaso no cuesta la cartera: `error`, y ninguna
+  pantalla dice «en orden».
 - cada fila (`stop_perforado`) se mira con los MISMOS precios que el repaso de su
   símbolo, fail-safe: perforada si la perfora cualquiera; `stop_perforado_por` dice
   qué precio la perfora cuando no es el de la fila (el último cierre de la lista con
@@ -132,15 +134,28 @@ de `/api/portfolio`:
   puede. **Sin ninguna cotización**, el cierre de la lista daba `por_encima`
   (revisión 13); desde el 30 nov (decisión de Victor) es `sin_comprobar` con el
   motivo «solo el último cierre de la lista, 117,00 USD el 27 nov 2026: sin
-  cotización de ahora» (el cierre, en la moneda de la posición, y su fecha en ET;
-  «sin fecha» si no la trae). Sigue pudiendo perforar. Inicio, la línea y la fila de
-  Mi cartera, la ficha, Explorar y los correos de la vigilancia lo dicen igual,
+  cotización de ahora» (el cierre, en la moneda de la posición, y el día de la sesión,
+  `fecha_cierre`; «sin fecha» si no la trae). Si la lista se descargó antes de acabar esa
+  sesión (`sesion_cerrada: false`) no es un cierre, y se dice «solo un precio de la lista
+  de antes del cierre», con su día y hace cuánto. Sigue pudiendo perforar. Inicio, la
+  línea y la fila de Mi cartera, la ficha, Explorar y los correos de la vigilancia lo dicen igual,
   porque todos leen `estado_del_stop` (`tests/test_decisiones_30_nov.py`, un test
   por camino); la fila de Mi cartera escribe además ese cierre y su antigüedad;
+- una cotización cuyo último cruce tiene **más de 10 días**
+  (`punto_en_el_tiempo.DIAS_SIN_COTIZAR`, más que el cierre más largo de una bolsa) es de
+  algo que ya no cotiza: comprado, excluido de la bolsa o suspendido. Yahoo sigue
+  contestando con su último precio, y con Kenvue en cartera el 24 dic el stop salía «por
+  encima» con el del 30 de octubre. La caché la sirve `viejo` y con `ya_no_cotiza`
+  (`cache.con_estado`): por encima del stop es `sin_comprobar`, «no ha vuelto a cotizar desde
+  el 30 oct 2026…»; por debajo sigue siendo `perforado`. No se dice que las fuentes
+  fallaran, porque no falló ninguna ni va a llegar un precio más nuevo. En
+  `/api/portfolio` la fila lleva `precio_ya_no_cotiza` y el resumen las nombra en
+  `ya_no_cotizan`, aparte de `precios_viejos`; las dos entran en los totales, avisando;
 - un precio fechado **antes de abrir el lote** no dice nada de su stop
   (`precios_del_lote`, con `punto_en_el_tiempo.descargado_a_tiempo`: la cotización
-  de la caché pedida un momento antes de anotar la compra cuenta; sin fecha, también,
-  fail-safe). Un cierre de la lista de antes de comprar perforaba el stop de un lote
+  cuenta por cuándo se PIDIÓ, no por la hora de su último cruce —con la bolsa cerrada, una
+  compra salía «sin comprobar» hasta la sesión siguiente—, y el cierre de la lista, por su
+  fecha y llevado a la escala de hoy; sin fecha, también, fail-safe). Un cierre de la lista de antes de comprar perforaba el stop de un lote
   abierto hace una hora: «Vender» en Mi cartera, Inicio y la fila, hasta 7 días con la
   lista caducada (cartera H4). El símbolo está perforado si lo está alguno de sus
   lotes con sus precios; se sirve el stop del perforado más alto, o el más alto;
@@ -155,12 +170,15 @@ de `/api/portfolio`:
 - cada posición del repaso trae `pendiente`: del mercado de la lista, pero una lista
   parcial aún no la ha puntuado (`pendientes_de_la_lista`); salía `en_lista: false`
   como una de otro mercado, y Explorar la pintaba «Fuera de EE. UU. — S&P 500»
-  (costuras H2). `repaso.lista` trae `completa`, `puntuadas` y `pedidas`;
+  (costuras H2). `repaso.lista` trae `completa`, `puntuadas` y `pedidas`. En
+  `/api/signals/today`, una de ese mercado que la lista no pudo puntuar lleva
+  `sin_puntuar`, el motivo: con Brookfield en cartera, Explorar la ponía «Fuera de Canadá»;
 - Inicio y Mi cartera solo dicen «la regla no manda vender ni reducir ninguna» de las
   posiciones que la lista decide como posición (`atencion.alcanceDeLaRegla`); de las
-  demás nombran por qué solo se ha mirado su stop (fuera de la lista, abierta después
-  de calcularla, aún sin puntuar, sin datos) y, con la lista caducada, de cuándo es la
-  regla, también sin ninguna venta. «Tu cartera» rotula «solo su límite de pérdida»;
+  demás nombran por qué solo se ha mirado su stop (no está en la lista, aún sin puntuar,
+  sin datos para decidir, o en la lista pero sin decisión: una respuesta a medias, porque
+  la decisión se recalcula con tu cartera de ahora) y, con la lista caducada, de cuándo es
+  la regla, también sin ninguna venta. «Tu cartera» rotula «solo su límite de pérdida»;
 - el motor decide con el stop de cada lote: con varios lotes y alguno sin stop
   guardado, `posiciones_para_decidir` (con el servicio, en la ficha y en la lista
   del día) agrega el más protector de TODOS, el recalculado desde el coste de ese
@@ -179,6 +197,11 @@ de `/api/portfolio`:
   guardada), la ficha no escribe «ni ha llegado a tu stop»;
 - en Inicio, la tarjeta de idea lee el repaso de `/api/portfolio` cuando ha llegado,
   el mismo que «Tu cartera» (costuras H3).
+
+**Antes que nada, la escala.** Un lote se lee con las acciones, el coste y el stop de hoy
+(`contexto_cartera.Lote`; `CARTERA.md`, «Todo se lee en la escala de acciones de hoy»).
+`por_encima` exige además haber comprobado los desdoblamientos desde la última apertura; si no,
+es `sin_comprobar`.
 
 **El stop guardado, como se lee (decisiones de Victor del 30 nov).** Una sola
 función, `decision.stop_guardado(stop, coste, clase, provisional)`, para el
@@ -271,6 +294,12 @@ riesgo abierto por grupo: la pantalla lo escribe en español con la tabla de `et
 y los textos del backend (la nota de la exposición, los avisos del riesgo abierto, los recortes
 del tamaño) ya lo traen escrito así (decisión de Victor, 30 nov).
 
+**Una sola correlación.** La del tope al añadir una idea y la de «se mueve con X» salen de la
+misma matriz (`oportunidad.correlaciones_por_fecha`): cada pareja, sobre las fechas que
+comparten en el último año, con 20 retornos como mínimo. Emparejando por posición en la lista,
+un histórico una sesión más viejo bajaba la de QQQ y NVDA de 0,74 a −0,12 y dejaba comprar un
+10 % donde el tope era un 1,3 %.
+
 `riesgo_de_anadir` simula la idea nueva al peso que propone el motor (reescalando
 el resto): volatilidad antes y después, su contribución y su correlación.
 
@@ -292,7 +321,8 @@ No dice «vende X y compra Y». Concluye una de cinco:
 | `NO_TRADE` | nada actual es claramente peor, o no cabe (y se cita el límite) |
 | `INDETERMINADO` | falta un dato que decide: el efectivo (si no cabe con el efectivo desconocido, se dice que es una conclusión del supuesto) |
 
-**Entradas, sin inventar ninguna.** Tamaño máximo del dimensionador de siempre
+**Entradas, sin inventar ninguna.** Un saldo de 0 en cualquier moneda no necesita tipo de
+cambio. Tamaño máximo del dimensionador de siempre
 (cartera abierta, confianza de la idea como entrada declarada). Efectivo
 anotado por el usuario (`POST /api/portfolio/efectivo`, migración 0008; sin anotar =
 desconocido). Cuenta lo que ya se sabía en la fecha de la decisión: un saldo fechado antes

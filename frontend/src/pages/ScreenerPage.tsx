@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { api } from '../api/client'
 import type { FilterSpec, ScreenCheck, ScreenerPreset, ScreenResult, ScreenRow } from '../api/types'
 import { BloqueDatos } from '../components/EstadoDato'
+import { SinDatos } from '../components/SinDatos'
 import { etiqueta } from '../lib/etiquetas'
 import { decimalesFrente, fmtFrente, fmtNum, fmtPct, plural } from '../lib/formato'
 import { listaDeSimbolos } from '../lib/simbolos'
@@ -53,6 +54,26 @@ const ESTILO_FILA: Record<ScreenRow['estado'], string> = {
   no_pasa: 'text-slate-400',
 }
 
+/** «falta ROE», o «P/B negativo, falta ROE»: un múltiplo negativo (McDonald's, −586)
+ *  tiene su cifra al lado, y no falta: no se puede comparar con un máximo (24 dic). */
+function porQueSinComprobar(checks: ScreenCheck[]) {
+  const nombres = (conMotivo: boolean) =>
+    checks.filter((c) => c.estado === 'sin_dato' && !!c.motivo === conMotivo).map((c) => etiqueta(c.metric)).join(', ')
+  const [negativos, faltan] = [nombres(true), nombres(false)]
+  return [negativos && `${negativos} negativo`, faltan && `falta ${faltan}`].filter(Boolean).join(', ')
+}
+
+/** Lo mismo para el recuento de arriba: decía «les falta un dato» encima de «P/B negativo ·
+ *  P/B: -586,00». */
+function porQueQuedanSinComprobar(filas: ScreenRow[]) {
+  const checks = filas
+    .filter((f) => f.estado === 'sin_comprobar')
+    .flatMap((f) => f.checks.filter((c) => c.estado === 'sin_dato'))
+  const negativo = checks.some((c) => c.motivo)
+  if (!negativo) return 'les falta un dato'
+  return checks.some((c) => !c.motivo) ? 'falta un dato o un múltiplo sale negativo' : 'un múltiplo sale negativo'
+}
+
 /** `incrustada`: dentro de Explorar, con su título como subtítulo (h2) bajo el de la pantalla. */
 export function ScreenerPage({ incrustada = false }: { incrustada?: boolean } = {}) {
   // Si los presets no llegan se dice, con «Reintentar»: antes el fallo hacía
@@ -66,7 +87,9 @@ export function ScreenerPage({ incrustada = false }: { incrustada?: boolean } = 
   // Sin elección todavía, el primero de la lista, como antes al llegar.
   const active = elegido ?? presets.datos?.[0] ?? null
   const [universe, setUniverse] = useState('AAPL, MSFT, JNJ, KO, XOM, JPM, PG, VZ')
-  const [result, setResult] = useState<ScreenResult | null>(null)
+  // Con el nombre del preset que lo calculó: al elegir otro, el resultado seguía
+  // debajo, en verde, como si fuera del nuevo (revisión del 24 dic).
+  const [hecho, setHecho] = useState<{ preset: string; result: ScreenResult } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -80,15 +103,16 @@ export function ScreenerPage({ incrustada = false }: { incrustada?: boolean } = 
     setBusy(true)
     setError(null)
     try {
-      setResult(await api.runScreen({ symbols, filters: active.filters }))
+      setHecho({ preset: active.name, result: await api.runScreen({ symbols, filters: active.filters }) })
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error')
-      setResult(null)
+      setHecho(null)
     } finally {
       setBusy(false)
     }
   }
 
+  const result = hecho?.result
   return (
     <div className="space-y-4">
       {incrustada ? (
@@ -172,9 +196,16 @@ export function ScreenerPage({ incrustada = false }: { incrustada?: boolean } = 
 
       {result && (
         <section className="rounded-xl border border-slate-200 bg-white p-4">
+          {active && active.name !== hecho.preset && (
+            <p role="status" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              Este resultado es de «{hecho.preset}». Pulsa «Ejecutar screener» para evaluar «{active.name}».
+            </p>
+          )}
           <div className="mb-2 flex flex-wrap items-baseline gap-x-2">
             <h2 className="text-sm font-semibold text-slate-700">
-              {result.passed} de {result.evaluated} {plural(result.passed, 'pasa', 'pasan')} el filtro
+              {result.evaluated === 0
+                ? 'No se ha podido evaluar ninguna empresa'
+                : `${result.passed} de ${result.evaluated} ${plural(result.passed, 'pasa', 'pasan')} el filtro «${hecho.preset}»`}
             </h2>
             {/* «0 de 8 pasan» no separaba las que suspenden de las que no se
                 pudieron comprobar (revisión 12, visual). */}
@@ -182,7 +213,7 @@ export function ScreenerPage({ incrustada = false }: { incrustada?: boolean } = 
               {[
                 result.no_pasan > 0 && `${result.no_pasan} no ${plural(result.no_pasan, 'pasa', 'pasan')}`,
                 result.sin_comprobar > 0 &&
-                  `${result.sin_comprobar} sin comprobar (les falta un dato; no es un suspenso)`,
+                  `${result.sin_comprobar} sin comprobar (${porQueQuedanSinComprobar(result.results)}; no es un suspenso)`,
               ]
                 .filter(Boolean)
                 .join(' · ')}
@@ -207,11 +238,7 @@ export function ScreenerPage({ incrustada = false }: { incrustada?: boolean } = 
                   </Link>
                   <span className={`text-xs font-medium ${ESTILO_FILA[row.estado]}`}>
                     {etiqueta(row.estado, { mayuscula: true })}
-                    {row.estado === 'sin_comprobar' &&
-                      ` · falta ${row.checks
-                        .filter((c) => c.estado === 'sin_dato')
-                        .map((c) => etiqueta(c.metric))
-                        .join(', ')}`}
+                    {row.estado === 'sin_comprobar' && ` · ${porQueSinComprobar(row.checks)}`}
                   </span>
                 </div>
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -220,7 +247,7 @@ export function ScreenerPage({ incrustada = false }: { incrustada?: boolean } = 
                       key={check.metric}
                       title={`${etiqueta(check.metric, { mayuscula: true })}: ${
                         check.estado === 'sin_dato'
-                          ? etiqueta(check.estado)
+                          ? (check.motivo ?? etiqueta(check.estado))
                           : fmtMetric(check.metric, check.actual, check.value)
                       }`}
                       className={`rounded-full px-2 py-0.5 text-xs ${ESTILO_CHECK[check.estado]}`}
@@ -235,9 +262,9 @@ export function ScreenerPage({ incrustada = false }: { incrustada?: boolean } = 
           </ul>
 
           {result.unavailable.length > 0 && (
-            <p className="mt-3 text-xs text-slate-400">
-              Sin fundamentales: {result.unavailable.map((u) => u.symbol).join(', ')}
-            </p>
+            <div className="mt-3">
+              <SinDatos titulo="Sin evaluar:" filas={result.unavailable} />
+            </div>
           )}
         </section>
       )}

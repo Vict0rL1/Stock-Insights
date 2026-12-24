@@ -23,6 +23,7 @@ una lista vale igual que «AAPL,MSFT».
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Annotated
 
 from fastapi import HTTPException, Path, Query
@@ -100,6 +101,42 @@ def con_guion(symbol: str) -> str:
     return _CLASE_CON_PUNTO.sub(r"\1-\2", symbol.strip().upper())
 
 
+def misma_empresa(a: str | None, b: str | None) -> bool:
+    """«BRK-B» de tu cartera y «BRK.B» del calendario. Nunca quita el sufijo de una
+    bolsa: T.TO no es T."""
+    return bool(a and b) and con_guion(a) == con_guion(b)
+
+
 def con_punto(symbol: str) -> str:
     """El ticker como lo escriben Finnhub y Twelve Data: «BRK-B» → «BRK.B»."""
     return _CLASE_CON_GUION.sub(r"\1.\2", symbol.strip().upper())
+
+
+# Las canadienses que cotizan en las dos bolsas con otro ticker en Toronto (comprobados
+# en Yahoo, 24 dic). Con el mismo hay a veces otra empresa: IAG.TO es iA Financial, no
+# IAMGOLD; MGA.TO, Mega Uranium, no Magna; y T.TO, Telus, no AT&T.
+_OTRO_TICKER_EN_TORONTO = {
+    "CCJ": "CCO", "CNI": "CNR", "GIB": "GIB-A", "IAG": "IMG", "KGC": "K", "MGA": "MG", "PBA": "PPL", "RCI": "RCI-B",
+    "TECK": "TECK-B", "TU": "T",
+}
+
+
+@lru_cache(maxsize=1)
+def _de_toronto_a_nueva_york() -> dict[str, str]:
+    from app.analysis.markets import load_market
+
+    return {f"{_OTRO_TICKER_EN_TORONTO.get(c['symbol'], c['symbol'])}.TO": c["symbol"]
+            for c in load_market("canada")["companies"]}
+
+
+def clave_de_empresa(symbol: str) -> str:
+    """La misma para una empresa escrita con el ticker de cualquiera de sus dos bolsas:
+    «BMO» y «BMO.TO», «BRK.B» y «BRK-B». Para comparar, no para pedir datos: son dos
+    cotizaciones, en dos monedas.
+
+    El mercado Canadá de esta app usa los tickers de Nueva York, y Yahoo mezcla los dos
+    dentro de XIU.TO (RY, TD, BMO.TO, ENB.TO): con BMO y XIU.TO en cartera se leía
+    «ninguna posición se solapa» (24 dic). Solo las de `universe_canada.csv`: quitar
+    «.TO» a ciegas juntaría a Telus con AT&T."""
+    s = con_guion(symbol)
+    return _de_toronto_a_nueva_york().get(s, s)

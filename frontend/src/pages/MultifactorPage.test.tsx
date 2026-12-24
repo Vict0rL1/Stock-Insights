@@ -104,3 +104,35 @@ describe('el ROIC de la familia calidad (M16; decisión de Victor, 30 nov)', () 
     expect(await screen.findByText(/^Calidad: ROIC calculado con un impuesto supuesto del 21/)).toBeInTheDocument()
   })
 })
+
+describe('patrimonio negativo en la historia de la empresa (revisión del 24 dic)', () => {
+  const AVISO = {
+    tipo: 'sin_lectura',
+    metricas: ['debt_to_equity', 'roe'],
+    advertencia: 'Sin lectura en el último ejercicio: el patrimonio neto no es positivo.',
+  }
+  const NO_MEDIBLE = { disponible: false, n: 7, actual: null, motivo: 'patrimonio neto negativo', sin_lectura: true }
+
+  it.each([
+    // La tabla solo pinta lo medible: sin el aviso, ROE y deuda/capital desaparecían sin más.
+    { caso: 'con otras métricas medibles', historia: {
+      medidas: 1, ejercicios: 8, desde: 2018, hasta: 2025, avisos: [AVISO], nota: '',
+      metricas: { roe: NO_MEDIBLE, debt_to_equity: NO_MEDIBLE,
+        operating_margin: { disponible: true, n: 7, actual: 0.45, percentil: 0.5, percentil_favorable: 0.5, mediana: 0.4, min: 0.3, max: 0.5 } } } },
+    { caso: 'sin ninguna medible todavía', historia: {
+      medidas: 0, avisos: [AVISO], nota: 'Sin histórico anual suficiente.', metricas: { roe: NO_MEDIBLE, debt_to_equity: NO_MEDIBLE } } },
+  ])('avisa de los ratios sin lectura, y no en verde: $caso', async ({ historia }) => {
+    vi.stubGlobal('fetch', vi.fn(async (e: RequestInfo | URL) => {
+      const url = typeof e === 'string' ? e : e instanceof URL ? e.pathname + e.search : e.url
+      const json = url.endsWith('/meta') ? META : { ...RESULTADO, ranking: [{ ...fila('MCD', 1, 1, { value: 1 }), historia }] }
+      return new Response(JSON.stringify(json), { status: 200 })
+    }))
+    render(<MemoryRouter><MultifactorPage /></MemoryRouter>)
+    expect(await screen.findByRole('option', { name: 'S&P 500' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Ejecutar' }))
+    fireEvent.click(await screen.findByText('Empresa MCD'))
+    const metricas = await screen.findByText('Deuda/capital, ROE')
+    expect(metricas.closest('p')).toHaveTextContent(AVISO.advertencia)
+    expect(metricas.className).toMatch(/amber/)
+  })
+})

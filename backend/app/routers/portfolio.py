@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import math
+import threading
 import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app import datos, vigilancia
+from app import datos, desdoblamientos, vigilancia
 from app import punto_en_el_tiempo as pit
 from app.analysis import alertas, fx, historial as hist, portfolio_risk
 from app.analysis.decision import (
@@ -30,6 +34,7 @@ from app.analysis.portfolio import (
     concentration_warning,
     portfolio_summary,
     position_metrics,
+    tecleado_sin_ajustar,
 )
 from app.cache.cache import MarketDataService
 from app.config import CACHE_TTL_SECONDS, settings
@@ -44,11 +49,12 @@ from app.db.models import (
     WatchlistItem,
 )
 from app.deps import get_service
-from app.etiquetas import nombre_de_pais
-from app.formato import decimales_precio, fmt_dinero, fmt_fecha, fmt_frente, fmt_num, plural
+from app.etiquetas import lista_en_texto, nombre_de_pais
+from app.formato import decimales_precio, fmt_dinero, fmt_fecha, fmt_frente, fmt_num, fmt_precio, plural
+from app.instrumentos import buscar_instrumento
 from app.providers.base import DataNotFoundError
 from app.providers.router import AllProvidersFailedError
-from app.simbolos import Simbolo, validar_simbolo
+from app.simbolos import Simbolo, con_punto, validar_simbolo
 
 router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
 watchlist_router = APIRouter(prefix="/api/watchlist", tags=["watchlist"])
@@ -58,19 +64,29 @@ watchlist_router = APIRouter(prefix="/api/watchlist", tags=["watchlist"])
 
 def get_or_create_instrument(session: Session, symbol: str, service=None) -> Instrument:
     """Busca el instrumento; si no existe lo crea, enriqueciéndolo con el
-    perfil si está en caché o disponible (sin romper si la API falla)."""
+    perfil si está en caché o disponible (sin romper si la API falla).
+
+    Una clase de acción se da de alta como la escribe la lista del día («BRK.B»): con
+    «BRK-B» en cartera, la lista no la reconocía y podía decir «Comprar» de algo que ya
+    tienes (24 dic). La que ya esté anotada de la otra forma se usa tal cual."""
     symbol = validar_simbolo(symbol)
-    instrument = session.execute(
-        select(Instrument).where(Instrument.symbol == symbol)
-    ).scalar_one_or_none()
+    instrument = buscar_instrumento(session, symbol)
     if instrument is not None:
         return instrument
 
+    symbol = con_punto(symbol)
     instrument = Instrument(symbol=symbol)
     if service is not None:
         _rellenar_perfil(instrument, service)
     session.add(instrument)
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError:
+        # Otra petición lo creó mientras se pedía el perfil: con un doble clic en
+        # «Anotar compra» de una empresa nueva, la segunda acababa en un 500 aunque
+        # la compra quedara guardada (24 dic). Está hecho, que es lo que se pedía.
+        session.rollback()
+        return session.execute(select(Instrument).where(Instrument.symbol == symbol)).scalar_one()
     return instrument
 
 
@@ -318,11 +334,11 @@ def _series_cacheadas(
     return salida, sin_largo, motivos
 
 
-def _puntos(barras: list[dict] | None) -> list[tuple[date, float]]:
+def _puntos(barras: list[dict] | None, campo: str = "close") -> list[tuple[date, float]]:
     """(fecha, cierre) en orden, sin las barras sin cierre o sin fecha legible."""
     puntos = []
     for bar in barras or []:
-        cierre, ts = bar.get("close"), bar.get("ts")
+        cierre, ts = bar.get(campo), bar.get("ts")
         if not cierre or not ts:
             continue
         try:
@@ -450,7 +466,12 @@ def _cotizacion(service: MarketDataService, symbol: str) -> tuple[float | None, 
         "estado": q.get("estado", "valido"),
         "antiguedad_segundos": q.get("antiguedad_segundos"),
         "publicado": q.get("as_of"),
+        # Cuándo se pidió, que no es cuándo fue: de noche, la hora del precio es la
+        # del último cruce (`contexto_cartera.precios_del_lote`).
+        "obtenido": q.get("fetched_at"),
         "fuente": q.get("source"),
+        # Con el aviso de la caché: «no ha vuelto a cotizar», no «las fuentes fallaron».
+        **({"ya_no_cotiza": True, "aviso": q.get("aviso")} if q.get("ya_no_cotiza") else {}),
     }
 
 
@@ -613,7 +634,7 @@ def tipos_de_cambio(service: MarketDataService, monedas: set[str], ahora: dateti
         try:
             payload = service.get("macro", series_id=fx.SERIES[moneda]["serie"], start=desde)
             salida[moneda] = fx.tipo_desde_observaciones(moneda, payload.get("points") or [], ahora,
-                                                         payload.get("as_of"))
+                                                         payload.get("as_of"), payload.get("source"))
         except (DataNotFoundError, AllProvidersFailedError, fx.SinTipo) as exc:
             # Sin tipo no se convierte y la posición queda fuera del total, con
             # su motivo. Inventar una paridad sería el error que esto evita.
@@ -761,18 +782,31 @@ def remove_from_watchlist(item_id: int, session: Session = Depends(get_session))
 VENTANA_DUPLICADO = timedelta(minutes=10)
 
 
-def _fecha_de_apertura(valor: str | None) -> datetime | None:
-    """ISO (fecha o fecha y hora). Sin zona = UTC. Futura = error."""
+# Por qué no se acepta una fecha futura.
+_AUN_NO = {
+    "apertura": "Una compra que aún no ha ocurrido descoloca la curva histórica y el tipo de cambio de compra.",
+    "venta": "Una venta que aún no ha ocurrido dejaría de vigilar el stop de lo que todavía tienes.",
+}
+
+
+def _fecha_de_apertura(valor: str | None, que: str = "apertura") -> datetime | None:
+    """ISO (fecha o fecha y hora). Sin zona = UTC. Futura = error. También la de
+    una venta (`que`), con la misma lectura."""
     if valor is None:
         return None
     try:
         fecha = datetime.fromisoformat(valor)
     except ValueError:
         raise ValueError(
-            f"Fecha de apertura ilegible: {valor!r}. Usa el formato AAAA-MM-DD."
+            f"Fecha de {que} ilegible: {valor!r}. Usa el formato AAAA-MM-DD."
         ) from None
     if fecha.tzinfo is None:
         fecha = fecha.replace(tzinfo=timezone.utc)
+    if fecha.year < 1970:
+        # «26» en el campo de fecha llega como 0026: se guardaba, el stop quedaba
+        # provisional por falta de histórico «de entonces» y el recorrido de la
+        # cartera empezaba el primer día que hubiera (24 dic).
+        raise ValueError(f"El {fmt_fecha(fecha.date())} es de antes de 1970: escribe el año con sus cuatro cifras.")
     ahora = datetime.now(timezone.utc)
     if len(valor) == 10 and fecha.date() == ahora.date() + timedelta(days=1):
         # El día suelto de mañana en UTC solo puede ser el hoy de alguien al este:
@@ -781,8 +815,7 @@ def _fecha_de_apertura(valor: str | None) -> datetime | None:
         return ahora
     if fecha > ahora + timedelta(minutes=5):
         raise ValueError(
-            f"La fecha de apertura está en el futuro (hoy, en UTC, es el {fmt_fecha(ahora.date())}). "
-            "Una compra que aún no ha ocurrido descoloca la curva histórica y el tipo de cambio de compra."
+            f"La fecha de {que} está en el futuro (hoy, en UTC, es el {fmt_fecha(ahora.date())}). {_AUN_NO[que]}"
         )
     # El margen es por el reloj de quien llama: guardada unos minutos en el
     # futuro, la posición no existía para el análisis ni para el riesgo durante
@@ -824,8 +857,109 @@ class PositionCreate(BaseModel):
         return v
 
 
+def _fecha_de_venta(valor: str | None) -> datetime | None:
+    fecha = _fecha_de_apertura(valor, "venta")
+    if fecha is not None and len(valor) == 10:
+        # Un día suelto es su final, como en el efectivo: a medianoche, una compra
+        # con hora vendida ese mismo día quedaba cerrada antes de abrirla.
+        return min(pit.fin_del_dia(fecha.date()), datetime.now(timezone.utc))
+    return fecha
+
+
 class PositionClose(BaseModel):
     exit_price: float = Field(ge=0, allow_inf_nan=False, description="Precio de venta por acción")
+    # Sin cantidad, el lote entero. Solo se podía cerrar entero: vender la mitad
+    # realizaba el doble y la otra mitad desaparecía del repaso de stops.
+    quantity: float | None = Field(None, gt=0, allow_inf_nan=False, description="Acciones vendidas; sin ella, todas")
+    # Sin fecha, ahora. Una venta anotada días después salía fechada hoy: su cambio
+    # y el escalón de la curva eran de otro día.
+    closed_at: str | None = None
+
+    @field_validator("closed_at")
+    @classmethod
+    def _fecha_valida(cls, v: str | None) -> str | None:
+        _fecha_de_venta(v)
+        return v
+
+
+def _cuantas_acciones(n: float) -> str:
+    return f"{fmt_num(n, 6, ceros=False)} {plural(n, 'acción', 'acciones')}"
+
+
+def _cierre_de_entonces(service: MarketDataService, symbol: str, dia: date) -> float | None:
+    """El cierre de `dia` en la escala de hoy y SIN ajustar por dividendos: el que
+    salía en el extracto, salvo por los desdoblamientos. None si no se tiene."""
+    from app.contexto_cartera import renovar
+
+    payload = _payloads_largos(service, [symbol], descargar=True)[0].get(symbol)
+    serie = _serie_de_hoy(service, symbol, payload, "close_sin_dividendos")
+    if payload and not serie:
+        # Guardado antes de que trajera los dos cierres, y vive siete días: sin él, 5
+        # NVDA a 900 de mayo de 2024 no casaban con nada y se guardaban sin ajustar,
+        # «perforado» y −84 % (24 dic). Si no llega uno nuevo, el cierre ajustado por
+        # dividendos sirve casi siempre: aquí solo se distingue 900 de 90.
+        try:
+            payload = renovar(service, "price_history_long", symbol) or payload
+        except (DataNotFoundError, AllProvidersFailedError):
+            pass
+        serie = (_serie_de_hoy(service, symbol, payload, "close_sin_dividendos")
+                 or _serie_de_hoy(service, symbol, payload, "close"))
+    fechas, cierres = [d for d, _ in serie], [v for _, v in serie]
+    return hist._vigente(fechas, cierres, dia)
+
+
+def _escala_de_lo_tecleado(
+    service: MarketDataService, symbol: str, momento: datetime | date, precio: float, cantidad: float | None
+) -> tuple[float, float, str | None, bool]:
+    """(factor, factor de las acciones, aviso, comprobado) para llevar a la escala de hoy una operación de un día
+    pasado. `momento`: el día, o el instante si se escribió con hora. `cantidad`, solo
+    para el aviso; None, el lote entero. `comprobado` a False si pudo haber otro
+    desdoblamiento que aún no se conoce: lo dice quien guarda.
+
+    Lo que dice el extracto de mayo de 2024 son 5 NVDA a 900; con el 10×1 de junio son
+    50 a 90. Pero hay brokers que ya enseñan la compra ajustada, así que no se supone:
+    se compara con el precio de aquel día (`portfolio.tecleado_sin_ajustar`). Lo que
+    no casa con ninguna de las dos escalas se guarda como se escribió, y se dice."""
+    from app.contexto_cartera import desdoblamientos_desde
+
+    consulta = desdoblamientos_desde(service, symbol, momento, insistir=True)
+    dia = pit.dia_utc(momento)
+    factor, aviso = desdoblamientos.factor_desde(consulta.splits, momento), None
+    # Una escisión baja el precio y deja las mismas acciones.
+    de_acciones = desdoblamientos.factor_de_acciones_desde(consulta.splits, momento)
+    if factor != 1.0:
+        que = f"{symbol} {desdoblamientos.describir(consulta.splits, momento)}"
+        sin_ajustar = tecleado_sin_ajustar(precio, _cierre_de_entonces(service, symbol, dia), factor)
+        if sin_ajustar and cantidad is None:
+            aviso = f"{que}: {fmt_precio(precio)} por acción son hoy {fmt_precio(desdoblamientos.por_accion(precio, factor))}."
+        elif sin_ajustar:
+            aviso = (f"{que}: {_cuantas_acciones(cantidad)} a {fmt_precio(precio)} son hoy "
+                     f"{fmt_num(desdoblamientos.acciones(cantidad, de_acciones), 6, ceros=False)} a "
+                     f"{fmt_precio(desdoblamientos.por_accion(precio, factor))}.")
+        else:
+            factor = de_acciones = 1.0
+        if sin_ajustar is None:
+            aviso = (f"{que}, y {fmt_precio(precio)} no se puede casar con el precio de aquel día: se guarda tal "
+                     "cual, como acciones y precio de hoy. Si son de antes, bórrala y anótala con las de hoy.")
+    return factor, de_acciones, aviso, consulta.al_dia
+
+
+def _momento_tecleado(valor: str | None, momento: datetime) -> datetime | date:
+    """El día suelto que se escribió, como día y no como su medianoche: el de un
+    desdoblamiento ya se negocia en la escala nueva."""
+    return pit.dia_utc(momento) if valor is not None and len(valor) == 10 else momento
+
+
+def _cuando_se_compro(abierta: datetime) -> str:
+    """El día o, si se anotó con hora, también la hora (UTC)."""
+    con_hora = abierta.time() != datetime.min.time()
+    return fmt_fecha(abierta, hora=True, zona="UTC") if con_hora else fmt_fecha(abierta.date())
+
+
+# Buscar la gemela y guardar, una petición cada vez. Con la búsqueda antes de bajar el
+# histórico del stop, un doble clic anotaba 200 KO: la segunda miraba cuando la primera
+# aún no había guardado (24 dic).
+_ANOTANDO = threading.Lock()
 
 
 @router.post("/positions")
@@ -834,32 +968,22 @@ def create_position(
     session: Session = Depends(get_session),
     service: MarketDataService = Depends(get_service),
 ):
+    from app.contexto_cartera import leer_lote
+
     instrument = get_or_create_instrument(session, body.symbol, service)
     opened_at = _fecha_de_apertura(body.opened_at) or datetime.now(timezone.utc)
-
-    # Un doble clic creaba dos posiciones idénticas: la cartera salía con el
-    # doble de exposición sin que nadie lo decidiera. Misma empresa, misma
-    # cantidad, mismo coste y abierta casi a la vez → se pide confirmación.
-    if not body.confirmar_duplicado:
-        for gemela in session.execute(
-            select(Position).where(
-                Position.instrument_id == instrument.id,
-                Position.closed_at.is_(None),
-                Position.quantity == body.quantity,
-                Position.cost_basis == body.cost_basis,
-            )
-        ).scalars():
-            abierta = alertas.como_utc(gemela.opened_at)
-            if abs(abierta - opened_at) <= VENTANA_DUPLICADO:
-                raise HTTPException(
-                    status_code=409,
-                    detail=(
-                        f"Posición duplicada: ya hay una de {instrument.symbol} con "
-                        f"{fmt_num(body.quantity, 4, ceros=False)} acciones a {_tecleado(body.cost_basis)}, "
-                        f"abierta el {fmt_fecha(abierta, hora=True, zona='UTC')} (#{gemela.id}). Si de verdad "
-                        "es un segundo lote, repite con `confirmar_duplicado: true`."
-                    ),
-                )
+    # Se guarda en la escala de hoy, la de `registrado_en`: es la que se supone al leer.
+    comprada = _momento_tecleado(body.opened_at, opened_at)
+    factor, de_acciones, aviso_desdoblamiento, comprobado = _escala_de_lo_tecleado(
+        service, instrument.symbol, comprada, body.cost_basis, body.quantity)
+    if not comprobado:
+        # Aquí se da por escrita en la escala de hoy: si hubo otro, ya no se ajustará.
+        aviso_desdoblamiento = " ".join(filter(None, [aviso_desdoblamiento, (
+            f"No se pudo comprobar si {instrument.symbol} se ha desdoblado{' otra vez' if factor != 1.0 else ''} desde el "
+            f"{fmt_fecha(pit.dia_utc(comprada))}: se guarda {'así' if factor != 1.0 else 'como lo has escrito'}. Si lo "
+            "ha hecho, tiene que ir con las acciones y el precio de hoy.")]))
+    cantidad = desdoblamientos.acciones(body.quantity, de_acciones)
+    coste = desdoblamientos.por_accion(body.cost_basis, factor)
 
     # El stop se fija AHORA, con la volatilidad de hoy, y no se vuelve a
     # recalcular: recalcularlo cada día lo alejaba justo en las caídas.
@@ -868,9 +992,9 @@ def create_position(
     # lee lo guardado): fuera de ella, 51.000,109 se servía 51.000,10 y un
     # cierre de 51.000,105 «perforaba» un stop escrito por debajo (revisión 6).
     # Si al subirlo llegara al coste, se queda como se tecleó.
-    stop = stop_en_rejilla(body.stop, body.cost_basis) if body.stop is not None else None
+    stop = stop_en_rejilla(desdoblamientos.por_accion(body.stop, factor), coste) if body.stop is not None else None
     stop_provisional = False
-    if stop is None and body.cost_basis > 0:
+    if stop is None and coste > 0:
         clase = clase_del_simbolo(instrument.symbol)
         # Abierta antes de hoy, con lo que se sabía entonces (revisión 9).
         atrasada = opened_at.date() < datetime.now(timezone.utc).date()
@@ -882,19 +1006,47 @@ def create_position(
         stop_provisional = vol is None
         # Con `round(…, 4)`, el stop de una posición a 0,00005 se guardaba como
         # 0,0: «sin stop», y se volvía a calcular cada día (auditoría del 19 oct).
-        stop = datos.redondear_precio(body.cost_basis * (1 - _stop_pct(vol, clase) / 100))
-    position = Position(
-        instrument_id=instrument.id,
-        quantity=body.quantity,
-        cost_basis=body.cost_basis,
-        opened_at=opened_at,
-        stop=stop,
-        stop_provisional=stop_provisional,
-    )
-    session.add(position)
-    thesis_id = _guardar_tesis(session, instrument.id, body.tesis)
-    session.commit()
+        stop = datos.redondear_precio(coste * (1 - _stop_pct(vol, clase) / 100))
+
+    # Desde aquí, sin descargas y de una en una (`_ANOTANDO`).
+    with _ANOTANDO:
+        # Un doble clic creaba dos posiciones idénticas: la cartera salía con el
+        # doble de exposición sin que nadie lo decidiera. Misma empresa, misma
+        # cantidad, mismo coste y abierta casi a la vez → se pide confirmación.
+        # Las dos en la escala de hoy: la misma compra, anotada antes y después de
+        # un desdoblamiento, sigue siendo la misma.
+        for guardada in [] if body.confirmar_duplicado else session.execute(
+            select(Position).where(Position.instrument_id == instrument.id, Position.closed_at.is_(None))
+        ).scalars():
+            abierta = alertas.como_utc(guardada.opened_at)
+            if abs(abierta - opened_at) > VENTANA_DUPLICADO:
+                continue
+            gemela = leer_lote(service, guardada, instrument.symbol)
+            if math.isclose(gemela.quantity, cantidad) and math.isclose(gemela.cost_basis, coste):
+                # `codigo` aparte de `detail`: la pantalla ofrece «Anotarla igualmente»
+                # con este 409 y no con otro. El texto, sin el nombre del parámetro:
+                # mandaba repetir con `confirmar_duplicado: true` a quien solo tiene
+                # un formulario (24 dic).
+                return JSONResponse(status_code=409, content={
+                    "codigo": "posicion_duplicada",
+                    "detail": (f"Ya tienes anotada esta compra de {instrument.symbol}: {_cuantas_acciones(cantidad)} a "
+                               f"{_tecleado(coste)}, del {_cuando_se_compro(abierta)}. Si es otra compra igual, "
+                               "anótala igualmente."),
+                })
+        position = Position(
+            instrument_id=instrument.id,
+            quantity=cantidad,
+            cost_basis=coste,
+            opened_at=opened_at,
+            stop=stop,
+            stop_provisional=stop_provisional,
+        )
+        session.add(position)
+        thesis_id = _guardar_tesis(session, instrument.id, body.tesis)
+        session.commit()
     return {"id": position.id, "symbol": instrument.symbol, "thesis_id": thesis_id,
+            # Qué se hizo con lo escrito si hubo un desdoblamiento desde la compra.
+            "aviso_desdoblamiento": aviso_desdoblamiento,
             # Sin histórico ni descargándolo: el stop es el punto medio de su
             # clase, no uno medido (revisión 8), y provisional: no queda fijado.
             "stop_por_clase": stop_provisional,
@@ -906,7 +1058,12 @@ class StopUpdate(BaseModel):
 
 
 @router.post("/positions/{position_id}/stop")
-def fijar_stop(position_id: int, body: StopUpdate, session: Session = Depends(get_session)):
+def fijar_stop(
+    position_id: int,
+    body: StopUpdate,
+    session: Session = Depends(get_session),
+    service: MarketDataService = Depends(get_service),
+):
     """Fija el stop de una posición abierta. Subirlo sí; bajarlo, nunca.
 
     Existe para las posiciones abiertas antes del RC1, que no guardan stop y
@@ -915,17 +1072,29 @@ def fijar_stop(position_id: int, body: StopUpdate, session: Session = Depends(ge
     fijado y se puede fijar por debajo, en el medido; decisión de Victor, 30
     nov). Pero bajar un stop fijado es exactamente la evasión que se cerró en
     `089a9d6` —alejarlo cuando el precio se acerca—, así que no se permite.
-    Subirlo (asegurar beneficio, o apretar el riesgo) sí. El fijado se compara
-    como se lee, en la rejilla (`decision.stop_guardado`).
+    Subirlo (asegurar beneficio, o apretar el riesgo) sí, pero no hasta la
+    cotización o por encima. El fijado se compara como se lee, en la rejilla
+    (`decision.stop_guardado`) y en la escala de hoy (`contexto_cartera.Lote`).
     """
+    from app.contexto_cartera import leer_lote
+
     position = session.get(Position, position_id)
     if position is None:
         raise HTTPException(status_code=404, detail="Posición no encontrada")
     if position.closed_at is not None:
         raise HTTPException(status_code=409, detail="La posición está cerrada: ya no tiene stop.")
     symbol = session.get(Instrument, position.instrument_id).symbol
-    actual = stop_guardado_del_lote(position.stop, position.cost_basis, clase_del_simbolo(symbol),
-                                    position.stop_provisional)["stop"]
+    lote = leer_lote(service, position, symbol, insistir=True)
+    if lote.desdoblamientos_sin_comprobar:
+        # Un stop de hoy en un lote que podría ir en otra escala se guarda en la que no
+        # es: el de 85 puesto el día después de un 10×1 que aún no se conocía se leía
+        # luego como 8,50, y a 60 salía «por encima» (24 dic). El que ya tiene sigue
+        # avisando mientras tanto.
+        raise HTTPException(status_code=503, detail=(
+            f"No se pudo comprobar si {symbol} se ha desdoblado desde que la anotaste, y el stop podría guardarse en "
+            "una escala que no es la del precio. El que ya tenía no cambia. Prueba dentro de un rato."))
+    actual = stop_guardado_del_lote(lote.stop, lote.cost_basis, clase_del_simbolo(symbol),
+                                    lote.stop_provisional)["stop"]
     if actual is not None and body.stop < actual:
         raise HTTPException(
             status_code=409,
@@ -935,27 +1104,96 @@ def fijar_stop(position_id: int, body: StopUpdate, session: Session = Depends(ge
                 "la posición deja de hacerlo. Si la tesis cambió, cierra la posición."
             ),
         )
+    # 736 en vez de 73,6 con la acción a 93,59 se aceptaba, la fila pasaba a
+    # «Perforado» y ya no se podía bajar (24 dic). Con una cotización que valga: una
+    # vieja no basta para negarle a nadie un stop. Y el que ya le toca (el recalculado
+    # de su coste) sí se fija aunque el precio lo haya cruzado: rechazarlo lo dejaría
+    # recalculándose, y podría volver a quedar por debajo del precio sin avisar.
+    precio, moneda, dato = _cotizacion(service, symbol)
+    vigente = stop_del_lote(service, symbol, lote.stop, lote.cost_basis, lote.stop_provisional)["stop"]
+    if (precio is not None and dato["estado"] == datos.Estado.VALIDO.value and stop_perforado(precio, body.stop)
+            and (vigente is None or body.stop > vigente)):
+        raise HTTPException(status_code=409, detail=(
+            f"Un stop de {_tecleado(body.stop)} queda en o por encima de la cotización ({fmt_precio(precio, moneda)}): "
+            "nacería perforado y la app te diría que vendas. Revisa la cifra; si lo que quieres es salir, anota la venta."
+        ))
     # En la rejilla y hacia arriba, como al abrir (revisión 6). Fijado: ya no es
     # provisional, aunque caiga justo en el punto medio de su clase.
-    anterior, position.stop = actual, datos.redondear_precio(body.stop, hacia="arriba")
+    nuevo = datos.redondear_precio(body.stop, hacia="arriba")
+    # En la escala de la fila, que no se reescribe: al leerla se vuelve a ajustar.
+    position.stop = nuevo * lote.factor
     position.stop_provisional = False
     session.commit()
-    return {"id": position.id, "stop": position.stop, "anterior": anterior}
+    return {"id": position.id, "stop": nuevo, "anterior": actual}
 
 
 @router.post("/positions/{position_id}/close")
 def close_position(
-    position_id: int, body: PositionClose, session: Session = Depends(get_session)
+    position_id: int,
+    body: PositionClose,
+    session: Session = Depends(get_session),
+    service: MarketDataService = Depends(get_service),
 ):
-    position = session.get(Position, position_id)
-    if position is None:
-        raise HTTPException(status_code=404, detail="Posición no encontrada")
-    if position.closed_at is not None:
-        raise HTTPException(status_code=409, detail="La posición ya está cerrada")
-    position.realized_pnl = (body.exit_price - position.cost_basis) * position.quantity
-    position.closed_at = datetime.now(timezone.utc)
-    session.commit()
-    return {"id": position.id, "realized_pnl": position.realized_pnl}
+    """Anota la venta de un lote, entero o en parte (`quantity`), hoy o el día que fue
+    (`closed_at`). Las acciones, el coste y el precio, en la escala de hoy. Si no se pudo
+    comprobar, se guarda igual y se dice: lo vendido, vendido está, y sin anotarlo su
+    stop seguiría mandando vender.
+
+    Una venta parcial parte el lote: una fila nueva cerrada con lo vendido y la de
+    siempre, abierta con el resto, con el mismo coste, stop y fechas (también la de
+    anotación: el resto no se anotó hoy)."""
+    from app.contexto_cartera import leer_lote
+
+    # De una en una, como al anotar: el segundo clic se encuentra el lote ya cerrado.
+    with _ANOTANDO:
+        position = session.get(Position, position_id)
+        if position is None:
+            raise HTTPException(status_code=404, detail="Posición no encontrada")
+        if position.closed_at is not None:
+            raise HTTPException(status_code=409, detail="La posición ya está cerrada")
+        symbol = session.get(Instrument, position.instrument_id).symbol
+        lote = leer_lote(service, position, symbol, insistir=True)
+        cerrada_en = _fecha_de_venta(body.closed_at) or datetime.now(timezone.utc)
+        abierta = alertas.como_utc(position.opened_at)
+        if cerrada_en < abierta:
+            raise HTTPException(status_code=422, detail=(
+                f"La venta ({fmt_fecha(cerrada_en.date())}) no puede ser anterior a la compra ({fmt_fecha(abierta.date())})."))
+        # Una venta de antes de un desdoblamiento, con el precio de aquel día.
+        factor, de_acciones, aviso_desdoblamiento, comprobado = _escala_de_lo_tecleado(
+            service, symbol, cerrada_en, body.exit_price, body.quantity)
+        precio = desdoblamientos.por_accion(body.exit_price, factor)
+        vendidas = lote.quantity if body.quantity is None else desdoblamientos.acciones(body.quantity, de_acciones)
+        sin_saber = (f"No se pudo comprobar si {symbol} se ha desdoblado desde que la anotaste"
+                     if lote.desdoblamientos_sin_comprobar or not comprobado else
+                     f"{symbol} {lote.escala_dudosa}" if lote.escala_dudosa else None)
+        if vendidas > lote.quantity and not math.isclose(vendidas, lote.quantity):
+            raise HTTPException(status_code=422, detail=(
+                f"En este lote de {symbol} hay {_cuantas_acciones(lote.quantity)}: no se pueden vender "
+                f"{fmt_num(vendidas, 6, ceros=False)}."
+                + (f" {sin_saber}, y las acciones del lote podrían ser otras." if sin_saber else "")))
+        if sin_saber:
+            aviso_desdoblamiento = " ".join(filter(None, [aviso_desdoblamiento, (
+                f"{sin_saber}: la venta se guarda con las acciones y el precio de compra que ves en el lote. Si van en "
+                "otra escala que el precio, ni el resultado ni las acciones que quedan son esos.")]))
+        entera = math.isclose(vendidas, lote.quantity)
+        realizado = (precio - lote.cost_basis) * vendidas
+        if entera:
+            cerrada = position
+        else:
+            # Las cantidades, en la escala de la fila: las dos comparten `registrado_en`.
+            cerrada = Position(
+                instrument_id=position.instrument_id, quantity=vendidas / lote.factor_acciones, cost_basis=position.cost_basis,
+                opened_at=position.opened_at, stop=position.stop, stop_provisional=position.stop_provisional,
+            )
+            session.add(cerrada)
+            session.flush()
+            # Aparte: con None en el constructor, la columna se rellenaría con la hora de ahora.
+            cerrada.registrado_en = position.registrado_en
+            position.quantity = position.quantity - cerrada.quantity
+        cerrada.closed_at, cerrada.realized_pnl = cerrada_en, realizado
+        session.commit()
+        return {"id": position.id, "realized_pnl": realizado, "aviso_desdoblamiento": aviso_desdoblamiento,
+                "restante": 0.0 if entera else round(lote.quantity - vendidas, 9)}
 
 
 @router.delete("/positions/{position_id}")
@@ -999,7 +1237,8 @@ def _con_estado_del_stop(posiciones: list[dict], repaso: dict) -> None:
     for p in posiciones:
         e = estado_del_stop(precios.get(p["symbol"], []), [{
             "stop": p.get("stop"), "stop_fijado_al_abrir": bool(p.get("stop_fijado_al_abrir")),
-            "abierto_en": p.get("opened_at")}], ahora, p.get("currency"))
+            "abierto_en": p.get("opened_at"),
+            "desdoblamientos_sin_comprobar": bool(p.get("desdoblamientos_sin_comprobar"))}], ahora, p.get("currency"))
         p["stop_estado"], p["stop_motivo"], p["stop_precio"] = e["estado"], e["motivo"], e["elegido"]
         # El primero que lo perfora; la cotización (la de la fila) va delante.
         por = e["elegido"] if e["estado"] == "perforado" else None
@@ -1014,27 +1253,13 @@ def get_portfolio(
     service: MarketDataService = Depends(get_service),
 ):
     """Portafolio con P&L no realizado, pesos y exposición sectorial."""
-    rows = session.execute(
-        select(Position, Instrument).join(Instrument, Position.instrument_id == Instrument.id)
-    ).all()
-    _completar_perfiles(session, service, [i for p, i in rows if p.closed_at is None])
+    from app.contexto_cartera import leer_lote_guardado, leer_lotes
 
-    open_positions, closed = [], []
+    rows = leer_lotes(session, service, lambda p: p.closed_at is None)
+    _completar_perfiles(session, service, [i for _, i in rows])
+
+    open_positions = []
     for position, instrument in rows:
-        if position.closed_at is not None:
-            closed.append(
-                {
-                    "id": position.id,
-                    "symbol": instrument.symbol,
-                    "quantity": position.quantity,
-                    "cost_basis": position.cost_basis,
-                    "realized_pnl": position.realized_pnl,
-                    "opened_at": _utc_iso(position.opened_at),
-                    "closed_at": _utc_iso(position.closed_at),
-                    **_divisa_de_cerrada(_resolver_divisa(session, service, instrument, None)),
-                }
-            )
-            continue
         price, divisa, estado_precio = _cotizacion(service, instrument.symbol)
         divisa = _resolver_divisa(session, service, instrument, divisa)
         metrics = position_metrics(
@@ -1057,11 +1282,40 @@ def get_portfolio(
                 "price": price,
                 "precio_estado": estado_precio["estado"] if price is not None else "desconocido",
                 "precio_antiguedad_segundos": estado_precio["antiguedad_segundos"],
+                **({"precio_ya_no_cotiza": estado_precio["aviso"]} if estado_precio.get("ya_no_cotiza") else {}),
                 "currency": divisa,
                 "spark": _spark_cacheado(service, instrument.symbol),
                 **metrics,
+                # Por qué las acciones, el coste y el stop no son los que se escribieron.
+                "desdoblamiento": position.desdoblamiento,
+                **({"desdoblamientos_sin_comprobar": True} if position.desdoblamientos_sin_comprobar else {}),
+                **({"escala_dudosa": position.escala_dudosa} if position.escala_dudosa else {}),
             }
         )
+
+    # Las cerradas, en la escala de hoy con lo que ya se sabe (al vender se acaba de
+    # consultar): se anotaba la venta de 40 y aquí decía «4 acciones». Sin preguntar por
+    # más, que sería una llamada al día por cada símbolo vendido alguna vez; su resultado
+    # ya está en `realized_pnl`. Después de las abiertas: la cotización de estas enseña la
+    # moneda del instrumento.
+    closed = [
+        {
+            "id": position.id,
+            "symbol": instrument.symbol,
+            "quantity": (lote := leer_lote_guardado(service, position, instrument.symbol)).quantity,
+            "cost_basis": lote.cost_basis,
+            **({"desdoblamiento": lote.desdoblamiento} if lote.desdoblamiento else {}),
+            "realized_pnl": position.realized_pnl,
+            "opened_at": _utc_iso(position.opened_at),
+            "closed_at": _utc_iso(position.closed_at),
+            **_divisa_de_cerrada(_resolver_divisa(session, service, instrument, None)),
+        }
+        for position, instrument in session.execute(
+            select(Position, Instrument)
+            .join(Instrument, Position.instrument_id == Instrument.id)
+            .where(Position.closed_at.is_not(None))
+        ).all()
+    ]
 
     # El repaso por símbolo, el de Explorar, antes de marcar las filas: cada lote
     # se mira con los mismos precios que su símbolo. El mismo que revisa la
@@ -1070,6 +1324,8 @@ def get_portfolio(
 
     repaso = repaso_con_la_lista_guardada(session, service)
     _con_estado_del_stop(open_positions, repaso)
+
+    muertas = sorted({p["symbol"] for p in open_positions if p.get("precio_ya_no_cotiza")})
 
     # CONVERTIR ANTES DE SUMAR. Hasta aquí `market_value` está cada uno en su
     # moneda; sumarlos directamente daba un total creíble y equivocado, y de ese
@@ -1148,6 +1404,7 @@ def get_portfolio(
             "que baja Cartera («Descargar histórico completo») mientras siga guardado "
             f"({fmt_num(dias_largo, 0)} {plural(dias_largo, 'día', 'días')})."
         )
+    sin_splits = sorted({p["symbol"] for p in open_positions if p.get("desdoblamientos_sin_comprobar")})
     return {
         "positions": [
             {**p, "market_value_base": p.get("market_value_base"),
@@ -1188,7 +1445,11 @@ def get_portfolio(
                 # mejor dato que hay—, pero la pantalla tiene que decirlo.
                 "precios_viejos": sorted(
                     p["symbol"] for p in open_positions if p.get("precio_estado") == "viejo"
+                    and not p.get("precio_ya_no_cotiza")
                 ),
+                # Y las que ya no cotizan (compradas, excluidas), con su último precio.
+                # Aparte: ahí no ha fallado ninguna fuente ni vendrá uno más nuevo.
+                **({"ya_no_cotizan": muertas} if muertas else {}),
             },
             estres
         ),
@@ -1205,6 +1466,14 @@ def get_portfolio(
             "Las posiciones sin precio disponible se excluyen de los totales y "
             "de los pesos; el resumen indica sobre cuántas se calculó. "
             + divisas["nota"]
+            + (f" No se pudo comprobar si {lista_en_texto(sin_splits)} "
+               f"{plural(len(sin_splits), 'se ha desdoblado', 'se han desdoblado')} desde que se "
+               f"{plural(len(sin_splits), 'anotó', 'anotaron')}: las acciones, el coste y el stop podrían no ir en la "
+               "escala del precio." if sin_splits else "")
+            + "".join(f" {symbol} {dudosa}: se enseña con la lectura que deja el stop más alto. Comprueba las "
+                      "acciones y el precio de compra."
+                      for symbol, dudosa in sorted({p["symbol"]: p["escala_dudosa"] for p in open_positions
+                                                    if p.get("escala_dudosa")}.items()))
         ),
     }
 
@@ -1220,10 +1489,10 @@ class AlertCreate(BaseModel):
     price: float = Field(gt=0, allow_inf_nan=False)
 
 
-def _historico_largo(
+def _payloads_largos(
     service: MarketDataService, symbols: list[str], descargar: bool
-) -> tuple[dict[str, list[tuple[date, float]]], dict[str, str]]:
-    """Décadas de cierres por posición, para estresar contra crisis reales.
+) -> tuple[dict[str, dict], dict[str, str]]:
+    """El histórico largo de cada símbolo, como lo dio la fuente.
 
     Con `descargar=False` solo se lee la caché: la vista se abre al instante y
     no gasta una llamada por posición. Con True se rellena lo que falte, que es
@@ -1232,7 +1501,7 @@ def _historico_largo(
     omisión.
     """
     cache = getattr(service, "cache", None)
-    series: dict[str, list[tuple[date, float]]] = {}
+    payloads: dict[str, dict] = {}
     fallos: dict[str, str] = {}
     for symbol in symbols:
         payload = cache.get("price_history_long", {"symbol": symbol}) if cache else None
@@ -1244,28 +1513,39 @@ def _historico_largo(
                 continue
         if payload is None:
             fallos[symbol] = "sin histórico largo en caché (pide una descarga)"
-            continue
-        puntos = []
-        for bar in payload.get("bars") or []:
-            cierre, ts = bar.get("close"), bar.get("ts")
-            if not cierre or not ts:
-                continue
-            try:
-                puntos.append((date.fromisoformat(str(ts)[:10]), float(cierre)))
-            except ValueError:
-                continue
-        if puntos:
-            series[symbol] = sorted(puntos)
+        elif _puntos(payload.get("bars")):
+            payloads[symbol] = payload
         else:
             fallos[symbol] = "el histórico llegó vacío"
-    return series, fallos
+    return payloads, fallos
+
+
+def _historico_largo(
+    service: MarketDataService, symbols: list[str], descargar: bool
+) -> tuple[dict[str, list[tuple[date, float]]], dict[str, str]]:
+    """Décadas de cierres por posición, para estresar contra crisis reales."""
+    payloads, fallos = _payloads_largos(service, symbols, descargar)
+    return {s: _puntos(p["bars"]) for s, p in payloads.items()}, fallos
+
+
+def _serie_de_hoy(service, symbol: str, payload: dict | None, campo: str) -> list[tuple[date, float]]:
+    """Los cierres de un histórico guardado, en la escala de hoy, que es la de las
+    acciones de un lote. Vive siete días en la caché: con un desdoblamiento entre medias,
+    sigue en la de antes."""
+    from app.contexto_cartera import desdoblamientos_desde
+
+    payload = payload or {}
+    bajado = payload.get("fetched_at") or payload.get("as_of")
+    factor = desdoblamientos.factor_desde(desdoblamientos_desde(service, symbol, bajado).splits, bajado)
+    return [(d, v / factor) for d, v in _puntos(payload.get("bars"), campo)]
 
 
 def _composicion_de_etfs(
     service: MarketDataService, symbols: list[str], descargar: bool
 ) -> tuple[dict[str, list[dict]], list[str]]:
-    """Los ~10 mayores holdings de cada posición que resulte ser un ETF, y los
-    símbolos de los que no se sabe si lo son.
+    """Los ~10 mayores holdings de cada posición que resulte ser un ETF (con los
+    fondos que lleve dentro abiertos; vacía si no publica su composición, como el oro
+    de GLD), y los símbolos de los que no se sabe si lo son.
 
     No hace falta saber de antemano cuáles lo son: el proveedor responde
     `DataNotFoundError` para lo que no es un fondo, y eso ya es la respuesta. Una
@@ -1273,6 +1553,8 @@ def _composicion_de_etfs(
     cartera se leía «No hay ETFs en la cartera, o no se pudo leer su composición»,
     sin decir cuál de las dos ni cómo salir de dudas (datos reales, 24 dic).
     """
+    from app.routers.etfs import composicion_abierta
+
     cache = getattr(service, "cache", None)
     salida: dict[str, list[dict]] = {}
     sin_mirar: list[str] = []
@@ -1287,8 +1569,8 @@ def _composicion_de_etfs(
                 pass
         if payload is None:
             sin_mirar.append(symbol)
-        elif payload.get("top_holdings"):
-            salida[symbol] = payload["top_holdings"]
+        else:
+            salida[symbol] = composicion_abierta(service, {**payload, "symbol": symbol}, descargar=descargar)
     return salida, sin_mirar
 
 
@@ -1421,7 +1703,7 @@ def _fx_completo(service: MarketDataService, monedas: set[str], *, ahora: dateti
             payload = service.get("macro", series_id=fx.SERIES[moneda]["serie"], start=desde)
             puntos = fx.conocidos_en(payload.get("points") or [], ahora, payload.get("as_of"))
             series[moneda] = fx.serie_por_usd(moneda, puntos)
-            tipos[moneda] = fx.tipo_desde_observaciones(moneda, puntos, ahora, payload.get("as_of"))
+            tipos[moneda] = fx.tipo_desde_observaciones(moneda, puntos, ahora, payload.get("as_of"), payload.get("source"))
         except (DataNotFoundError, AllProvidersFailedError, fx.SinTipo) as exc:
             fallos[moneda] = str(exc)[:200]
             tipos[moneda] = {"por_usd": None, "error": str(exc)[:200]}
@@ -1452,9 +1734,10 @@ def historial_de_cartera(
     CERRADAS hasta su fecha de cierre: sin ellas la curva contaría una historia
     en la que nunca vendiste nada.
     """
-    filas = session.execute(
-        select(Position, Instrument).join(Instrument, Position.instrument_id == Instrument.id)
-    ).all()
+    from app.contexto_cartera import leer_lotes
+
+    # También las cerradas en la escala de hoy: es la de todos los cierres.
+    filas = leer_lotes(session, service)
     if not filas:
         return {"disponible": False, "nota": "No hay posiciones que recorrer."}
 
@@ -1483,10 +1766,21 @@ def historial_de_cartera(
             }
         )
 
-    series, _ = _historico_largo(service, sorted(set(symbols)), descargar)
+    # El valor, con el cierre de cada día; el rendimiento, con el ajustado por
+    # dividendos. Solo con el ajustado, 1.000 KO compradas a 57,61 «valían» 52.972 el
+    # mismo día: un −8 % antes de empezar (24 dic). Un histórico guardado antes de que
+    # trajera los dos se dibuja con el ajustado y se dice, hasta que se renueve.
+    series, con_dividendos, solo_ajustadas = {}, {}, []
+    for symbol, payload in _payloads_largos(service, sorted(set(symbols)), descargar)[0].items():
+        con_dividendos[symbol] = _serie_de_hoy(service, symbol, payload, "close")
+        series[symbol] = _serie_de_hoy(service, symbol, payload, "close_sin_dividendos")
+        if not series[symbol]:
+            series[symbol] = con_dividendos[symbol]
+            solo_ajustadas.append(symbol)
     fx_series, fallos_fx = _series_fx(service, monedas)
 
-    resultado = hist.historial(posiciones, series, fx_series, base=fx.BASE)
+    resultado = hist.historial(posiciones, series, fx_series, base=fx.BASE, con_dividendos=con_dividendos,
+                               solo_ajustadas=solo_ajustadas)
     return {**resultado, "fallos_de_cambio": fallos_fx, "sin_moneda": sin_moneda}
 
 
@@ -1503,11 +1797,9 @@ def riesgo_de_cartera(
     apuestas independientes hay detrás de N tickers, y qué le habría pasado a
     esta mezcla en 2008, 2020 y 2022.
     """
-    rows = session.execute(
-        select(Position, Instrument)
-        .join(Instrument, Position.instrument_id == Instrument.id)
-        .where(Position.closed_at.is_(None))
-    ).all()
+    from app.contexto_cartera import leer_lotes
+
+    rows = leer_lotes(session, service, lambda p: p.closed_at is None)
     if not rows:
         # `sin_posiciones`: no hay nada que descargar, y la pantalla no ofrece la
         # descarga (revisión 12, visual). Sin precio, en cambio, reintentar sí vale.
@@ -1793,6 +2085,8 @@ def list_alerts(
     uno a su manera, la app podría decir «cumplida» de algo que el cron nunca
     avisó, y no habría forma de saber cuál de los dos tiene razón.
     """
+    from app.contexto_cartera import desdoblamientos_desde
+
     rows = session.execute(
         select(Alert, Instrument).join(Instrument, Alert.instrument_id == Instrument.id)
     ).all()
@@ -1806,14 +2100,17 @@ def list_alerts(
             price, fallo, detalle = vigilancia.obtener_precio(buscar, instrument.symbol, reintentos=0)
         else:
             price, fallo, detalle = None, None, None
-        r = vigilancia.evaluar_y_registrar(alert, instrument.symbol, price, fallo, detalle, ahora)
+        consulta = desdoblamientos_desde(service, instrument.symbol, alert.created_at)
+        # Ni cuenta como revisión seguida: abrir la app no es una pasada.
+        r = vigilancia.evaluar_y_registrar(
+            alert, instrument.symbol, price, fallo, detalle, ahora, consulta=consulta, sumar_errores=False)
         veredicto = r["veredicto"]
         out.append(
             {
                 "id": alert.id,
                 "symbol": instrument.symbol,
                 "kind": alert.kind,
-                "condition": alert.condition or {},
+                "condition": vigilancia.condicion_de_hoy(alert, consulta.splits),
                 "active": alert.active,
                 "current_price": price,
                 # `triggered` sigue siendo tri-estado: None significa «no se ha
@@ -1851,10 +2148,14 @@ def create_alert(
     session: Session = Depends(get_session),
     service: MarketDataService = Depends(get_service),
 ):
+    from app.contexto_cartera import desdoblamientos_desde
+
     instrument = get_or_create_instrument(session, body.symbol, service)
     condicion = {"op": body.op, "price": body.price}
     # Dos alertas idénticas mandarían dos avisos idénticos. Crear la misma otra
-    # vez devuelve la que ya existe, diciéndolo.
+    # vez devuelve la que ya existe, diciéndolo. Si esa ya saltó, se rearma: pedirla
+    # otra vez es pedir que avise otra vez, y devolver la gastada la dejaba en la
+    # lista sin avisar nunca.
     for existente in session.execute(
         select(Alert).where(
             Alert.instrument_id == instrument.id,
@@ -1862,8 +2163,13 @@ def create_alert(
             Alert.active.is_(True),
         )
     ).scalars():
-        if existente.condition == condicion:
-            return {"id": existente.id, "symbol": instrument.symbol, "duplicada": True}
+        splits = desdoblamientos_desde(service, instrument.symbol, existente.created_at).splits
+        if vigilancia.condicion_de_hoy(existente, splits) == condicion:
+            rearmada = existente.triggered_at is not None
+            if rearmada:
+                vigilancia.rearmar(existente, condicion, datetime.now(timezone.utc))
+                session.commit()
+            return {"id": existente.id, "symbol": instrument.symbol, "duplicada": True, "rearmada": rearmada}
     alert = Alert(
         instrument_id=instrument.id,
         kind="price",
@@ -1871,7 +2177,7 @@ def create_alert(
     )
     session.add(alert)
     session.commit()
-    return {"id": alert.id, "symbol": instrument.symbol, "duplicada": False}
+    return {"id": alert.id, "symbol": instrument.symbol, "duplicada": False, "rearmada": False}
 
 
 @router.delete("/alerts/{alert_id}")

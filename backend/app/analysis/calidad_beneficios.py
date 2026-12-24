@@ -25,7 +25,7 @@ Lo que mide cada categoría y por qué importa:
 - **Calidad del FCF.** El beneficio crece y la caja no.
 
 Límite dicho en alto: las partidas no recurrentes salen de etiquetas XBRL
-concretas y «la primera etiqueta con datos gana». Lo que se encuentra es real;
+concretas y se lee una sola por partida. Lo que se encuentra es real;
 lo que no aparece puede existir con otra etiqueta.
 """
 

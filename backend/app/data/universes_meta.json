@@ -7,7 +7,7 @@
     },
     "nasdaq": {
       "source": "https://raw.githubusercontent.com/JerBouma/FinanceDatabase/main/compression/equities.bz2",
-      "companies": 310
+      "companies": 276
     },
     "canada": {
       "source": "https://raw.githubusercontent.com/JerBouma/FinanceDatabase/main/compression/equities.bz2",

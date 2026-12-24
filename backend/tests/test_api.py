@@ -92,16 +92,20 @@ def test_history_calcula_indicadores_alineados(client):
     assert resp.status_code == 200
     data = resp.json()
     n = len(data["bars"])
-    assert n == 22  # rango 1M = 22 barras diarias
+    # 1M va por fecha: del 4 de febrero al 4 de marzo, la última barra. Antes eran
+    # 22 barras contadas, y los indicadores salían solo de ellas (24 dic).
+    assert (data["bars"][0]["ts"][:10], data["bars"][-1]["ts"][:10]) == ("2025-02-04", "2025-03-04")
+    assert n == 29
     ind = data["indicators"]
     # Toda serie de indicadores va alineada barra a barra.
     for key in ("sma20", "sma50", "sma200", "rsi14"):
         assert len(ind[key]) == n
     assert len(ind["macd"]["macd"]) == n
-    # Con 22 barras: SMA20 definida al final, SMA50 aún no.
-    assert ind["sma20"][-1] is not None
-    assert ind["sma20"][0] is None
-    assert all(v is None for v in ind["sma50"])
+    # Se calculan con las 60 barras que hay y se recortan después: SMA20 definida
+    # desde la primera, SMA50 solo al final y SMA200, sin historia, en ninguna.
+    assert None not in ind["sma20"]
+    assert ind["sma50"][0] is None and ind["sma50"][-1] is not None
+    assert all(v is None for v in ind["sma200"])
     # Serie estrictamente alcista → RSI saturado en 100.
     assert ind["rsi14"][-1] == pytest.approx(100.0)
 

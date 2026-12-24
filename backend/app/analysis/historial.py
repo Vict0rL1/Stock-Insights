@@ -22,7 +22,14 @@ Se usa la observación de FRED vigente en cada fecha.
 
 **3. Al lado va lo invertido.** Una curva de valor sola no dice si vas ganando:
 hay que verla contra lo que pusiste. Y como la aportación cambia cuando abres o
-cierras, la línea de coste es escalonada — esos escalones son las decisiones.
+cierras, la línea de coste es escalonada — esos escalones son las decisiones. Por
+eso cada compra va al tipo del día en que se hizo y no se mueve: con el de cada
+día, lo «invertido» en 100 RY.TO oscilaba entre 8.494 y 10.364 dólares sin comprar
+ni vender nada, y acababa en 8.715 con la tarjeta diciendo 10.364 (24 dic).
+
+**4. El valor no lleva dividendos; el rendimiento, sí.** El valor de un día es el
+cierre de ese día. El rendimiento sale de los cierres ajustados por dividendos,
+como si se reinvirtieran, y se dice.
 """
 
 from __future__ import annotations
@@ -64,12 +71,16 @@ def historial(
     *,
     base: str = "USD",
     hoy: date | None = None,
+    con_dividendos: dict[str, list[tuple[date, float]]] | None = None,
+    solo_ajustadas: list[str] | None = None,
 ) -> dict:
     """Valor e inversión de la cartera, día a día.
 
     `posiciones` llevan `symbol`, `quantity`, `cost_basis`, `currency`,
     `opened_at` y `closed_at` (o None). `series` son los cierres por símbolo y
-    `tipos` las series de «unidades por dólar» por divisa.
+    `tipos` las series de «unidades por dólar» por divisa. `con_dividendos`: los
+    cierres ajustados por dividendos, para el rendimiento (sin ellos, los de
+    `series`); `solo_ajustadas`: los símbolos de los que no hay otros.
     """
     hoy = hoy or date.today()
     if not posiciones:
@@ -77,6 +88,7 @@ def historial(
 
     tipos = tipos or {}
     idx_precio = {s: _indice(p) for s, p in series.items() if p}
+    idx_total = {**idx_precio, **{s: _indice(p) for s, p in (con_dividendos or {}).items() if p}}
     idx_fx = {m: _indice(t) for m, t in ((m, fx.puntos_en_banda(m, t)) for m, t in tipos.items()) if t}
 
     usables, excluidas = [], []
@@ -142,24 +154,28 @@ def historial(
         }
 
     cierres = sorted({p["closed_at"] for p in usables if p.get("closed_at")})
+    # Lo que costó cada lote, una vez y al tipo del día de su compra: la regla de la
+    # tarjeta «Invertido» (`portfolio._coste_al_tipo_de_compra`), también cuando la
+    # serie no llega hasta allí: el de hoy, y se dice.
+    costes, al_tipo_de_hoy = [], []
+    for p in usables:
+        tipo = 1.0
+        if p["currency"] != base:
+            tipo = _vigente(*idx_fx[p["currency"]], p["opened_at"])
+            if not tipo:
+                tipo = _vigente(*idx_fx[p["currency"]], hoy)
+                al_tipo_de_hoy.append(p["symbol"])
+        costes.append(p["quantity"] * p["cost_basis"] / tipo if tipo else None)
     puntos = []
     for d in calendario:
         valor = invertido = 0.0
         abiertas = 0
-        for p in usables:
-            if d < p["opened_at"] or (p.get("closed_at") and d >= p["closed_at"]):
+        for p, coste in zip(usables, costes):
+            unitario = _unitario(p, d, idx_precio, idx_fx, base)
+            if unitario is None or coste is None:
                 continue
-            precio = _vigente(*idx_precio[p["symbol"]], d)
-            if precio is None:
-                continue
-            factor = 1.0
-            if p["currency"] != base:
-                por_usd = _vigente(*idx_fx[p["currency"]], d)
-                if not por_usd:
-                    continue  # sin tipo vigente ese día, esa posición no cuenta
-                factor = 1.0 / por_usd
-            valor += p["quantity"] * precio * factor
-            invertido += p["quantity"] * p["cost_basis"] * factor
+            valor += p["quantity"] * unitario
+            invertido += coste
             abiertas += 1
         puntos.append(
             {
@@ -170,7 +186,7 @@ def historial(
             }
         )
 
-    _encadenar_indice(puntos, usables, calendario, idx_precio, idx_fx, base)
+    _encadenar_indice(puntos, usables, calendario, idx_precio, idx_total, idx_fx, base)
 
     return {
         "disponible": True,
@@ -182,8 +198,25 @@ def historial(
         "excluidas": excluidas,
         "cierres": [c.isoformat() for c in cierres],
         "resumen": _resumen(puntos),
-        "aviso": _aviso(base, cierres, excluidas, any(p["currency"] != base for p in usables)),
+        "aviso": _aviso(
+            base, cierres, excluidas, any(p["currency"] != base for p in usables),
+            al_tipo_de_hoy=sorted(set(al_tipo_de_hoy)),
+            con_dividendos=con_dividendos is not None,
+            solo_ajustadas=sorted({p["symbol"] for p in usables} & set(solo_ajustadas or [])),
+        ),
     }
+
+
+def _unitario(p: dict, d: date, idx: dict, idx_fx: dict, base: str) -> float | None:
+    """Lo que valía una acción de este lote el día `d`, en la base. None si el lote
+    no estaba abierto, o sin precio o sin tipo vigente: ese día no cuenta."""
+    if d < p["opened_at"] or (p.get("closed_at") and d >= p["closed_at"]):
+        return None
+    precio = _vigente(*idx[p["symbol"]], d)
+    if precio is None or p["currency"] == base:
+        return precio
+    por_usd = _vigente(*idx_fx[p["currency"]], d)
+    return precio / por_usd if por_usd else None
 
 
 def _encadenar_indice(
@@ -191,6 +224,7 @@ def _encadenar_indice(
     posiciones: list[dict],
     calendario: list[date],
     idx_precio: dict,
+    idx_total: dict,
     idx_fx: dict,
     base: str,
 ) -> None:
@@ -207,46 +241,36 @@ def _encadenar_indice(
     decisión de vender presentada como un golpe del mercado. Exactamente lo
     contrario de lo que sirve para saber si aguantarías otra vez.
 
-    Cada día se encadena el retorno calculado SOLO sobre las posiciones que
-    estaban abiertas ese día y el anterior. Una que entra o sale no aporta
-    retorno el día del movimiento: aporta a partir del siguiente. Así el índice
-    mide lo que hizo el mercado con tu dinero, y el valor bruto mide cuánto
-    dinero había — dos preguntas distintas que estaban dando un solo número.
+    Cada día se encadena el retorno calculado SOLO sobre los lotes que estaban
+    abiertos ese día y el anterior. Uno que entra o sale no aporta retorno el día
+    del movimiento: aporta a partir del siguiente. Así el índice mide lo que hizo
+    el mercado con tu dinero, y el valor bruto mide cuánto dinero había — dos
+    preguntas distintas que estaban dando un solo número.
+
+    El peso de cada lote es lo que valía el día ANTERIOR. Con el de ese mismo día,
+    que ya lleva dentro la subida, lo que más sube pesaba de más todos los días: KO
+    y NVDA compradas a partes iguales y sin tocar subieron un 133,9 % y salía
+    «+188,7 %». Y por lote, no por símbolo: el segundo pisaba al primero, y KO en
+    lotes de 999 y 1 contaba como una sola acción (24 dic).
+
+    `idx_total`: los cierres ajustados por dividendos, que son los que dan el
+    retorno; el peso sale de lo que valía de verdad (`idx_precio`).
     """
     valor = 100.0
-    previo: dict[str, float] | None = None
+    previo: dict[int, tuple[float, float]] = {}
 
     for i, d in enumerate(calendario):
-        actuales: dict[str, float] = {}
-        pesos: dict[str, float] = {}
-        for p in posiciones:
-            if d < p["opened_at"] or (p.get("closed_at") and d >= p["closed_at"]):
-                continue
-            precio = _vigente(*idx_precio[p["symbol"]], d)
-            if precio is None:
-                continue
-            factor = 1.0
-            if p["currency"] != base:
-                por_usd = _vigente(*idx_fx[p["currency"]], d)
-                if not por_usd:
-                    continue
-                factor = 1.0 / por_usd
-            unitario = precio * factor
-            actuales[p["symbol"]] = unitario
-            pesos[p["symbol"]] = p["quantity"] * unitario
-
-        if previo is not None:
-            # Solo las que estaban a ambos lados del día: las que entran o salen
-            # no tienen retorno que aportar sin contaminarlo con el movimiento.
-            comunes = [s for s in actuales if s in previo and previo[s]]
-            peso_total = sum(pesos[s] for s in comunes)
-            if peso_total > 0:
-                r = sum(
-                    (pesos[s] / peso_total) * (actuales[s] / previo[s] - 1) for s in comunes
-                )
-                valor *= 1 + r
+        actual: dict[int, tuple[float, float]] = {}
+        for n, p in enumerate(posiciones):
+            precio, total = (_unitario(p, d, idx, idx_fx, base) for idx in (idx_precio, idx_total))
+            if precio and total:
+                actual[n] = (p["quantity"] * precio, total)
+        comunes = [n for n in actual if n in previo]
+        peso_total = sum(previo[n][0] for n in comunes)
+        if peso_total > 0:
+            valor *= sum(previo[n][0] * actual[n][1] / previo[n][1] for n in comunes) / peso_total
         puntos[i]["indice"] = round(valor, 3)
-        previo = actuales
+        previo = actual
 
 
 def _adelgazar(puntos: list[dict], maximo: int = MAX_PUNTOS) -> list[dict]:
@@ -318,7 +342,8 @@ def _resumen(puntos: list[dict]) -> dict:
     }
 
 
-def _aviso(base: str, cierres: list[date], excluidas: list[dict], hay_divisas: bool) -> str:
+def _aviso(base: str, cierres: list[date], excluidas: list[dict], hay_divisas: bool, *,
+           al_tipo_de_hoy: list[str], con_dividendos: bool, solo_ajustadas: list[str]) -> str:
     partes = [
         f"Es el valor de las posiciones ABIERTAS en {base}, no el de tu cuenta: el "
         "efectivo que anotas no entra en la curva, ni el de cada venta tampoco."
@@ -333,8 +358,18 @@ def _aviso(base: str, cierres: list[date], excluidas: list[dict], hay_divisas: b
     if hay_divisas:
         partes.append(
             "Cada día se convierte con el tipo vigente ESE día, no con el de hoy: "
-            "usar el actual convertiría un movimiento de divisa en uno de la acción."
+            "usar el actual convertiría un movimiento de divisa en uno de la acción. "
+            "Lo invertido, con el del día de cada compra: no se mueve si no compras ni vendes."
         )
+    if al_tipo_de_hoy:
+        partes.append(f"El coste de {', '.join(al_tipo_de_hoy[:4])} va al tipo de hoy: la serie no llega a su compra.")
+    if con_dividendos:
+        partes.append("El rendimiento y la peor caída cuentan los dividendos, como si se reinvirtieran; "
+                      "la línea de valor y lo invertido, no.")
+    if solo_ajustadas:
+        partes.append(
+            f"De {', '.join(solo_ajustadas[:4])}{'…' if len(solo_ajustadas) > 4 else ''} solo hay cierres ajustados "
+            "por dividendos: su valor de antes sale por debajo del que tuvo.")
     if excluidas:
         # Con el motivo de cada una: «por no tener histórico» se decía también de
         # una moneda desconocida o en céntimos, que lo tienen y no se convierten.

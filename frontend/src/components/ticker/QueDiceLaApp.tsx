@@ -39,8 +39,9 @@ import { FactoresDeConfianza, NIVEL } from './QueCambioSection'
  *    qué →»; decía «Comprar» en verde (revisión 15, costuras H4).
  *
  *  `frase`: la del aviso cuando el repaso contradice a la traza (el stop
- *  perforado o sin comprobar con una decisión que no es vender); si no, la de la
- *  traza (`fraseDeLaApp`). */
+ *  perforado o sin comprobar con una decisión que no es vender) o sabe más que ella
+ *  (sin puntuación, la traza decía «La app no puede decidir» bajo un «Mantener» que
+ *  sale de su stop; visto con AAPL, 24 dic); si no, la de la traza (`fraseDeLaApp`). */
 export function avisoDeLaFicha(a: AnalisisEmpresa, repaso: RepasoDeCartera | undefined, moneda: string | null) {
   const d = a.decision
   const stop = carteraRepasada(repaso) ? (repaso.posiciones.find((p) => p.symbol === a.symbol) ?? null) : null
@@ -50,7 +51,7 @@ export function avisoDeLaFicha(a: AnalisisEmpresa, repaso: RepasoDeCartera | und
   const tesis = tesisDelAnalisis(a.tesis)
   const aviso = avisoDe({ decision: d, stop, tamano: tamanoDelCosteDeOportunidad(a.coste_oportunidad), moneda, tesis })
   if (aviso.tipo === 'revisar_tesis') return { aviso, frase: [aviso.frase, ...aviso.pasos].join(' ') }
-  if (stop === null || stop.estado === 'por_encima' || d.action === 'vender') {
+  if (stop === null || (stop.estado === 'por_encima' && d.action !== 'sin_datos') || d.action === 'vender') {
     return { aviso, frase: fraseDeLaApp(d, { moneda }) }
   }
   const otroStop = d.levels?.stop

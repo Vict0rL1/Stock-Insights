@@ -115,7 +115,10 @@ export interface FinancialPeriod {
 
 export interface RatioPeriod {
   fiscal_year: string
-  [key: string]: string | number | null | undefined
+  /** Por qué ROE, ROIC o deuda/capital van sin cifra teniendo los datos: patrimonio
+   *  o capital invertido no positivo. Ausente si no pasa. */
+  sin_lectura?: Record<string, string>
+  [key: string]: string | number | null | undefined | Record<string, string>
 }
 
 export interface Financials extends Sourced {
@@ -129,6 +132,9 @@ export interface Financials extends Sourced {
     eps_cagr: number | null
     fcf_cagr: number | null
   }
+  /** La acción se desdobló después de presentar las cuentas: el BPA de la tabla va en
+   *  la escala del precio de hoy, no como en el filing (o no se pudo comprobar). */
+  nota_escala?: string
 }
 
 export interface AltmanZ {
@@ -226,6 +232,17 @@ export interface YieldCurve {
   spread_10y_2y: number | null
   spread_series: { ts: string; value: number | null }[]
   note: string
+  /** Por qué no hay ninguna cifra (FRED caído, sin clave): un 200 con `error`. */
+  error?: string | null
+  /** Qué plazos no se leyeron, o que es la última copia guardada. */
+  aviso?: string | null
+}
+
+/** `/api/market/macro`; `error` y `aviso`, como en la curva. */
+export interface Macro {
+  indicators: MacroIndicator[]
+  error?: string | null
+  aviso?: string | null
 }
 
 export interface MacroIndicator {
@@ -276,23 +293,27 @@ export interface EtfData extends Sourced {
   currency: string | null
   top_holdings: EtfHolding[]
   sector_weights: Record<string, number>
+  /** Por qué no hay composición («Yahoo no publica la composición de este fondo»). */
+  composicion_error?: string | null
   coverage_note?: string
 }
 
 export interface EtfOverlap {
   a: string
   b: string
-  /** `null` = no se pudo leer la composición. NO es 0 %: es desconocido. */
+  /** `null` = no hay composición de alguno de los dos. NO es 0 %: es desconocido. */
   overlap_weight: number | null
   desconocido?: boolean
   motivo?: string | null
   shared_count: number | null
   common_holdings: {
     symbol: string
-    weight_a: number
-    weight_b: number
-    min_weight: number
+    weight_a: number | null
+    weight_b: number | null
+    min_weight: number | null
   }[]
+  /** Compartidas sin peso publicado: cuentan como compartidas y no suman. */
+  pesos_desconocidos?: string[]
   note: string
 }
 
@@ -325,6 +346,8 @@ export interface ScreenCheck {
   passed: boolean
   /** «sin_dato» no es un suspenso: falta el dato (revisión 12, visual). */
   estado: 'pasa' | 'no_pasa' | 'sin_dato'
+  /** Un múltiplo negativo frente a un máximo: hay cifra, pero no se puede comparar. */
+  motivo?: string
 }
 
 export interface ScreenRow {
@@ -411,9 +434,49 @@ export interface PortfolioPosition {
   stop_precio?: PrecioDelStop | null
   /** Ganancia/pérdida en la base causada solo por el tipo de cambio. */
   efecto_divisa_base?: number | null
+  /** «se desdobló 10×1 el 10 jun 2024», si pasó después de comprarla: las acciones,
+   *  el coste y el stop de la fila van ya en la escala de hoy. */
+  desdoblamiento?: string | null
+  /** No se pudo comprobar si hubo otro: la fila podría no ir en la escala del precio. */
+  desdoblamientos_sin_comprobar?: boolean
   /** `viejo` = precio rescatado de caché porque todas las fuentes fallaron. */
   precio_estado?: 'valido' | 'viejo' | 'desconocido'
   precio_antiguedad_segundos?: number | null
+  /** El aviso de que ya no cotiza, con la fecha de su último precio. Ausente si es
+   *  viejo porque fallaron las fuentes. */
+  precio_ya_no_cotiza?: string
+}
+
+/** Lo que se manda al anotar una compra. */
+export interface PosicionNueva {
+  symbol: string
+  quantity: number
+  cost_basis: number
+  /** «AAAA-MM-DD»; ausente, ahora. */
+  opened_at?: string
+  /** Repetir la que el servidor rechazó por igual a otra recién anotada. */
+  confirmar_duplicado?: boolean
+}
+
+export interface PosicionCreada {
+  id: number
+  symbol: string
+  thesis_id?: number | null
+  stop_por_clase?: boolean
+  stop_provisional?: boolean
+  /** Lo tecleado estaba en la escala de antes de un desdoblamiento y se guardó en
+   *  la de hoy: qué se anotó y por qué. */
+  aviso_desdoblamiento?: string | null
+}
+
+export interface VentaAnotada {
+  id: number
+  realized_pnl: number
+  /** Acciones del lote que siguen abiertas: 0 si se cerró entero. */
+  restante?: number
+  /** Como al anotar una compra, si se vendió antes de un desdoblamiento. También
+   *  cuando no se pudo comprobar si lo hubo. */
+  aviso_desdoblamiento?: string | null
 }
 
 export interface DivisasDeCartera {
@@ -421,7 +484,8 @@ export interface DivisasDeCartera {
   mezcla_de_divisas: boolean
   monedas: Record<string, number>
   sin_convertir: { id?: number | null; symbol?: string; moneda?: string | null; motivo: string }[]
-  tipos_usados: Record<string, { por_usd: number; fecha: string | null; serie: string }>
+  /** `fuente`: ya escrita para la pantalla («FRED DEXCAUS», «Yahoo Finance»). */
+  tipos_usados: Record<string, { por_usd: number; fecha: string | null; serie: string; fuente: string }>
   /** Ganancia (+) o pérdida (−) en la base causada solo por el tipo de cambio desde la compra. */
   efecto_divisa_base?: number | null
   /** Posiciones cuyo coste se convirtió al tipo de hoy por no haber serie hasta su compra. */
@@ -518,6 +582,8 @@ export interface Portfolio {
     realizado_sin_convertir?: string[]
     /** Posiciones valoradas con un precio viejo: entran en el total, avisando. */
     precios_viejos?: string[]
+    /** Las que ya no cotizan, con su último precio: entran en el total, avisando. */
+    ya_no_cotizan?: string[]
     priced_positions: number
     total_positions: number
     /** Ninguna rentabilidad viaja sola: esta es la caída que la acompaña. */
@@ -542,6 +608,8 @@ export interface PriceAlert {
   triggered: boolean | null
   estado: 'ok' | 'sin_precio' | 'error' | 'condicion_invalida' | 'desactivada'
   motivo: string
+  /** Cuándo saltó. Una alerta salta UNA vez: con esto puesto ya no avisa, se cumpla
+   *  hoy la condición o no, hasta que se vuelve a pedir. */
   triggered_at: string | null
   /** Cuándo se comprobó por última vez (cron o pestaña). */
   last_evaluated_at?: string | null
@@ -562,7 +630,12 @@ export interface Vigilancia {
   ultima_completa?: string | null
   revisadas?: number | null
   nuevas?: number | null
+  /** De las revisadas, las que ya saltaron y no vuelven a avisar. */
+  ya_saltadas?: number | null
   no_evaluables?: number | null
+  /** Por qué la última revisión no pudo con NINGUNA alerta; los recuentos van
+   *  entonces en `null`. */
+  error_alertas?: string | null
   /** El repaso de stops de la última revisión (el mismo de `/api/portfolio`). */
   stops?: VigilanciaStops | null
   /** `null` con una marca de antes de los avisos por correo. */
@@ -604,6 +677,9 @@ export interface ScenarioRecord {
   implied_upside_pct: number | null
   estimate_error_pct?: number | null
   reason: string | null
+  /** Los precios de entonces van en la escala de hoy tras un desdoblamiento, o no se
+   *  pudo comprobar si lo hubo. */
+  aviso_escala?: string
 }
 
 export interface ThesisRecord {
@@ -719,7 +795,13 @@ export interface DailyPrice {
   spark: number[]
   points: number
   source: string | null
+  /** Cuándo se descargó. */
   as_of: string | null
+  /** De qué día es el último cierre (AAAA-MM-DD). Ausente en una lista guardada antes. */
+  fecha_cierre?: string | null
+  /** Si ese día había acabado al descargarlo. Si no, no es un cierre, sino el precio
+   *  de ese momento (`as_of`); ausente o null, no se sabe. */
+  sesion_cerrada?: boolean | null
 }
 
 export type DecisionAction =
@@ -781,6 +863,12 @@ export interface Decision {
   cambiaria?: AlternativaDecision[]
   /** En la cola de la lista diaria la traza no viaja: está en la ficha. */
   traza_en_ficha?: boolean
+  /** No se pudo consultar el calendario de resultados: la regla de los próximos 7
+   *  días está sin comprobar. Ausente si se consultó. */
+  sin_calendario?: boolean
+  /** Cuándo fue el último precio de algo que ya no cotiza (comprada, excluida).
+   *  Ausente si cotiza, o si el precio es viejo porque fallaron las fuentes. */
+  ya_no_cotiza_desde?: string
 }
 
 export interface ReglaTraza {
@@ -973,9 +1061,13 @@ export interface TodayResponse {
   fallidas?: number
   /** Nada pendiente ni fallido: la lista cubre el mercado. */
   complete: boolean
+  /** Cuántas van con la última copia de sus cuentas porque EDGAR no responde. */
+  cuentas_viejas?: number
   fetched_now: number
   data_meta: UniversesMeta | Record<string, never>
-  unavailable: { symbol: string; reason: string }[]
+  /** Las que no se pudieron puntuar. Sin `name` en una lista guardada de antes: quien
+   *  busca por nombre no puede decir que no esté. */
+  unavailable: { symbol: string; name?: string | null; reason: string }[]
   calibrated: boolean
   momentum_source: string | null
   note: string
@@ -1024,7 +1116,7 @@ export interface EstadoReglas {
     ventaja_pct: number | null
   } | null
   version_metodo: number
-  /** La orden que lo vuelve a ejecutar (README, «El backtest de reglas»). */
+  /** La orden que lo vuelve a ejecutar (docs/MOTOR.md, «El backtest de reglas»). */
   como_ejecutar: string
 }
 
@@ -1059,11 +1151,15 @@ export interface PrecioDelStop {
   proveedor: string | null
   /** De cuándo es el precio, con zona. */
   fecha: string | null
+  /** El último cruce de algo que ya no cotiza. */
+  ya_no_cotiza?: boolean
 }
 
 export interface StopDePosicion {
   symbol: string
   en_lista: boolean
+  /** Es de este mercado y la lista no la pudo puntuar: por qué. */
+  sin_puntuar?: string
   /** Del mercado de la lista, pero una lista parcial aún no la ha puntuado: no
    *  es «de fuera». Ausente en una respuesta anterior. */
   pendiente?: boolean
@@ -1077,6 +1173,11 @@ export interface StopDePosicion {
   /** Todos los precios que se miraron, el más reciente primero. */
   precios?: PrecioDelStop[]
   moneda: string | null
+  /** No se pudo comprobar si se ha desdoblado desde que se anotó: sus cifras podrían no ir
+   *  en la escala del precio. */
+  desdoblamientos_sin_comprobar?: boolean
+  /** Se ha desdoblado y no se sabe si se anotó antes o después: la frase que lo dice. */
+  escala_dudosa?: string
   /** El más alto de los de sus lotes (`portfolio.stop_del_lote`, el del Portafolio). */
   stop: number | null
   stop_fijado_al_abrir: boolean
@@ -1149,6 +1250,10 @@ export interface EarningsEvent {
 export interface CalendarioMercado {
   events: EarningsEvent[] | null
   total?: number | null
+  /** Los de tu cartera, buscados en todo el calendario; con el símbolo como lo tienes. */
+  tuyos?: { symbol: string; date: string | null }[] | null
+  /** Las tuyas de otra bolsa (SHOP.TO) sin evento: no se sabe si presentan. */
+  sin_cubrir?: string[] | null
   error?: string | null
   source?: string
   as_of?: string
@@ -1160,6 +1265,9 @@ export interface CalendarioMercado {
 export interface MultipleStats {
   available: boolean
   n: number
+  /** Primera y última observación (ISO): cada múltiplo empieza cuando puede. */
+  desde?: string
+  hasta?: string
   reason?: string
   current?: number | null
   median?: number
@@ -1177,7 +1285,8 @@ export interface ValuationHistory {
   multiples: Record<string, MultipleStats>
   cheapness_score: number | null
   reading: string
-  years_covered: number
+  /** Los años medidos entre la primera y la última observación, no los pedidos. */
+  years_covered: number | null
   caveats: string[]
 }
 
@@ -1271,6 +1380,8 @@ export interface DeepDiveReport {
     total_debt: number | null
     cash: number | null
     debt_to_equity: number | null
+    /** Por qué `debt_to_equity` va sin cifra con patrimonio negativo; ausente si no pasa. */
+    deuda_capital_motivo?: string
     interest_coverage: number | null
     altman_z: AltmanZ
     piotroski_f: { score: number | null; max_possible: number; signals: PiotroskiSignal[] }
@@ -1473,6 +1584,9 @@ export interface PercentilHistorico {
   n: number
   actual: number | null
   motivo?: string
+  /** Solo cuando pasa: el dato está, pero con patrimonio o capital invertido no
+   *  positivo el cociente no dice nada (`motivo`). */
+  sin_lectura?: true
   percentil?: number | null
   percentil_favorable?: number | null
   orientacion?: 'alto_mejor' | 'bajo_mejor'
@@ -1484,7 +1598,7 @@ export interface PercentilHistorico {
 }
 
 export interface AvisoHistorico {
-  tipo: 'deterioro' | 'maximo'
+  tipo: 'deterioro' | 'maximo' | 'sin_lectura'
   metricas: string[]
   advertencia: string
 }
@@ -1535,6 +1649,13 @@ export interface MultifactorResult {
   evaluadas: number
   sin_datos: { symbol: string; motivo: string }[]
   pendientes: string[]
+  /** Fuera del ranking porque una fuente falló (precio o cuentas), no por no tener datos. */
+  fallidas: { symbol: string; motivo: string }[]
+  /** Con las últimas cuentas guardadas, ya caducadas: EDGAR no responde. */
+  cuentas_viejas?: string[]
+  /** Con el precio de una copia guardada: Yahoo no responde. */
+  precios_viejos?: string[]
+  /** Nada pendiente, fallido ni con cuentas viejas, y con EDGAR configurado. */
   completo: boolean
   nota_cobertura: string
   nota_coste: string
@@ -1604,6 +1725,8 @@ export interface Verificacion {
   tasa: number | null
   nota: string
   fallos: { campo: string; cita: string }[]
+  /** «comunicado»: de un 8-K se leyó el anexo, no la portada. */
+  documento?: string
 }
 
 export interface Extraccion {
@@ -1655,10 +1778,19 @@ export interface DatosComparacion {
   variaciones_calculadas: VariacionCalculada[]
 }
 
+/** Lo justo para nombrar y enlazar un reporte ya analizado. */
+export interface ReporteAnalizado {
+  accession_no: string
+  form_type: string
+  filed_at: string
+  source_url: string
+}
+
 export interface Comparacion extends Omit<Extraccion, 'datos'> {
   disponible: true
   datos: DatosComparacion
-  contra: FilingRef
+  /** `null` en una comparación guardada antes de anotar contra cuál se hizo. */
+  contra: ReporteAnalizado | null
   nota: string
 }
 
@@ -1681,6 +1813,13 @@ export interface CosteEstimado {
   secciones_ausentes: string[]
   presupuesto: { cabe: boolean; tokens_estimados: number; nota: string | null }
   coste: { tokens_entrada: number | null; usd_estimado: number | null; nota: string }
+}
+
+export interface CosteDeComparar {
+  symbol: string
+  actual: ReporteAnalizado
+  contra: ReporteAnalizado
+  coste: CosteEstimado['coste']
 }
 
 export interface EarningsDisponibles {
@@ -1706,11 +1845,14 @@ export interface SerieGuidance {
 
 export interface EarningsHistorial {
   symbol: string
-  extracciones: Extraccion[]
-  comparaciones: Extraccion[]
+  /** `comparable_con`: el analizado inmediatamente anterior, si lo hay. `analizado`: false en
+   *  un 8-K del que solo se leyó la portada, que se puede volver a analizar. */
+  extracciones: (Extraccion & { comparable_con: ReporteAnalizado | null; analizado?: boolean })[]
+  comparaciones: Comparacion[]
   trimestres: number
   serie_guidance: SerieGuidance[]
   nota: string
+  disclaimer: string
 }
 
 // ---------------------------------------------------------------------------
@@ -1786,6 +1928,8 @@ export interface DcfInverso {
       discount_rate: number
       crecimiento_implicito: number | null
       motivo: string | null
+      /** Solo sin solución: «más del 60 %» o «una caída de más del 50 %». */
+      texto?: string
     }[]
     rango?: { bajo: number; alto: number }
     nota: string
@@ -1868,6 +2012,11 @@ export interface Valoracion {
    *  con escenarios tuyos pensados para un FCF del otro signo. Lo propuesto
    *  siempre va en orden (revisión 15, H1). */
   aviso_orden?: string
+  /** Solo en un banco o una aseguradora: su flujo operativo no es caja libre. */
+  aviso_financiera?: string
+  /** Que las acciones no son las del filing tal cual, o que no se pudo comprobar que sean
+   *  las que cotizan (un ADR). También va al final de `nota_supuestos`. */
+  aviso_acciones?: string
   disclaimer: string
   computed_by: string
 }
@@ -1880,6 +2029,9 @@ export type DcfDelInforme = (ResumenValoracion & { disponible: true }) | { dispo
  *  `Valoracion` que trae también el `dcf` del informe completo. Una sola forma
  *  para las dos vistas; aquí la deuda neta puede faltar (el informe no da 422). */
 export interface ResumenValoracion {
+  /** Como en `Valoracion`. */
+  aviso_financiera?: string
+  aviso_acciones?: string
   escenarios: Record<string, EscenarioValoracion>
   rango_global: RangoGlobal | null
   entradas: {
@@ -1991,6 +2143,9 @@ export interface DecisionRegistrada {
   days_elapsed: number
   precio_actual: number | null
   cambio_pct: number | null
+  /** `price_at_decision` va en la escala de hoy tras un desdoblamiento (el congelado,
+   *  en `contexto.precio`), o no se pudo comprobar si lo hubo. */
+  aviso_escala?: string
   /** Lo que la app enseñaba al decidir, no lo que recuerdas que sabías. */
   contexto: {
     precio: number | null
@@ -2161,6 +2316,8 @@ export interface CalidadCadena {
 export interface PrimaDeRiesgo {
   disponible: boolean
   nota?: string
+  /** El plazo que de verdad mide la implícita: casi siempre 30, no siempre. */
+  dias?: number
   iv?: number
   rv?: number
   prima?: number
@@ -2236,6 +2393,9 @@ export interface ContraSuMedia {
 export interface VariacionOi {
   disponible: boolean
   nota: string
+  /** Día de la lectura con que se compara, y cuántos vencimientos comparten. */
+  desde?: string
+  vencimientos?: number
   anterior?: number
   hoy?: number
   cambio?: number
@@ -2253,9 +2413,11 @@ export interface ActividadOpciones {
   put_call_volumen: number | null
   put_call_oi: number | null
   volumen_sobre_oi: number | null
+  por_vencimiento?: Record<string, { oi: number; volumen: number }>
   posiciones_nuevas: {
     tipo: string
     strike: number
+    vencimiento: string
     volumen: number
     oi: number
     ratio: number
@@ -2286,8 +2448,11 @@ export interface SeñalesDeOpciones {
   fuente?: string
   cacheado?: boolean
   as_of?: string
+  /** Las fuentes han fallado (o el mercado está cerrado) y esto es la última copia: de cuándo. */
+  aviso_copia?: string | null
   vencimientos_leidos?: string[]
   vencimientos_totales?: number
+  vencimientos_fallidos?: string[]
   base_historica?: { n: number; desde: string | null; nota: string }
   sin_precios?: boolean
   nota_precios?: string | null
@@ -2363,6 +2528,10 @@ export interface MetricaDerivada {
   metodo: string
   entradas: Record<string, Linaje | null>
   estado: string
+  /** Por qué no hay valor, si no es que falte una entrada. */
+  motivo?: string
+  /** Lo que no se pudo comprobar de un valor que sí se da. */
+  nota?: string
 }
 
 export interface FactorConfianza {
@@ -2476,7 +2645,7 @@ export interface AnalisisEmpresa {
   analizado_en: string
   mercado: {
     estado: string
-    precio: { valor: number | null; moneda: string | null; fuente: string | null; publicado: string | null; estado: string; motivo: string | null }
+    precio: { valor: number | null; moneda: string | null; fuente: string | null; publicado: string | null; estado: string; motivo: string | null; ya_no_cotiza?: boolean }
     sma200: number | null
     vol_diaria_pct: number | null
   }
@@ -2496,6 +2665,9 @@ export interface AnalisisEmpresa {
     } | null
     fuente?: string
     motivo?: string
+    /** El BPA no va como en el filing (la acción se desdobló después) o no se pudo comprobar. */
+    nota_escala?: string
+    desdoblamientos_sin_comprobar?: boolean
   }
   valoracion: {
     estado: string
@@ -2552,7 +2724,7 @@ export interface AnalisisEmpresa {
 export interface CambioMetrica {
   clave: string
   etiqueta: string
-  tipo: 'material' | 'dato_nuevo' | 'dato_perdido' | 'categorico'
+  tipo: 'material' | 'dato_nuevo' | 'dato_perdido' | 'categorico' | 'no_comparable'
   antes: number | string | null
   ahora: number | string | null
   unidad?: string
@@ -2660,7 +2832,8 @@ export interface ReplayDecision {
   }
   reglas_version: string
   versiones?: { reglas: string; esquema: number; generado_por: string }
-  resultados: { evaluado_en: string; dias: number; retorno_pct: number | null; estado: string }[]
+  /** `nota`: por qué no se pudo medir, o que se midió a través de un desdoblamiento. */
+  resultados: { evaluado_en: string; dias: number; retorno_pct: number | null; estado: string; nota?: string | null }[]
 }
 
 export interface EventoCatalizador {
@@ -2691,6 +2864,8 @@ export interface ComparacionMetrica {
   /** La expectativa estimó otro trimestre que el del real: se enseña, pero sin
    *  lectura (`desconocido`), sin voto y fuera de la calibración. */
   periodo_distinto?: { estimado_fin: string; real_fin: string; real_periodo: string | null; motivo: string }
+  /** «se desdobló 10×1 el…»: lo esperado va en la escala del BPA publicado. */
+  desdoblamiento?: string
 }
 
 /** Un punto de la tesis frente al trimestre. `tesis_id` y `disparador_id` (el
@@ -2724,9 +2899,31 @@ export interface LecturaEvento {
   sin_resultado: string[]
   /** Métricas con real cuya única expectativa era de otro trimestre. */
   no_comparables?: string[]
+  /** Resultados guardados de otro trimestre (antes del 10-Q): no cuentan. */
+  reales_de_otro_trimestre?: { metrica: string; periodo: string | null; publicado: string | null }[]
   regla_clasificacion: string
   impacto_en_tesis: ImpactoEnTesis[]
   expectativas_por_fuente: Record<string, { metrica: string; fuente: string; valor: number | null; bajo: number | null; alto: number | null; operador: string | null; registrado_en: string; detalle: Record<string, unknown> | null }[]>
+}
+
+export interface CapturaExpectativas {
+  registradas: unknown[]
+  ya_existian: number
+  sin_fuente: string[]
+  fecha_prevista: string | null
+  /** La que tenía el evento, si el calendario la ha movido. */
+  fecha_anterior: string | null
+  /** La fecha la escribió el usuario y el calendario dice otra: no se cambia, se dice. */
+  aviso_fecha: string | null
+}
+
+export interface RegistroResultados {
+  registrados: string[]
+  /** Por qué no se ha registrado nada: el trimestre aún no está en EDGAR. */
+  motivo?: string
+  trimestre?: string | null
+  /** Lo que se ha dejado para otra vez, y por qué (el BPA sin saber si hubo desdoblamiento). */
+  pendiente?: string | null
 }
 
 export interface CalibracionExpectativas {

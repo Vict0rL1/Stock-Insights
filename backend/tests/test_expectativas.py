@@ -337,13 +337,15 @@ def test_capturar_cuando_el_resultado_ya_se_conoce_se_niega(session_factory, ser
         assert s.query(Expectation).count() == 0
 
 
-def test_un_consenso_que_ya_trae_el_real_no_se_registra(session_factory, servicio):
+def test_si_el_calendario_ya_trae_el_real_no_se_captura_nada(session_factory, servicio):
+    """Antes se dejaba fuera el consenso y se guardaban las demás como «anteriores»
+    al resultado, que ya era público (TESIS-9)."""
     servicio.calendario[0].update(eps_actual=1.3, revenue_actual=120.0)
     with session_factory() as s:
         e = svc.crear_evento(s, "AAPL", "earnings", periodo="2026-Q3", fecha_prevista="2026-10-30", ahora=AHORA)
-        cap = svc.capturar(s, servicio, e, AHORA)
-    assert not any(x["fuente_tipo"] == "consenso" for x in cap["registradas"])
-    assert any("ya trae el resultado real" in m for m in cap["sin_fuente"])
+        with pytest.raises(svc.EventoConocido, match="ya trae el resultado real"):
+            svc.capturar(s, servicio, e, AHORA)
+        assert s.query(Expectation).count() == 0
 
 
 def test_las_expectativas_no_se_modifican_ni_se_borran(session_factory, servicio):

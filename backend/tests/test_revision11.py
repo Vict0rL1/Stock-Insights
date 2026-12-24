@@ -54,7 +54,7 @@ def test_margen_y_crecimiento_se_escriben_de_su_lado_de_su_nivel():
 
 def test_el_informe_sirve_sus_fronteras():
     """La pantalla escribe la casilla con las mismas fronteras que la lectura."""
-    informe = deep_dive.assemble("ACME", {}, {"periods": []}, {}, None, None, None, [], [], [], None)
+    informe = deep_dive.assemble("ACME", {}, {"periods": []}, {}, None, None, None, [], [], None)
     assert informe["umbrales"]["debt_to_equity"] == [1, 2, 3]
     assert informe["umbrales"]["interest_coverage"] == [1.5, 2, 3, 5, 8]
     assert informe["umbrales"]["fcf_conversion"] == [0.6, 1.1]

@@ -255,6 +255,7 @@ _BASE: dict[str, str] = {
     "relativa": "relativa",
     "categorico": "categórico",
     "dato_nuevo": "dato nuevo",
+    "no_comparable": "no comparable",
     "earnings": "resultados",
     "material": "material",
     # --- Traza del motor ---
@@ -339,7 +340,6 @@ FUENTES: dict[str, str] = {
     "yfinance": "Yahoo Finance",
     "finnhub": "Finnhub",
     "twelvedata": "Twelve Data",
-    "alphavantage": "Alpha Vantage",
     "edgar": "SEC EDGAR",
     "fred": "FRED",
 }

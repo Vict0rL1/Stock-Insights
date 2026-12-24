@@ -10,7 +10,7 @@
 import type { AnalisisEmpresa } from '../api/types'
 import { etiqueta } from './etiquetas'
 import type { ClaveGlosario } from './glosario'
-import { fmtCompacto, fmtFecha, fmtNum, fmtPct, fmtPrecio, plural, signoLeido } from './formato'
+import { fmtCompacto, fmtFecha, fmtNum, fmtPct, fmtPrecio, plural, signoLeido, ZONA_MERCADO } from './formato'
 
 export interface CifraClave {
   clave: 'ventas' | 'margen' | 'per' | 'crecimiento'
@@ -21,6 +21,10 @@ export interface CifraClave {
   frase: string
   fuente: string
 }
+
+/** Una frase del backend dentro de otra: sin el punto final de un motivo que ya trae el
+ *  suyo («…en el archivo .env..», visto con datos reales el 24 dic). */
+const sinPuntoFinal = (t: string) => t.replace(/[.\s]+$/, '')
 
 /** «el trimestre cerrado el 30 jun 2026», o su nombre si no trae fecha de cierre. */
 function trimestreDe(t: NonNullable<AnalisisEmpresa['fundamentales']['trimestre']>): string {
@@ -67,7 +71,7 @@ function ventas(a: AnalisisEmpresa): CifraClave {
     clave: 'ventas',
     titulo: 'Ventas',
     valor: '—',
-    frase: `Sin ventas que comparar: ${f.motivo ?? 'faltan los ingresos de dos periodos comparables'}.`,
+    frase: `Sin ventas que comparar: ${sinPuntoFinal(f.motivo ?? 'faltan los ingresos de dos periodos comparables')}.`,
     fuente: 'EDGAR',
   }
 }
@@ -80,7 +84,7 @@ function margen(a: AnalisisEmpresa): CifraClave {
   const v = delTrimestre ?? delEjercicio
   const base = { clave: 'margen' as const, titulo: 'Margen operativo', termino: 'margen_operativo' as const }
   if (v === null)
-    return { ...base, valor: '—', frase: `Sin margen operativo: ${f.motivo ?? 'faltan el resultado operativo o los ingresos'}.`, fuente: 'EDGAR' }
+    return { ...base, valor: '—', frase: `Sin margen operativo: ${sinPuntoFinal(f.motivo ?? 'faltan el resultado operativo o los ingresos')}.`, fuente: 'EDGAR' }
   const valor = fmtPct(v, 1)
   const cuando = delTrimestre !== null && t ? `En ${trimestreDe(t)}` : `En el ejercicio ${f.ejercicio ?? '—'}`
   const cuenta =
@@ -106,24 +110,29 @@ function per(a: AnalisisEmpresa): CifraClave {
     return {
       ...base,
       valor: fmtNum(pe.valor, 1),
-      frase: `Al precio de hoy pagas ${fmtNum(pe.valor, 1)} veces lo que ganó por acción en su último ejercicio. Cuanto más alto, más crecimiento da por hecho el mercado.`,
+      frase:
+        // Kenvue, comprada en octubre: su último cruce no es el precio de hoy.
+        (precio.ya_no_cotiza
+          ? `A su último precio${precio.publicado ? ` (${fmtFecha(precio.publicado, { zona: ZONA_MERCADO })}: no ha vuelto a cotizar)` : ''} se pagaban`
+          : 'Al precio de hoy pagas') +
+        ` ${fmtNum(pe.valor, 1)} veces lo que ganó por acción en su último ejercicio. Cuanto más alto, más crecimiento da por hecho el mercado.` +
+        (pe.nota ? ` ${pe.nota}` : ''),
       fuente,
     }
   const bpa = pe?.entradas?.bpa?.valor ?? null
+  // El del backend, si lo dice: con el precio y el BPA delante, la acción que cotiza
+  // no es la de las cuentas (un ADR) y «falta el BPA» sería falso.
   const motivo =
-    a.valoracion.estado !== 'valido' && !pe
+    pe?.motivo ??
+    (a.valoracion.estado !== 'valido' && !pe
       ? (a.fundamentales.motivo ?? 'sin estados financieros')
       : bpa !== null && bpa <= 0
         ? `en su último ejercicio no ganó dinero (BPA de ${fmtPrecio(bpa)}), y un PER con pérdidas no significa nada`
         : precio.valor === null
           ? 'falta el precio'
-          : 'falta el BPA del último ejercicio'
-  return { ...base, valor: '—', frase: `Sin PER: ${motivo}.`, fuente }
+          : 'falta el BPA del último ejercicio')
+  return { ...base, valor: '—', frase: `Sin PER: ${sinPuntoFinal(motivo)}.`, fuente }
 }
-
-/** Una frase del backend dentro de otra: sin el punto final doble de un motivo
- *  que ya trae el suyo. */
-const sinPuntoFinal = (t: string) => t.replace(/[.\s]+$/, '')
 
 function crecimiento(a: AnalisisEmpresa): CifraClave {
   const inv = a.valoracion.dcf_inverso

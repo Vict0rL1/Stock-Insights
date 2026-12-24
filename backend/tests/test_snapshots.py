@@ -218,7 +218,7 @@ def test_una_compra_que_toca_el_objetivo_se_cierra_en_el_objetivo():
 
 def test_el_cierre_del_dia_de_la_instantanea_no_cuenta():
     """Solo lo POSTERIOR a la decisión. El día 0 ya estaba en el precio."""
-    r = sn.evaluar_resultado(_snap(), _cierres([50, 101]), date(2026, 9, 20))
+    r = sn.evaluar_resultado(_snap(), _cierres([85, 101]), date(2026, 9, 20))
     assert r["estado"] == "abierta" and r["precio"] == 101
 
 
@@ -320,8 +320,10 @@ def test_el_comando_diario_mide_sin_tocar_las_instantaneas(session_factory, monk
     class Servicio:
         def get(self, data_type, **kw):
             assert data_type == "price_history_long"
-            return {"bars": [{"ts": "2026-09-12", "close": 100.0},
-                             {"ts": "2026-09-15", "close": 126.0}]}
+            # Como el proveedor: el cierre cotizado junto al ajustado, y la hora de la descarga.
+            return {"as_of": "2026-09-17T21:00:00+00:00",
+                    "bars": [{"ts": "2026-09-12", "close": 100.0, "close_sin_dividendos": 100.0},
+                             {"ts": "2026-09-15", "close": 126.0, "close_sin_dividendos": 126.0}]}
 
     monkeypatch.setattr(mod, "init_db", lambda: None)
     monkeypatch.setattr(mod, "SessionLocal", session_factory)

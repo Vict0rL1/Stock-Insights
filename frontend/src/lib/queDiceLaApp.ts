@@ -11,7 +11,7 @@
  * La traza completa sigue debajo (`DecisionExplicada`): esto la resume.
  */
 import type { AlternativaDecision, CondicionDecision, ConfianzaEvidencia, Decision, ReglaTraza } from '../api/types'
-import { decimalesFrente, fmtFecha, fmtFrente, fmtNum, fmtPct, fmtPrecio, plural } from './formato'
+import { decimalesFrente, fmtFecha, fmtFrente, fmtNum, fmtPct, fmtPrecio, plural, ZONA_MERCADO } from './formato'
 
 type DecisionDelMotor = Decision & { faltan?: string[] }
 
@@ -119,6 +119,8 @@ function sinComprobar(d: Decision): string {
   return faltan.length ? ` Pero la app no pudo comprobar si ${faltan.join(' ni si ')}: revísalo tú.` : ''
 }
 
+const noHaVueltoACotizar = (desde: string) => `no ha vuelto a cotizar desde el ${fmtFecha(desde, { zona: ZONA_MERCADO })}`
+
 /** Lo que la traza dice aparte de la decisión y no puede callarse: un precio
  *  rescatado de caché (sobre lo que ya tienes se decide igual, y no avisarlo
  *  sería el error caro) y unos resultados a la vista. */
@@ -130,7 +132,15 @@ function avisos(d: Decision): string {
     const fecha = resultados.datos?.fecha
     salida.push(`Presenta resultados${typeof fecha === 'string' ? ` el ${fmtFecha(fecha)}` : ' muy pronto'}: espera movimientos fuertes del precio.`)
   }
-  if (viejo?.resultado === 'cumple' && viejo.papel !== 'modifica')
+  // Sin calendario no se sabe si presenta mañana: callarlo era dar por bueno lo que
+  // nadie comprobó.
+  if (d.sin_calendario === true && d.action === 'comprar')
+    salida.push('Ojo: no se pudo consultar el calendario de resultados; comprueba antes de comprar que no los presente en los próximos días.')
+  // Ya no cotiza: no ha fallado ninguna fuente, y esperar no trae un precio mejor.
+  // (Sin tenerla, ya lo dice la situación.)
+  if (d.ya_no_cotiza_desde && d.owned)
+    salida.push(`Ojo: ${noHaVueltoACotizar(d.ya_no_cotiza_desde)}; mira en tu broker qué ha sido de tus acciones.`)
+  if (!d.ya_no_cotiza_desde && viejo?.resultado === 'cumple' && viejo.papel !== 'modifica')
     salida.push('Ojo: el precio es antiguo (todas las fuentes fallaron); compruébalo en tu broker antes de actuar.')
   return salida.length ? ` ${salida.join(' ')}` : ''
 }
@@ -146,6 +156,8 @@ export function situacionDeLaApp(d: DecisionDelMotor, moneda: string | null = nu
 function situacion(d: DecisionDelMotor, moneda: string | null): string | null {
   const precio = (v: unknown) => (typeof v === 'number' ? fmtPrecio(v, moneda) : null)
   const r = (id: string) => regla(d, id)
+  if (d.ya_no_cotiza_desde && !d.owned)
+    return `La han comprado, la han excluido de la bolsa o está suspendida: ${noHaVueltoACotizar(d.ya_no_cotiza_desde)}. Hoy no se puede comprar.`
   switch (d.action) {
     case 'sin_datos': {
       const faltan = d.faltan ?? (r('datos_minimos')?.datos?.faltan as string[] | undefined) ?? []

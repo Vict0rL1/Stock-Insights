@@ -97,6 +97,8 @@ def backtest_http(session_factory, monkeypatch):
                 return {"filings": []}
             if data_type == "price_history":
                 return {"bars": [{"ts": "2020-01-02", "close": 1.0}]}
+            if data_type == "splits":
+                return {"splits": []}
             raise AssertionError(data_type)
 
     def override_session():

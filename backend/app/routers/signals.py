@@ -18,10 +18,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import datos_de_backtest, descarga_masiva, desdoblamientos
 from app import punto_en_el_tiempo as pit
 from app import snapshots
 from app.analysis.decision import BANDA_TENDENCIA_ENTRAR_PCT, BANDA_TENDENCIA_SALIR_PCT, decide
 from app.analysis.backtest import (
+    VERSION_CALIBRACION,
+    dias_del_horizonte,
     metrics_from_period,
     monthly_rebalance_dates,
     run_walk_forward,
@@ -54,6 +57,7 @@ from app.analysis.signal import (
 )
 from app.analysis.markets import (
     DEFAULT_MARKET,
+    MIN_SECTOR_SIZE,
     list_markets,
     load_market,
     parametros_lista_diaria,
@@ -62,9 +66,10 @@ from app.analysis.markets import (
 )
 from app.analysis.universes import get_universe, list_universes
 from app.cache.cache import MarketDataService
+from app.cuentas_edgar import CuentasDeEdgar
 from app.db.engine import get_session
 from app.datos import Estado
-from app.db.models import Instrument, LlmOutput, Position, WatchlistItem
+from app.db.models import Instrument, LlmOutput, WatchlistItem
 from app.deps import get_llm, get_service
 from app.formato import fmt_dinero, fmt_fecha, fmt_num, fmt_pct, plural
 from app.registro import log
@@ -72,6 +77,7 @@ from app.llm.base import LLMProvider, LLMUnavailableError
 from app.llm.signal_llm import explain_signal, extract_events, sentiment_from_events
 from app.providers.base import DataNotFoundError
 from app.providers.router import AllProvidersFailedError, trabajo_de_fondo
+from app.providers.router import fallo_de_las_fuentes as _fallo_de_las_fuentes
 from app.simbolos import Simbolo, SimboloRuta
 
 router = APIRouter(prefix="/api/signals", tags=["signals"])
@@ -162,6 +168,15 @@ def _validate(symbols: list[str]) -> list[str]:
 # no se recuerda: se reintenta en la pasada siguiente.
 SIN_FUNDAMENTALES = "sin_fundamentales"
 SIN_EN_NINGUNA_FUENTE = "sin fundamentales en ninguna fuente"
+# Puntuadas cuyo sector se descarta entero. Se leen detrás de un recuento.
+SECTOR_SIN_COMPARABLES = (
+    f"en un sector con menos de {MIN_SECTOR_SIZE} empresas puntuadas en este mercado: "
+    "no hay con quién comparar"
+)
+SECTOR_A_MEDIAS = (
+    f"en un sector con menos de {MIN_SECTOR_SIZE} empresas puntuadas porque falló una fuente: se vuelve a "
+    "intentar en la pasada siguiente"
+)
 
 
 def _safe_get(service: MarketDataService, data_type: str, **kwargs):
@@ -188,23 +203,6 @@ def _por_que_sin_fundamentales(exc: Exception) -> str:
 def _sin_datos_por_un_fallo(n: int) -> str:
     """«22 sin datos por un fallo de las fuentes»: lo dicen la nota y `sin_congelar`."""
     return f"{fmt_num(n, 0)} sin datos por un fallo de las fuentes"
-
-
-def _fallo_de_las_fuentes(exc: Exception) -> bool:
-    """Si `exc` es un FALLO de las fuentes (caídas, sin cuota, una respuesta
-    rota), no la respuesta «no la tengo».
-
-    La diferencia decide si la lista cubre el mercado (revisión 15, H1): lo que
-    ninguna fuente tiene no lo tendrá en la pasada siguiente y no impide
-    completarla; lo que una fuente no pudo dar quizá lo dé, y mientras tanto la
-    lista no es la del mercado entero. Antes las dos iban a `unavailable` y solo
-    `pending` contaba: con EDGAR dando 503 y Finnhub sin cuota para un sector
-    entero, la lista salía `complete` y se congelaba como la decisión del día
-    sin ese sector. Una cadena sin ninguna fuente configurada («no configurado»,
-    «no soporta») tampoco es un fallo: no hay a quién volver a preguntar."""
-    if not isinstance(exc, AllProvidersFailedError):
-        return False
-    return any(not m.startswith(("no configurado", "no soporta")) for m in exc.reasons.values())
 
 
 def _lista_corta_dimensionada(
@@ -554,11 +552,15 @@ def estado_del_backtest_de_reglas(
     return estado_de_las_reglas(_stored_rule_backtest(session, clase=clase), clase)
 
 
-def _proximos_resultados(service: MarketDataService, dias: int = 7) -> dict[str, str]:
-    """Símbolos que presentan resultados en los próximos `dias`.
+def _proximos_resultados(service: MarketDataService, dias: int = 7) -> dict[str, str] | None:
+    """Símbolos que presentan resultados en los próximos `dias`; None si no se
+    pudo consultar.
 
     Una sola llamada cubre el mercado entero y está cacheada 12 h, así que
     aplicar este filtro a 500 empresas cuesta lo mismo que a una.
+
+    None y {} no son lo mismo: con Finnhub caído, o sin su clave, el {} se leía
+    como «nadie presenta» y la lista recomendaba comprar la víspera (24 dic).
     """
     hoy = date.today()
     payload = _safe_get(
@@ -567,8 +569,10 @@ def _proximos_resultados(service: MarketDataService, dias: int = 7) -> dict[str,
         start=hoy.isoformat(),
         end=(hoy + timedelta(days=dias)).isoformat(),
     )
+    if payload is None:
+        return None
     salida: dict[str, str] = {}
-    for evento in (payload or {}).get("events", []):
+    for evento in payload.get("events") or []:
         simbolo, fecha = evento.get("symbol"), evento.get("date")
         if simbolo and fecha and simbolo not in salida:
             salida[simbolo] = fecha
@@ -580,9 +584,11 @@ def _decision_segura(
     position: dict | None,
     reglas: dict | None = None,
     clase: str = "accion",
-    resultados_en: str | None = None,
+    resultados: dict[str, str] | None = None,
 ) -> dict:
     """`decide()` acotado a su propia fila.
+
+    `resultados`: los de `_proximos_resultados` (None: no se pudo consultar).
 
     Una empresa con datos raros —un precio imposible, una posición con coste
     cero— no puede tumbar la lista entera de 500. Si su decisión falla, esa
@@ -597,7 +603,8 @@ def _decision_segura(
             desfavorable_max=UNFAVORABLE_MAX,
             reglas=reglas,
             clase=clase,
-            resultados_en=resultados_en,
+            resultados_en=(resultados or {}).get(signal.get("symbol")),
+            sin_calendario=resultados is None,
         )
     except Exception as exc:  # noqa: BLE001 — se reporta, no se traga
         logger.exception("decide() falló para %s", signal.get("symbol"))
@@ -638,7 +645,7 @@ class FetchBudget:
 
 
 def _metrics_desde_edgar(
-    service: MarketDataService, symbol: str, precio: float | None
+    edgar: CuentasDeEdgar, symbol: str, precio: float | None, splits: list[dict] | None = None
 ) -> tuple[dict | None, str | None, bool, AllProvidersFailedError | None]:
     """Métricas de valoración desde EDGAR en vez de Finnhub.
 
@@ -657,6 +664,12 @@ def _metrics_desde_edgar(
     hasta el filing. Para un z-score transversal —donde todas las empresas se
     miden con la misma vara— esa rugosidad no cambia el orden.
 
+    `splits`: sus desdoblamientos del último año, de la misma descarga que el
+    precio. El precio viene ajustado por ellos y las cuentas van como se
+    presentaron: Booking (25×1 en abril de 2026, tras su 10-K) salía con un PER de
+    0,9 y un FCF del 188 % de su capitalización, pasaba del puesto 34 al 4 de su
+    sector y, al mover los z-scores, quitaba el «Comprar» a otras dos (24 dic).
+
     El tercer valor dice si EDGAR CONTESTÓ que no hay nada utilizable (no la
     tiene, o sus estados no dan ningún múltiplo): solo entonces, si Finnhub
     tampoco la tiene, se recuerda que ninguna fuente la tiene
@@ -671,14 +684,14 @@ def _metrics_desde_edgar(
     if not precio:
         return None, None, False, None
     try:
-        financials = service.get("financials", symbol=symbol)
+        financials = edgar.pedir(symbol)
     except DataNotFoundError:
         return None, None, True, None
     except AllProvidersFailedError as exc:
         return None, None, False, exc if _fallo_de_las_fuentes(exc) else None
     if not financials or not financials.get("periods"):
         return None, None, True, None
-    periodo = financials["periods"][-1]
+    periodo = desdoblamientos.para_comparar(desdoblamientos.ajustar_cuentas(financials, splits))[-1]
     metrics = metrics_from_period(periodo, precio, periodo.get("shares_outstanding"))
     if not any(v is not None for v in metrics.values()):
         return None, None, True, None
@@ -703,6 +716,7 @@ def _score_symbols(
     symbols: list[str],
     budget: FetchBudget | None = None,
     solo_momentum: bool = False,
+    edgar: CuentasDeEdgar | None = None,
 ) -> dict:
     """Puntúa un conjunto de símbolos unos contra otros.
 
@@ -713,36 +727,16 @@ def _score_symbols(
 
     Nunca lanza por falta de datos: devuelve lo que pudo puntuar y la lista de
     los que quedaron fuera, para que quien llama decida si es suficiente.
+
+    `edgar`: el mismo para todos los sectores de una pasada, que así dejan de
+    preguntarle si está caída.
     """
-    # 1) Momentum de todo el conjunto en una sola descarga (gratis).
-    momentum_map: dict[str, float | None] = {}
-    momentum_source = None
-    # La misma descarga trae un año de cierres: de ahí salen precio, variación
-    # y minigráfico sin ninguna llamada extra.
-    price_map: dict[str, dict | None] = {}
-    price_as_of = None
-    price_estado: dict = {"estado": "valido"}
-    bulk = _safe_get(service, "bulk_momentum", symbols=symbols)
-    # Una entrada guardada antes de que la descarga trajera precios sigue
-    # vigente hasta 6 h. Servirla daría una lista sin precio ni minigráfico y
-    # sin decir por qué, así que se tira y se vuelve a pedir una sola vez.
-    # Solo aplica a lo CACHEADO: si una respuesta recién descargada no trae
-    # precios, volver a pedirla duplicaría la descarga sin arreglar nada.
-    if bulk is not None and bulk.get("cached") and "prices" not in bulk:
-        service.cache.invalidate("bulk_momentum", {"symbols": symbols})
-        bulk = _safe_get(service, "bulk_momentum", symbols=symbols)
-    if bulk:
-        momentum_map = bulk.get("momentum", {})
-        momentum_source = bulk.get("source")
-        price_map = bulk.get("prices") or {}
-        price_as_of = bulk.get("as_of")
-        # Si la descarga masiva llegó del rescate de caché, TODOS los precios de
-        # este barrido son viejos. El estado viaja en cada bloque de precio para
-        # que el motor no compre sobre él y la instantánea lo registre.
-        price_estado = {
-            "estado": bulk.get("estado", "valido"),
-            "antiguedad_segundos": bulk.get("antiguedad_segundos"),
-        }
+    edgar = edgar or CuentasDeEdgar(service)
+    # 1) Momentum de todo el conjunto en una sola descarga (gratis). La misma trae
+    # un año de cierres: de ahí salen precio, variación, minigráfico y los
+    # desdoblamientos sin ninguna llamada extra.
+    bloque = descarga_masiva.leer(service, symbols)
+    momentum_map, momentum_source, price_map = bloque["momentum"], bloque["source"], bloque["precios"]
 
     # 2) Fundamentales por empresa (caché 24 h).
     raw_by_symbol: dict[str, dict] = {}
@@ -754,6 +748,19 @@ def _score_symbols(
     # quede alguna la lista no cubre el mercado (`_today`, revisión 15, H1).
     fallidas: list[str] = []
     for symbol in symbols:
+        # Sin precio por un fallo de la descarga no se pregunta a nadie más: a EDGAR
+        # no se le puede pedir un múltiplo sin precio y con las cuentas de Finnhub
+        # salía puntuada y «Sin datos». Se reintenta, como las que EDGAR no pudo dar.
+        if symbol in bloque["fallidas"]:
+            unavailable.append({"symbol": symbol, "reason": descarga_masiva.SIN_PRECIO_POR_UN_FALLO})
+            fallidas.append(symbol)
+            continue
+        # Comprada o excluida: su último cierre no es un precio de hoy, y puntuarla
+        # movería la nota de las que sí cotizan.
+        if symbol in bloque["sin_cotizar"]:
+            unavailable.append({"symbol": symbol,
+                                "reason": descarga_masiva.motivo_sin_cotizar(bloque["sin_cotizar"][symbol])})
+            continue
         # Cripto no tiene estados financieros que descargar: ni valor ni
         # calidad existen ahí. Se puntúa con lo único medible —momentum— y la
         # app lo declara, en vez de fingir un compuesto de cuatro factores del
@@ -788,7 +795,10 @@ def _score_symbols(
         # presupuesto se bajaban 80 (revisión 14). Ahora, con lo de Finnhub
         # guardado y sin lo de EDGAR, se puntúa con lo de Finnhub sin volver a
         # EDGAR hasta que caduque (24 h, lo mismo que vive lo de EDGAR).
-        edgar_guardado = service.cache.get("financials", {"symbol": symbol}) is not None
+        # Con EDGAR caída, la copia de ayer también cuenta como guardada
+        # (`CuentasDeEdgar`): si no, cada pasada gastaba el presupuesto en las
+        # mismas y la lista no avanzaba.
+        edgar_guardado = edgar.gratis(symbol)
         fundamentals = service.cache.get("fundamentals", {"symbol": symbol})
         pagada = False
         if budget is not None and precio and not edgar_guardado and fundamentals is None:
@@ -798,12 +808,15 @@ def _score_symbols(
             pagada = True
         edgar_sin_nada, edgar_fallo = False, None
         if edgar_guardado or fundamentals is None:
-            metrics_edgar, fuente_edgar, edgar_sin_nada, edgar_fallo = _metrics_desde_edgar(service, symbol, precio)
+            metrics_edgar, fuente_edgar, edgar_sin_nada, edgar_fallo = _metrics_desde_edgar(
+                edgar, symbol, precio, bloque["splits"].get(symbol))
             if metrics_edgar is not None:
                 raw_by_symbol[symbol] = build_raw_factors(
                     metrics_edgar, momentum_map.get(symbol), None
                 )
-                context[symbol] = {"source": fuente_edgar or "edgar"}
+                context[symbol] = {"source": fuente_edgar or "edgar",
+                                   # Queda también en la instantánea del día.
+                                   **({"cuentas_viejas": True} if symbol in edgar.viejas else {})}
                 continue
 
         if fundamentals is None:
@@ -832,7 +845,10 @@ def _score_symbols(
         )
         context[symbol] = {"source": fundamentals["source"]}
 
-    calibration = _stored_calibration(session)
+    # Bitcoin salía con «un 60 % superaron a la mediana… sobre 120 observaciones» de
+    # acciones puntuadas en valor, calidad y momentum; aquí solo hay momentum. Para
+    # las reglas ya se separaba por clase (M2); para la probabilidad, no.
+    calibration = None if solo_momentum else _stored_calibration(session)
     if not raw_by_symbol:
         return {
             "ranked": [],
@@ -859,12 +875,7 @@ def _score_symbols(
         signal["events"] = []
         # Precio y serie con su procedencia: la app nunca enseña una cifra sin
         # decir de dónde sale y de cuándo es.
-        precio = price_map.get(symbol)
-        signal["price"] = (
-            {**precio, "source": momentum_source, "as_of": price_as_of, **price_estado}
-            if precio
-            else None
-        )
+        signal["price"] = price_map.get(symbol)
         signals.append(signal)
 
     return {
@@ -924,20 +935,28 @@ def _enrich_from_edgar(
 
 
 def _stored_calibration(session: Session) -> dict | None:
-    """Última tabla de calibración guardada por un backtest."""
-    record = session.execute(
+    """Última tabla de calibración guardada por un backtest, si mide el modelo de
+    ahora. Es de ACCIONES: `/backtest` puntúa valor, calidad y momentum.
+
+    Como con las reglas (`rule_backtest.vigencia`, decisión de Victor, 30 nov), una
+    medida con otro método no calibra: las guardadas sin versión puntuaron el valor
+    con cuentas de antes de los desdoblamientos y precios de después. No se borran;
+    las señales dicen «sin calibrar» hasta que se vuelve a ejecutar."""
+    import json
+
+    consulta = (
         select(LlmOutput)
         .where(LlmOutput.kind == "backtest_calibration")
         .order_by(LlmOutput.created_at.desc())
-    ).scalars().first()
-    if record is None:
-        return None
-    import json
-
-    try:
-        return json.loads(record.content_md)
-    except json.JSONDecodeError:
-        return None
+    )
+    for record in session.execute(consulta).scalars():
+        try:
+            guardada = json.loads(record.content_md)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(guardada, dict) and guardada.get("version_metodo") == VERSION_CALIBRACION:
+            return guardada.get("tabla")
+    return None
 
 
 @router.post("/score")
@@ -1227,6 +1246,12 @@ def today(
     respuesta["cartera"] = _repaso_de_stops(
         session, service, senales_para_el_stop(payload, payload.get("estado")), pendientes_de_la_lista(payload)
     )
+    # Las que son de este mercado y no se pudieron puntuar, con su motivo: con
+    # Brookfield (BN) en cartera, Explorar la ponía «Fuera de Canadá».
+    motivos = {u.get("symbol"): u.get("reason") for u in payload.get("unavailable") or []}
+    for posicion in respuesta["cartera"]["posiciones"]:
+        if not posicion["en_lista"] and posicion["symbol"] in motivos:
+            posicion["sin_puntuar"] = motivos[posicion["symbol"]]
     return respuesta
 
 
@@ -1313,16 +1338,22 @@ def decisiones_con_la_cartera_de_ahora(
     (decisión de Victor, 30 nov). El calendario de resultados (cacheado 12 h)
     solo se pide si alguna dejó de ser tuya: lo usa la decisión de compra.
 
+    El precio de las tuyas, en la escala de hoy, como tus lotes
+    (`contexto_cartera.senal_de_hoy`).
+
     Diccionarios nuevos: la lista guardada no se toca."""
+    from app.contexto_cartera import senal_de_hoy
+
+    senales = [senal_de_hoy(service, s) if s.get("symbol") in posiciones else s for s in senales]
     tocadas = {s.get("symbol") for s in senales
                if s.get("symbol") in posiciones or (s.get("decision") or {}).get("owned")}
     if not tocadas:
-        return list(senales)
+        return senales
     reglas = _stored_rule_backtest(session, clase=clase)
     resultados = _proximos_resultados(service) if tocadas - set(posiciones) else {}
     return [
         {**s, "decision": _decision_segura(s, posiciones.get(s["symbol"]), reglas, clase=clase,
-                                           resultados_en=resultados.get(s["symbol"]))}
+                                           resultados=resultados)}
         if s.get("symbol") in tocadas else s
         for s in senales
     ]
@@ -1459,7 +1490,7 @@ def _today(
     # repaso (revisión 15, costuras H1).
     # Esto es lo que se congela; al servirla, `today()` lo recalcula con la
     # cartera de ese momento (`con_la_cartera_de_ahora`, M3).
-    from app.contexto_cartera import posiciones_para_decidir
+    from app.contexto_cartera import posiciones_para_decidir, senal_de_hoy
 
     posiciones = posiciones_para_decidir(session, service=service)
     # El efectivo anotado (migración 0008) entra en los pesos de lo que ya
@@ -1473,6 +1504,7 @@ def _today(
     resultados = _proximos_resultados(service)
 
     fetch_budget = FetchBudget(budget)
+    edgar = CuentasDeEdgar(service)
     ranked: list[dict] = []
     unavailable: list[dict] = []
     pending: list[str] = []
@@ -1489,6 +1521,7 @@ def _today(
         scoring = _score_symbols(
             service, session, symbols, budget=fetch_budget,
             solo_momentum=market_data.get("solo_momentum", False),
+            edgar=edgar,
         )
 
         # Un sector con menos de MIN_SECTOR_SIZE puntuadas no produce z-scores
@@ -1511,14 +1544,28 @@ def _today(
                 # costaría ~500 llamadas por información puramente cosmética.
                 signal["context"]["name"] = names.get(signal["symbol"])
                 signal["sector_rank"] = signal.pop("rank", None)
+                if signal["symbol"] in posiciones:
+                    # La descarga masiva vive seis horas: puede ser de antes de que
+                    # abriera la sesión de un desdoblamiento, y esto se congela.
+                    signal = senal_de_hoy(service, signal)
                 signal["decision"] = _decision_segura(
                     signal,
                     posiciones.get(signal["symbol"]),
                     reglas,
                     clase=market_data.get("asset_class", "accion"),
-                    resultados_en=resultados.get(signal["symbol"]),
+                    resultados=resultados,
                 )
                 ranked.append(signal)
+        elif not scoring["pending"]:
+            # Descartar el sector está decidido; callarlo, no. Emera, la única
+            # eléctrica de Canadá, no salía en la lista, ni entre las que no se
+            # pudieron puntuar, ni pendiente: «42 de 44», completa y sin motivo
+            # (24 dic). Con alguna pendiente aún puede llegar al mínimo, y ya se
+            # cuentan como sin puntuar (`contexto_cartera.pendientes_de_la_lista`).
+            # Con alguna fallida, también: con EDGAR en 503 solo para NEE, de DUK y SO
+            # se decía que no hay con quién compararlas, y al volver EDGAR lo hay.
+            motivo = SECTOR_A_MEDIAS if scoring["fallidas"] else SECTOR_SIN_COMPARABLES
+            unavailable.extend({"symbol": s["symbol"], "reason": motivo} for s in scoring["ranked"])
 
         unavailable.extend(scoring["unavailable"])
         pending.extend(scoring["pending"])
@@ -1557,6 +1604,8 @@ def _today(
     # empresas en vez de 502 (revisión 15, H1). Con la fuente aún caída, la
     # pantalla encadena como mucho `MAX_PASADAS_AUTO` pasadas y luego lo dice.
     complete = not pending and not fallidas
+    con_cuentas_viejas = sum(1 for s in ranked if s["context"].get("cuentas_viejas"))
+    nombres = {c["symbol"]: c["name"] for c in market_data["companies"]}
 
     payload = {
         "as_of": datetime.now(timezone.utc).isoformat(),
@@ -1602,8 +1651,13 @@ def _today(
         # se reintentan, y con alguna la lista no está completa.
         "fallidas": len(fallidas),
         "complete": complete,
+        # Puntuadas con la última copia de sus cuentas porque EDGAR no contesta: el
+        # Multifactor lo decía y la lista, con los mismos datos, no (24 dic).
+        **({"cuentas_viejas": con_cuentas_viejas} if con_cuentas_viejas else {}),
         "fetched_now": fetch_budget.spent,
-        "unavailable": unavailable,
+        # Con su nombre: Explorar también busca por él, y de «Marsh» decía que no
+        # está en el S&P 500 con MMC sin puntuar (revisión del 24 dic).
+        "unavailable": [{**u, "name": nombres.get(u["symbol"])} for u in unavailable],
         "calibrated": calibrated,
         "momentum_source": momentum_source,
         "data_meta": universes_meta(),
@@ -1622,6 +1676,10 @@ def _today(
             f" {_sin_datos_por_un_fallo(len(fallidas))}: se reintentan en la pasada siguiente "
             "(«Seguir completando»)."
             if fallidas else ""
+        )
+        + (
+            f" {fmt_num(con_cuentas_viejas, 0)} van con las últimas cuentas guardadas: EDGAR no responde ahora."
+            if con_cuentas_viejas else ""
         ),
         "disclaimer": _aviso_de_la_lista(_frase_validacion(reglas)),
     }
@@ -1692,6 +1750,53 @@ def _aligerar_trazas(payload: dict) -> None:
         }
 
 
+def _universo_de_backtest(service: MarketDataService, symbols: list[str]) -> tuple[dict[str, dict], list[str]]:
+    """Lo que un backtest necesita de cada empresa (`datos_de_backtest.leer`), y las
+    que se quedan fuera."""
+    universe: dict[str, dict] = {}
+    fuera: dict[str, datos_de_backtest.NoEntra] = {}
+    for symbol in symbols:
+        try:
+            universe[symbol] = datos_de_backtest.leer(service, symbol)
+        except datos_de_backtest.NoEntra as exc:
+            fuera[symbol] = exc
+
+    if len(universe) < 3:
+        otros = Counter(e.motivo for e in fuera.values() if e.motivo != datos_de_backtest.SIN_DATOS)
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Solo {len(universe)} empresas con histórico suficiente "
+                "(se necesitan 3+). EDGAR solo cubre empresas registradas en la SEC."
+                + "".join(f" {n} {plural(n, 'queda', 'quedan')} fuera porque {motivo}, y sin eso sus cuentas no se "
+                          "pueden comparar con el precio de entonces: vuelve a intentarlo dentro de un rato."
+                          for motivo, n in otros.items())
+            ),
+        )
+    return universe, list(fuera)
+
+
+def _ventana_de_las_reglas(years: int) -> list[date]:
+    """Las fechas de entrada que recorre el backtest de reglas, antes de partirlas.
+
+    Se deja un año al final para que las operaciones abiertas al borde del periodo
+    puedan cerrarse. Sin ese margen se contarían solo las rápidas.
+
+    También el del modelo saca de aquí el corte del holdout: se fija una vez y para
+    siempre, y con sus fechas trimestrales caería en otro día, o en ninguno."""
+    fin = date.today() - timedelta(days=365)
+    return rebalance_dates_mensuales(fin - timedelta(days=365 * years), fin)
+
+
+def _sin_fechas_de_desarrollo(years: int, particion: dict) -> HTTPException:
+    corte = fmt_fecha(particion["corte"]) if particion["corte"] else "sin fijar"
+    return HTTPException(
+        status_code=422,
+        detail=(f"Con {years} años no quedan fechas de desarrollo suficientes antes del holdout ({corte}). "
+                "Pide más años."),
+    )
+
+
 @router.post("/backtest")
 def run_backtest(
     request: BacktestRequest = Body(...),
@@ -1706,35 +1811,24 @@ def run_backtest(
     """
     symbols = _validate(request.symbols)
 
-    universe: dict[str, dict] = {}
-    missing = []
-    for symbol in symbols:
-        financials = _safe_get(service, "financials", symbol=symbol)
-        filings = _safe_get(service, "filings", symbol=symbol)
-        history = _safe_get(
-            service, "price_history", symbol=symbol, interval="1day", outputsize=5000
-        )
-        if not financials or not history:
-            missing.append(symbol)
-            continue
-        universe[symbol] = {
-            "periods": financials["periods"],
-            "filings": (filings or {}).get("filings", []),
-            "bars": history["bars"],
-        }
+    universe, missing = _universo_de_backtest(service, symbols)
 
-    if len(universe) < 3:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"Solo {len(universe)} empresas con histórico suficiente "
-                "(se necesitan 3+). EDGAR solo cubre empresas registradas en la SEC."
-            ),
-        )
-
-    end = date.today() - timedelta(days=int(request.horizon_months * 30.44))
+    # Solo desarrollo, como el de reglas: sus fechas llegaban hasta hace un año, siete
+    # de ellas dentro del tramo reservado, y no se registraba, mientras la nota del otro
+    # decía «ninguna ejecución de desarrollo mira después de esa fecha» (24 dic).
+    horizonte = dias_del_horizonte(request.horizon_months)
+    end = date.today() - timedelta(days=horizonte)
     start = end - timedelta(days=365 * request.years)
-    dates = monthly_rebalance_dates(start, end, step_months=3)
+    particion = experiments.partir_con_corte(
+        monthly_rebalance_dates(start, end, step_months=3),
+        experiments.corte_fijo(session, _ventana_de_las_reglas(request.years)),
+        seguimiento=horizonte,
+    )
+    # Aquí basta con una: son trimestrales y de cada una salen tantas observaciones
+    # como empresas. Si son pocas, lo dice el veredicto.
+    dates = particion["desarrollo"]
+    if not dates:
+        raise _sin_fechas_de_desarrollo(request.years, particion)
 
     result = run_walk_forward(universe, dates, request.horizon_months)
     calibration = calibrate(result["observations"])
@@ -1749,7 +1843,9 @@ def run_backtest(
         session.add(
             LlmOutput(
                 kind="backtest_calibration",
-                content_md=json.dumps(calibration),
+                content_md=json.dumps(
+                    {"version_metodo": VERSION_CALIBRACION, "clase": "accion", "tabla": calibration}
+                ),
                 model=f"walk-forward/{request.horizon_months}m",
             )
         )
@@ -1758,6 +1854,20 @@ def run_backtest(
     reliable = [b for b in calibration.values() if b.get("reliable")]
     hits = sum(1 for o in result["observations"] if o["outperformed"])
     n = result["n_observations"]
+    # Se registra SIEMPRE: es otra vez que se ha mirado el histórico.
+    experiments.registrar(
+        session,
+        hipotesis="Backtest del modelo de factores lanzado desde la interfaz",
+        estrategia="modelo/interfaz",
+        parametros={"anos": request.years, "horizonte_meses": request.horizon_months,
+                    "n_universo": len(universe), "version_metodo": VERSION_CALIBRACION},
+        desde=dates[0].isoformat(),
+        hasta=dates[-1].isoformat(),
+        universo=list(universe),
+        resultado={"n_observaciones": n, "tasa_acierto": (hits / n) if n else None},
+        sharpe=None,
+        uso_holdout=False,
+    )
     return {
         "calibration": calibration,
         "calibracion_fuera_de_muestra": fuera_de_muestra,
@@ -1768,7 +1878,7 @@ def run_backtest(
         "universe": list(universe),
         "missing": missing,
         "excluded_factors": result["excluded_factors"],
-        "methodology": result["methodology"],
+        "methodology": f"{result['methodology']} {particion['nota']}",
         "reliable_buckets": len(reliable),
         "verdict": _backtest_verdict(n, len(reliable), hits / n if n else None),
     }
@@ -1798,38 +1908,11 @@ def run_rules_backtest(
     # sector y no se puntúa: se dice en `sin_sector`.
     sector_de = sectores_de(request.mercado)
 
-    universe: dict[str, dict] = {}
-    missing: list[str] = []
-    for symbol in symbols:
-        financials = _safe_get(service, "financials", symbol=symbol)
-        filings = _safe_get(service, "filings", symbol=symbol)
-        history = _safe_get(
-            service, "price_history", symbol=symbol, interval="1day", outputsize=5000
-        )
-        if not financials or not history:
-            missing.append(symbol)
-            continue
-        universe[symbol] = {
-            "periods": financials["periods"],
-            "filings": (filings or {}).get("filings", []),
-            "bars": history["bars"],
-            "sector": sector_de.get(symbol),
-        }
+    universe, missing = _universo_de_backtest(service, symbols)
+    for symbol, data in universe.items():
+        data["sector"] = sector_de.get(symbol)
 
-    if len(universe) < 3:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"Solo {len(universe)} empresas con histórico suficiente "
-                "(se necesitan 3+). EDGAR solo cubre empresas registradas en la SEC."
-            ),
-        )
-
-    # Se deja un año al final para que las operaciones abiertas al borde del
-    # periodo puedan cerrarse. Sin ese margen se contarían solo las rápidas.
-    end = date.today() - timedelta(days=365)
-    start = end - timedelta(days=365 * request.years)
-    todas = rebalance_dates_mensuales(start, end)
+    todas = _ventana_de_las_reglas(request.years)
 
     # SOLO desarrollo. Antes este endpoint corría sobre todas las fechas —el
     # holdout incluido—, sin registrar el experimento ni contar la apertura:
@@ -1839,13 +1922,7 @@ def run_rules_backtest(
     # `scripts/run_rule_backtest.py --abrir-holdout`, y queda registrado.
     particion = experiments.partir_con_corte(todas, experiments.corte_fijo(session, todas))
     if not particion["suficiente"]:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"Con {request.years} años no quedan fechas de desarrollo suficientes "
-                f"antes del holdout ({particion['corte'] or 'sin fijar'}). Pide más años."
-            ),
-        )
+        raise _sin_fechas_de_desarrollo(request.years, particion)
     fechas = particion["desarrollo"]
 
     resultado = run_rule_backtest(universe, fechas, con_divisa=request.con_divisa)
@@ -1892,6 +1969,7 @@ def run_rules_backtest(
 
     return {
         **resultado,
+        "operaciones": resultado["operaciones"][-200:],  # las últimas: es lo que cabe enseñar
         "universo": list(universe),
         "sin_datos": missing,
         "mercado": {"key": request.mercado, "name": datos_mercado["name"]},
@@ -1900,6 +1978,7 @@ def run_rules_backtest(
             "corte": particion["corte"],
             "fechas_desarrollo": len(fechas),
             "fechas_reservadas": len(particion["holdout"]),
+            "fechas_purgadas": particion["purgadas"],
             "holdout_mirado": False,
             "nota": particion["nota"],
         },

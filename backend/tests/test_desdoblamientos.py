@@ -19,6 +19,10 @@ NVDA = [{"fecha": "2021-07-20", "factor": 4.0}, {"fecha": "2024-06-10", "factor"
     (date(2021, 1, 4), 40.0), (date(2024, 5, 6), 10.0), ("2024-05-06", 10.0),
     (datetime(2024, 6, 9, 23, tzinfo=timezone.utc), 10.0),
     (date(2024, 6, 10), 1.0),  # ese día ya se negocia en la escala nueva
+    # Con hora, lo escrito antes de las 9:30 de Nueva York va en la vieja: la noche del 9 (ya
+    # 10 en UTC) y esa mañana.
+    (datetime(2024, 6, 10, 0, 30, tzinfo=timezone.utc), 10.0), ("2024-06-10T13:29:00+00:00", 10.0),
+    (datetime(2024, 6, 10, 13, 30, tzinfo=timezone.utc), 1.0), (datetime(2024, 6, 10, 13, 30), 1.0),
     (date(2026, 1, 1), 1.0), (None, 1.0),
 ])
 def test_el_factor_cuenta_solo_los_posteriores(momento, factor):
@@ -61,9 +65,19 @@ class _Servicio:
 
 
 def test_no_saberlo_no_es_que_no_hubiera():
-    assert de.de_servicio(_Servicio({"splits": NVDA}), "NVDA") == NVDA
-    assert de.de_servicio(_Servicio(DataNotFoundError("x")), "X") == []
-    assert de.de_servicio(_Servicio(AllProvidersFailedError("splits", {"yfinance": "HTTP 503"})), "X") is None
+    assert de.consultar(_Servicio({"splits": NVDA}), "NVDA") == de.Consulta(NVDA, True)
+    assert de.consultar(_Servicio(DataNotFoundError("x")), "X") == de.Consulta([], True)
+    assert de.consultar(_Servicio(AllProvidersFailedError("splits", {"yfinance": "HTTP 503"})), "X") == de.Consulta()
+
+
+@pytest.mark.parametrize("ahora, sesion", [
+    (datetime(2024, 6, 10, 13, 30, tzinfo=timezone.utc), date(2024, 6, 10)),  # lunes, 9:30 ET
+    (datetime(2024, 6, 10, 13, 29, tzinfo=timezone.utc), date(2024, 6, 7)),  # aún no ha abierto: la del viernes
+    (datetime(2024, 6, 9, 18, tzinfo=timezone.utc), date(2024, 6, 7)),  # domingo
+    (datetime(2024, 12, 24, 1, tzinfo=timezone.utc), date(2024, 12, 23)),  # las 20:00 del 23 en Nueva York
+])
+def test_la_ultima_sesion_que_abrio(ahora, sesion):
+    assert de.ultima_apertura(ahora) == sesion
 
 
 def test_un_factor_ilegible_se_rechaza_entero():
@@ -115,3 +129,25 @@ def test_sin_poder_consultarlos_las_cuentas_lo_dicen():
     assert a["desdoblamientos_sin_comprobar"] is True and a["periods"] == cuentas["periods"]
     assert "desdoblamientos_sin_comprobar" not in de.ajustar_cuentas(cuentas, [])
     assert de.ajustar_cuentas(None, []) is None
+
+
+@pytest.mark.parametrize("factor, es", [
+    # Los 18 que trajo Yahoo del S&P 500 el 24 dic: diez desdoblamientos y ocho que no.
+    (0.2, True), (2.0, True), (25.0, True), (4.0, True), (5.0, True), (1 / 3, True), (10.0, True), (8.0, True), (3.0, True),
+    (2.793, False), (1.272, False), (1.067, False), (6.665, False), (1.241, False), (0.9535, False), (1.118, False),
+    (1.057, False),
+    (1.5, True), (4 / 3, True), (0.05, True),
+])
+def test_una_escision_no_es_un_desdoblamiento(factor, es):
+    assert de.es_desdoblamiento(factor) is es
+
+
+def test_de_una_escision_no_se_dice_que_se_desdoblara():
+    ctva = [{"fecha": "2026-10-01", "factor": 6.665}]
+    assert de.describir(ctva, "2026-02-10") == (
+        "dividió su precio entre 6,67 el 1 oct 2026 (una escisión u otra operación, no un desdoblamiento)")
+    cuentas = {"periods": [{"filed_at": "2026-02-10", "eps_diluted": 2.0, "shares_outstanding": 675e6}]}
+    (p,) = de.ajustar_cuentas(cuentas, ctva)["periods"]
+    assert p["acciones_solo_de_escala"] is True
+    (n,) = de.ajustar_cuentas(cuentas, [{"fecha": "2026-10-01", "factor": 2.0}])["periods"]
+    assert "acciones_solo_de_escala" not in n

@@ -183,7 +183,8 @@ def test_los_simbolos_buenos_pasan_tambien_por_query_lista_y_cuerpo_y_llegan_en_
     pedidos = {kw.get("symbol") for _, kw in espia.llamadas}
     assert {"AAPL", "SPY", "QQQ"} <= pedidos, pedidos
     r = c.post("/api/watchlist", json={"symbol": " brk-b "})
-    assert r.status_code != 422 and r.json().get("symbol", "BRK-B") == "BRK-B", r.text[:200]
+    # Una clase se da de alta como la escribe la lista del día (`get_or_create_instrument`).
+    assert r.status_code != 422 and r.json().get("symbol", "BRK.B") == "BRK.B", r.text[:200]
     # Lo vacío sigue siendo «sin filtro» en todas las queries opcionales con símbolo.
     for url in ("/api/expectativas/eventos", "/api/snapshots", "/api/theses/decisiones", "/api/news"):
         for vacio in ("", "  "):

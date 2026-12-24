@@ -151,6 +151,7 @@ def build_signal(
     signal["probability_note"] = (
         f"Frecuencia histórica con la que empresas en este rango superaron a la "
         f"mediana del universo a {horizon}, sobre {entry['n']} observaciones "
+        "del backtest: las mismas con que se calculó, así que no está comprobada "
         "fuera de muestra. No es una predicción sobre esta empresa en concreto."
     )
     return signal

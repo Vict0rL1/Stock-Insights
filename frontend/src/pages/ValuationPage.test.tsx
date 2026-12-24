@@ -84,6 +84,41 @@ describe('el módulo abierto desde la ficha (ítem 3.3)', () => {
   })
 })
 
+describe('revisión del 24 dic', () => {
+  const conCurva = (puntos: object[]) => {
+    const json = structuredClone(ACME.json) as Valoracion
+    Object.assign(json.dcf_inverso.curva!, { puntos })
+    return { status: 200, json }
+  }
+
+  it('el DCF de un banco lleva su aviso junto al rango', async () => {
+    const AVISO = 'Es una financiera (banco, aseguradora o de crédito): su flujo de caja operativo mueve préstamos…'
+    servir(() => ({ status: 200, json: { ...(ACME.json as Valoracion), aviso_financiera: AVISO } }))
+    montarEn(rutaValoracion('ACME'))
+    const rango = (await screen.findByText('Rango de valor, del escenario más pesimista al más optimista')).closest('section')
+    expect(rango).toHaveTextContent(AVISO)
+  })
+
+  it('un descuento sin solución dice por qué lado se sale', async () => {
+    // «fuera de rango» no decía si el precio pide más del 60 % o descuenta un desplome.
+    servir(() => conCurva([
+      { discount_rate: 0.09, crecimiento_implicito: 0.585, motivo: null },
+      { discount_rate: 0.1, crecimiento_implicito: null, motivo: 'Ni creciendo al 60 %…', texto: 'más del 60 %' },
+    ]))
+    montarEn(rutaValoracion('ACME'))
+    expect(await screen.findByText('más del 60 %')).toHaveAttribute('title', 'Ni creciendo al 60 %…')
+    expect(screen.queryByText('fuera de rango')).toBeNull()
+  })
+
+  it('los comparables no pintan un múltiplo desde cero como si fuera un suelo', () => {
+    render(
+      <ComparablesPanel c={{ disponible: true, fiable: true, nota: '', etiqueta_multiplo: 'P/E', multiplo_objetivo: 14,
+        intervalo: { bajo: 0, alto: 25.37 }, dentro_del_intervalo: true, pares_usables: 6, grados_libertad: 3, r2: 0.77 }} />,
+    )
+    expect(screen.getByText('P/E hasta 25,37')).toBeInTheDocument()
+  })
+})
+
 describe('revisión 14', () => {
   const RANGO = 'Rango de valor, del escenario más pesimista al más optimista'
   // Lo que responde el backend de verdad a un bajista de −75 % (el que proponía

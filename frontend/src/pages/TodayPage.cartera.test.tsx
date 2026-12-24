@@ -83,8 +83,8 @@ describe('Hoy repasa el stop de toda la cartera', () => {
     expect(vender.textContent).toContain('en tu cartera')
     expect(container.textContent).not.toContain('nada urgente')
     expect(tarjeta('En cartera').textContent).toBe('En cartera3posiciones abiertas · 2 fuera de esta lista')
-    expect(screen.getByRole('heading', { name: 'Hoy' }).nextElementSibling!.textContent).toContain('1 para vender')
-    expect(screen.getByRole('heading', { name: 'Hoy' }).nextElementSibling!.textContent).toContain('3 en cartera')
+    expect(screen.getByRole('heading', { name: 'Ideas de la app' }).nextElementSibling!.textContent).toContain('1 para vender')
+    expect(screen.getByRole('heading', { name: 'Ideas de la app' }).nextElementSibling!.textContent).toContain('3 en cartera')
 
     // La pestaña cuenta las tres y enseña las de fuera, con su stop.
     fireEvent.click(screen.getByRole('button', { name: 'Mi cartera (3)' }))
@@ -347,6 +347,20 @@ describe('revisión 13: el repaso dice con qué precio y qué stop, y Mi cartera
     expect(pendientes.textContent).toContain('la lista va a medias y todavía no las ha puntuado')
     expect(tarjeta('En cartera').textContent).toContain('1 aún sin puntuar')
     expect(tarjeta('En cartera').textContent).not.toContain('fuera de esta lista')
+  })
+})
+
+describe('una posición de este mercado que la lista no puede puntuar', () => {
+  it('sale «Sin puntuar en», con su motivo, y no «Fuera de» (Brookfield en Canadá, 24 dic)', async () => {
+    const motivo = 'en un sector con menos de 3 empresas puntuadas en este mercado: no hay con quién comparar'
+    servir((hoy) => {
+      hoy.cartera = { abiertas: 1, en_lista: 0, posiciones: [posicion({ symbol: 'BN', sin_puntuar: motivo })] }
+    })
+    fireEvent.click(await screen.findByRole('button', { name: /Mi cartera \(1\)/ }, { timeout: 3000 }))
+    expect(screen.queryByRole('heading', { name: /^Fuera de/ })).toBeNull()
+    const seccion = screen.getByRole('heading', { name: 'Sin puntuar en EE. UU. — S&P 500' }).parentElement!
+    expect(seccion.textContent).toContain(`BN, ${motivo}`)
+    expect(within(avisoDe('BN', seccion)).getByText('Mantener')).toBeInTheDocument()
   })
 })
 

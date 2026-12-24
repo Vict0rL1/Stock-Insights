@@ -8,7 +8,7 @@
      "latest_revenue": 1100.0,
      "market_cap": null,
      "name": "ACME Corp",
-     "note": "El desglose por segmento y la concentración de clientes no salen de companyfacts de EDGAR: para eso hay que leer el 10-K (enlace en la pestaña Filings).",
+     "note": "El desglose por segmento y la concentración de clientes no salen de companyfacts de EDGAR: para eso hay que leer el 10-K (enlace en Novedades › Filings).",
      "revenue_by_year": [
       {
        "revenue": 1000.0,
@@ -66,6 +66,7 @@
      "quote": "finnhub"
     },
     "dcf": {
+     "aviso_acciones": "No se pudo comprobar que la acción que cotiza sea la misma que la de las cuentas (en un ADR no lo es): el perfil de la empresa no trae su capitalización.",
      "disponible": true,
      "entradas": {
       "base_fcf": 200.0,
@@ -375,7 +376,7 @@
       }
      },
      "reading": "Sin histórico suficiente para situar la valoración actual.",
-     "years_covered": 10
+     "years_covered": 0.7
     },
     "verdict": {
      "alcance": "Lectura del ejercicio anual 2025, del trimestre 2026-Q2 (publicado después; solo puede restar) y de la valoración frente a su propia historia. El DCF precargado de más abajo no entra en ella: es un rango con supuestos, no un dato.",
@@ -1651,7 +1652,7 @@
       "estado": "sin_comprobar",
       "id": 1,
       "invalidacion": null,
-      "resumen": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
+      "resumen": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato, el ratio no tiene lectura o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
       "titulo": "El margen aguanta"
      },
      "valoracion": {
@@ -1731,6 +1732,7 @@
        },
        "estado": "valido",
        "metodo": "precio / BPA diluido del último ejercicio",
+       "nota": "No se pudo comprobar que la acción que cotiza sea la misma que la de las cuentas (en un ADR no lo es): el perfil de la empresa no trae su capitalización.",
        "unidad": "veces",
        "valor": 55.757576
       }
@@ -3280,7 +3282,7 @@
       "estado": "sin_comprobar",
       "id": 1,
       "invalidacion": null,
-      "resumen": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
+      "resumen": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato, el ratio no tiene lectura o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
       "titulo": "El margen aguanta"
      },
      "valoracion": {
@@ -3360,6 +3362,7 @@
        },
        "estado": "valido",
        "metodo": "precio / BPA diluido del último ejercicio",
+       "nota": "No se pudo comprobar que la acción que cotiza sea la misma que la de las cuentas (en un ADR no lo es): el perfil de la empresa no trae su capitalización.",
        "unidad": "veces",
        "valor": 55.757576
       }
@@ -4458,6 +4461,7 @@
      },
      {
       "detalle": {
+       "desdoblamientos": [],
        "linaje": {
         "eps_diluted": {
          "accn": "Q-2026-2",
@@ -4593,6 +4597,7 @@
       "valor": 25.0
      }
     ],
+    "reales_de_otro_trimestre": [],
     "reales_registrados": [
      {
       "detalle": {
@@ -4619,6 +4624,7 @@
      },
      {
       "detalle": {
+       "desdoblamientos": [],
        "linaje": {
         "eps_diluted": {
          "accn": "Q-2026-2",
@@ -4847,6 +4853,7 @@
       },
       "cost_basis": 58.0,
       "currency": "USD",
+      "desdoblamiento": null,
       "id": 1,
       "invested": 17400.0,
       "invested_base": 17400.0,
@@ -5059,7 +5066,7 @@
   },
   "/api/portfolio/historial?descargar=false": {
    "json": {
-    "aviso": "Es el valor de las posiciones ABIERTAS en USD, no el de tu cuenta: el efectivo que anotas no entra en la curva, ni el de cada venta tampoco.",
+    "aviso": "Es el valor de las posiciones ABIERTAS en USD, no el de tu cuenta: el efectivo que anotas no entra en la curva, ni el de cada venta tampoco. El rendimiento y la peor caída cuentan los dividendos, como si se reinvirtieran; la línea de valor y lo invertido, no.",
     "base": "USD",
     "cierres": [],
     "desde": "2026-02-24",
@@ -7591,7 +7598,7 @@
       "estado": "sin_comprobar",
       "id": 1,
       "invalidacion": null,
-      "resumen": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
+      "resumen": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato, el ratio no tiene lectura o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
       "titulo": "El margen aguanta"
      },
      "valoracion": {
@@ -7671,6 +7678,7 @@
        },
        "estado": "valido",
        "metodo": "precio / BPA diluido del último ejercicio",
+       "nota": "No se pudo comprobar que la acción que cotiza sea la misma que la de las cuentas (en un ADR no lo es): el perfil de la empresa no trae su capitalización.",
        "unidad": "veces",
        "valor": 63.030303
       }
@@ -8847,7 +8855,7 @@
       "estado": "sin_comprobar",
       "id": 1,
       "invalidacion": null,
-      "resumen": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
+      "resumen": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato, el ratio no tiene lectura o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
       "titulo": "El margen aguanta"
      },
      "valoracion": {
@@ -8927,6 +8935,7 @@
        },
        "estado": "valido",
        "metodo": "precio / BPA diluido del último ejercicio",
+       "nota": "No se pudo comprobar que la acción que cotiza sea la misma que la de las cuentas (en un ADR no lo es): el perfil de la empresa no trae su capitalización.",
        "unidad": "veces",
        "valor": 55.757576
       }
@@ -13845,7 +13854,7 @@
          "titulares_revisados": 0
         }
        ],
-       "nota": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
+       "nota": "El único punto comprobado no se ha cruzado. 1 no se pudo comprobar (falta un dato, el ratio no tiene lectura o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien.",
        "saltan": 0,
        "sin_medir": 1,
        "total": 2
@@ -13858,6 +13867,7 @@
   },
   "/api/valuation/ACME": {
    "json": {
+    "aviso_acciones": "No se pudo comprobar que la acción que cotiza sea la misma que la de las cuentas (en un ADR no lo es): el perfil de la empresa no trae su capitalización.",
     "comparables": {
      "disponible": false,
      "nota": "Sin lista de comparables para ACME."
@@ -14030,7 +14040,7 @@
       }
      }
     },
-    "nota_supuestos": "Los supuestos de partida salen del crecimiento histórico REAL de la empresa, acotado al 15 % — extrapolar a perpetuidad el mejor quinquenio es el error más común del DCF casero. Cámbialos: son un punto de arranque, no una opinión de la app.",
+    "nota_supuestos": "Los supuestos de partida salen del crecimiento histórico REAL de la empresa, acotado al 15 % — extrapolar a perpetuidad el mejor quinquenio es el error más común del DCF casero. Cámbialos: son un punto de arranque, no una opinión de la app. No se pudo comprobar que la acción que cotiza sea la misma que la de las cuentas (en un ADR no lo es): el perfil de la empresa no trae su capitalización.",
     "rango_global": {
      "alto": 91.9,
      "bajo": 18.3,

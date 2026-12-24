@@ -21,8 +21,10 @@ intervalo de predicción y el DCF inverso devuelve una curva. Si algún día alg
 quiere enseñar un número solo, tendrá que escribir la línea que lo colapse, y
 entonces será una decisión visible en un diff en vez de un descuido.
 
-Coste: el DCF y el inverso son aritmética local, cero llamadas. Los comparables
-reutilizan `peers` (cacheado 7 días) y `fundamentals` de hasta 6 pares (24 h).
+Coste: el DCF y el inverso son aritmética local. Las cuentas se llevan a la escala del
+precio y se contrastan con la capitalización, con `splits` y `profile` (24 h, los
+mismos que ya pide la ficha). Los comparables reutilizan `peers` (cacheado 7 días) y
+`fundamentals` de hasta 6 pares (24 h).
 
 Es el único DCF de la app (ítem 3.3): la pestaña Valoración de la ficha enseña
 un resumen de esta misma respuesta y el informe completo calcula sus escenarios
@@ -32,6 +34,7 @@ vive allí; aquí solo se reúnen los datos y se arma la respuesta.
 
 from __future__ import annotations
 
+from app import desdoblamientos
 from app.datos import numero as datos_numero
 
 
@@ -40,6 +43,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.analysis.fundamentals import nota_deuda_parcial
+from app.analysis.health import es_financiera
 from app.analysis.relative_value import (
     ajustar_por_crecimiento_y_calidad,
     rango_de_precio_implicito,
@@ -55,11 +59,14 @@ from app.analysis.valuation import (
     CRECIMIENTO_MAXIMO,
     CRECIMIENTO_MINIMO,
     CRECIMIENTO_SUPUESTO,
+    aviso_de_financiera,
     aviso_de_orden,
+    base_de_acciones,
     cimientos,
     escenarios_con_rango,
     rango_global,
     sensibilidad_ordenada,
+    sin_activo_corriente,
     supuestos_con_procedencia,
 )
 from app.cache.cache import MarketDataService
@@ -111,6 +118,14 @@ def _traer(service: MarketDataService, tipo: str, **kw):
         return None
 
 
+def _aviso_de_financiera(service: MarketDataService, symbol: str, periodos: list[dict]) -> str | None:
+    """`aviso_de_financiera` con el sector del perfil, que solo se pide si el balance lo sugiere."""
+    if not sin_activo_corriente(periodos):
+        return None
+    perfil = _traer(service, "profile", symbol=symbol) or {}
+    return aviso_de_financiera(periodos, es_financiera(perfil.get("sector"), perfil.get("industry")))
+
+
 def _cimientos(service: MarketDataService, symbol: str) -> dict:
     """Los datos reales sobre los que se monta todo, con su procedencia."""
     # 404 solo si EDGAR no lo tiene; si no respondió, 502, como el informe
@@ -135,16 +150,26 @@ def _cimientos(service: MarketDataService, symbol: str) -> dict:
                 "por DCF no las cubre."
             ),
         )
+    # El precio viene ajustado por los desdoblamientos y las cuentas, como se
+    # presentaron: se llevan a la misma escala antes de cruzarlos.
+    financials = desdoblamientos.cuentas_de_hoy(service, symbol, financials)
     quote = _traer(service, "quote", symbol=symbol)
+    base = base_de_acciones(financials, quote, _traer(service, "profile", symbol=symbol))
+    # Con otra acción en las cuentas, ni sus acciones ni su BPA sirven con este precio.
+    por_accion = {} if base["motivo"] else financials["periods"][-1]
     return {
-        **cimientos(financials["periods"]),
-        "periodos": financials["periods"],
+        **cimientos(desdoblamientos.para_comparar(financials)),
+        "shares_outstanding": por_accion.get("shares_outstanding"),
+        "eps": por_accion.get("eps_diluted"),
+        "base_de_acciones": base,
+        "nota_escala": desdoblamientos.nota(financials["periods"][-1:]),
         "precio": (quote or {}).get("price"),
         "source": financials.get("source", "edgar"),
         # La moneda que declaran los estados (EDGAR solo lee los hechos en USD):
         # rotula el FCF de partida y la deuda neta. Una copia en caché de antes,
         # sin ella, la deja en None: no se supone (decisión de Victor, 30 nov).
         "moneda": financials.get("moneda"),
+        "aviso_financiera": _aviso_de_financiera(service, symbol, financials["periods"]),
     }
 
 
@@ -194,10 +219,15 @@ def _comparables(service: MarketDataService, symbol: str, precio: float | None, 
         else eps
     )
 
-    if ajuste.get("disponible") and ajuste.get("fiable") and ajuste.get("intervalo"):
-        salida["precio_implicito"] = rango_de_precio_implicito(
-            ajuste["intervalo"]["bajo"], ajuste["intervalo"]["alto"], eps_coherente, precio
-        )
+    if ajuste.get("disponible") and ajuste.get("fiable"):
+        # Fiable y sin intervalo (la relación da un múltiplo negativo para este perfil):
+        # no hay precio que dar, y la nota dice por qué. Caer a los cuartiles de abajo lo
+        # achacaba a un ajuste «no fiable» con R² 0,99 y cambiaba el lado: 250–341 para
+        # una acción a 90, «por debajo», cuando sus pares dicen que le toca muy poco.
+        if ajuste.get("intervalo"):
+            salida["precio_implicito"] = rango_de_precio_implicito(
+                ajuste["intervalo"]["bajo"], ajuste["intervalo"]["alto"], eps_coherente, precio
+            )
     elif ajuste.get("crudo") and eps_coherente:
         # Sin ajuste fiable, el rango sale de los cuartiles crudos de los pares y
         # se marca como NO ajustado. Enseñar el cuartil disfrazado de ajuste sería
@@ -263,6 +293,18 @@ def valorar(
             headers={CABECERA_DATO_QUE_FALTA: "net_debt"},
         )
     # Las del filing pueden faltar o venir a cero: sin acciones no hay valor por acción.
+    # O ser las de otra acción (un ADR): las tuyas mandan, y entonces no se contrasta.
+    accion = datos["base_de_acciones"] if request.shares_outstanding is None else {"motivo": None, "aviso": None}
+    nota_escala = datos["nota_escala"] if request.shares_outstanding is None else None
+    if accion["motivo"]:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"No hay valor por acción que dar: {accion['motivo']}. Puedes escribir tú las acciones en circulación, "
+                "en la misma escala que el precio, en su campo."
+            ),
+            headers={CABECERA_DATO_QUE_FALTA: "shares_outstanding"},
+        )
     if acciones is None or acciones <= 0:
         raise HTTPException(
             status_code=422,
@@ -286,6 +328,8 @@ def valorar(
     # Si tus escenarios no van de menos a más, se dice (revisión 15, H1). Solo
     # cuando pasa: lo propuesto siempre va en orden.
     aviso_orden = aviso_de_orden(escenarios, base_fcf)
+    # El de un banco, junto al rango. Con tu propio FCF no hay nada que avisar: manda el tuyo.
+    aviso_financiera = datos["aviso_financiera"] if request.base_fcf is None else None
     # La frase del intercambio, siempre que el bajista o el alcista que se usan
     # sean los propuestos e intercambiados, no solo sin cuerpo: «Recalcular con
     # mis supuestos» tras escribir la deuda neta la borraba con el bajista aún en
@@ -393,8 +437,15 @@ def valorar(
                 if intercambiados
                 else ""
             )
+            # De dónde salen las acciones con que se divide, si no son las del filing
+            # tal cual o no se pudo comprobar que fueran las de este precio.
+            + "".join(f" {n}" for n in (nota_escala, accion["aviso"]) if n)
         ),
         **({"aviso_orden": aviso_orden} if aviso_orden else {}),
+        **({"aviso_financiera": aviso_financiera} if aviso_financiera else {}),
+        # Suelto además de en la nota: la ficha pinta el rango sin ella, y un ADR salía
+        # «dentro del rango» sin decir que el rango quizá sea por acción ordinaria.
+        **({"aviso_acciones": a} if (a := " ".join(n for n in (nota_escala, accion["aviso"]) if n)) else {}),
         "disclaimer": (
             "Aquí no hay ningún precio objetivo, y no por estilo: no existe en el "
             "código un campo donde quepa uno. Los escenarios dan rangos, los "

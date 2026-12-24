@@ -143,6 +143,23 @@ describe('comprar', () => {
   })
 })
 
+describe('comprar sin calendario de resultados', () => {
+  const sinCalendario = (pesoFinalPct: number | null) =>
+    avisoDe({ decision: decision({ action: 'comprar', levels: NIVELES, sin_calendario: true }), tamano: { pesoFinalPct, recortes: [] } })
+
+  // Con Finnhub caído, «Compra entre…» de una empresa que presentaba al día siguiente (24 dic).
+  it('lo dice junto a la compra, con tamaño y sin él, también en las filas sin traza', () => {
+    for (const peso of [4.2, null, 0]) {
+      expect(sinCalendario(peso).pasos.join(' ')).toContain('no se pudo consultar el calendario de resultados')
+    }
+  })
+
+  it('con el calendario consultado no dice nada', () => {
+    const a = avisoDe({ decision: decision({ action: 'comprar', levels: NIVELES }), tamano: { pesoFinalPct: 4.2, recortes: [] } })
+    expect(a.pasos.join(' ')).not.toContain('calendario')
+  })
+})
+
 describe('comprar sin sitio: peso 0 por los topes de la cartera', () => {
   it('«Buena idea, pero hoy no cabe», con el recorte que la deja en 0 y qué haría falta', () => {
     const a = avisoDe({ decision: comprar({ levels: { ...NIVELES, peso_bruto_pct: 10.9 } }), tamano: { pesoFinalPct: 0, recortes: RECORTES_DXCM } })
@@ -224,6 +241,14 @@ describe('esperar (vigilar)', () => {
     const viejo = { regla: 'precio_viejo', condicion: 'volver a tener precio actual', actual: 'viejo', umbral: null, distancia: null, unidad: null }
     const a = avisoDe({ decision: decision({ action: 'vigilar', levels: NIVELES, cambiaria: haciaComprar([viejo]) }) })
     expect(a.frase).toBe('Compra cuando vuelva a haber un precio actual.')
+  })
+
+  // De Kenvue (KVUE), comprada en octubre: «Compra cuando vuelva a haber un precio actual».
+  it('de algo que ya no cotiza no promete una compra, puntúe como puntúe', () => {
+    for (const action of ['vigilar', 'ninguna', 'evitar'] as const) {
+      const a = avisoDe({ decision: decision({ action, cambiaria: [], ya_no_cotiza_desde: '2026-10-30T20:00:00+00:00' }) })
+      expect([a.tipo, a.frase]).toEqual(['sin_accion', 'No ha vuelto a cotizar desde el 30 oct 2026: hoy no se puede comprar.'])
+    }
   })
 
   it('sin «qué la cambiaría» hacia comprar no inventa un precio con los niveles', () => {
@@ -310,6 +335,15 @@ describe('vender', () => {
     )
   })
 
+  it('perforado sin saber si se ha desdoblado: vender, y que lo compruebes antes (24 dic)', () => {
+    // AVGO a 1.700 con el stop en 1.400, frente a una cotización ya dividida.
+    const a = avisoDe({ stop: posicion({ precio: 170, stop: 1400, estado: 'perforado', desdoblamientos_sin_comprobar: true }) })
+    expect(a.tipo).toBe('vender')
+    expect(a.pasos[0]).toMatch(/^No se ha podido comprobar si se ha desdoblado .* antes de actuar\.$/)
+    const dudosa = avisoDe({ stop: posicion({ precio: 30, stop: 35, estado: 'perforado', escala_dudosa: 'se desdobló 10×1 el 10 jun 2024 y no se sabe si la anotaste antes o después' }) })
+    expect(dudosa.pasos[0]).toMatch(/^Se desdobló 10×1 el 10 jun 2024 y no se sabe .*: su límite es el más alto de los posibles\./)
+  })
+
   it('perforado con un precio viejo o solo por el cierre de la lista: se dice, con las dos cifras', () => {
     const a = avisoDe({
       stop: posicion({
@@ -327,6 +361,17 @@ describe('vender', () => {
       `La cotización de ahora (117,00${D}USD) está por encima: compruébalo en tu broker.`,
       'Es el más alto de los de sus 2 lotes, y es el punto medio de su clase, no uno medido.',
     ])
+  })
+
+  it('perforado con el último precio de algo que ya no cotiza: vender, y que no hay otro precio', () => {
+    const a = avisoDe({
+      stop: posicion({
+        precio: 19.31, stop: 20, estado: 'perforado', precio_estado: 'viejo',
+        precios: [{ precio: 19.31, fuente: 'cotizacion', estado: 'viejo', proveedor: 'yfinance', fecha: '2026-10-30T20:00:00+00:00', ya_no_cotiza: true }],
+      }),
+    })
+    expect(a.tipo).toBe('vender')
+    expect(a.pasos).toEqual(['No ha vuelto a cotizar desde el 30 oct 2026: mira en tu broker qué ha sido de tus acciones.'])
   })
 
   it('la lista manda vender por su stop (sin repaso): con las cifras de su traza', () => {
@@ -388,6 +433,16 @@ describe('sin comprobar: lo que no se pudo mirar no está en orden', () => {
     const a = avisoDe({ stop: p, decision: decision({ action: 'reducir', owned: true }) })
     expect(a.frase).toBe('El límite de pérdida (stop) no se ha podido comprobar: sin stop (ni fijado al abrir ni coste con que calcularlo).')
     expect(a.pasos).toEqual(['Míralo en tu broker.', 'La lista dice además «Reducir»: la tendencia se giró en contra.'])
+  })
+
+  it('sin repaso, algo que ya no cotiza tampoco es «Mantener», y no fallaron las fuentes', () => {
+    const lista = decision({
+      action: 'mantener', owned: true, levels: { ...NIVELES, stop: 15 }, ya_no_cotiza_desde: '2026-10-30T20:00:00+00:00',
+      reglas: [{ ...regla('precio_viejo', 300, 0, 'informa'), datos: { minutos: 78620 } }],
+    })
+    const a = avisoDe({ decision: lista, precio: 19.31, moneda: 'USD' })
+    expect(a.tipo).toBe('sin_comprobar')
+    expect(a.frase).toBe('El límite de pérdida (stop) no se ha podido comprobar. No ha vuelto a cotizar desde el 30 oct 2026.')
   })
 
   it('sin repaso, un precio viejo no es «Mantener»: lo mismo que con el repaso', () => {

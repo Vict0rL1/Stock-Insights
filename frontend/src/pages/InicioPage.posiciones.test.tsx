@@ -267,7 +267,7 @@ describe('lo que Inicio dice de la regla, solo de lo que ha mirado', () => {
     expect(texto(tuCartera())).toContain('SHOP.TOsolo su límite de pérdidaMantener')
   })
 
-  it('KO, comprada después de calcular la lista (en ella, sin decisión de posición)', async () => {
+  it('KO, en la lista y sin decisión de posición', async () => {
     servir({
       ...sinNada,
       '/api/portfolio': cartera([lote({ id: 1, symbol: 'KO' }), lote({ id: 2, symbol: 'PEP' })],
@@ -279,7 +279,7 @@ describe('lo que Inicio dice de la regla, solo de lo que ha mirado', () => {
     pintar()
     expect(await nadaQueDecir()).toBe(
       'Ningún límite de pérdida perforado: todas tus posiciones siguen por encima. La regla no manda vender ni reducir ' +
-        'la única que decide la lista. De KO (la lista se calculó antes de que la abrieras) solo se ha mirado ' +
+        'la única que decide la lista. De KO (la lista ha llegado sin decidir sobre ella) solo se ha mirado ' +
         'su límite de pérdida.',
     )
   })
@@ -381,6 +381,11 @@ describe('lo que Inicio afirma, solo si lo ha mirado', () => {
     expect(valorDeLaCartera(c)).toBe(' · valor desconocido: ninguna tiene precio de hoy')
   })
 
+  it('lo que ya no cotiza cuenta con su último precio, y se dice como el precio viejo', () => {
+    const c = cartera([lote({ id: 1, symbol: 'KVUE' })], undefined, { total_market_value: 193.1, precios_viejos: ['KO'], ya_no_cotizan: ['KVUE'] }).json
+    expect(texto({ textContent: valorDeLaCartera(c as unknown as Portfolio) } as Element)).toBe(' · valor 193,10 USD; con precio viejo en KO, KVUE')
+  })
+
   it('con una posición sin precio, el valor dice que no la cuenta', async () => {
     servir({
       '/api/portfolio': cartera(
@@ -395,7 +400,9 @@ describe('lo que Inicio afirma, solo si lo ha mirado', () => {
     expect(texto(tuCartera())).toContain('2 posiciones abiertas · valor 1.200,00 USD, sin contar PEP (sin precio)')
   })
 
-  it('el calendario recortado no permite decir «ninguna de tu cartera presenta»', async () => {
+  it('un calendario que no dice cuáles son tuyos no permite decir «ninguna de tu cartera presenta»', async () => {
+    // Los busca el backend en el calendario entero (`tuyos`): aquí solo llegan los 120
+    // más próximos, y con 900 «ninguna» era una afirmación sobre lo que no se miró.
     const otros = Array.from({ length: 120 }, (_, i) => ({ symbol: `X${i}`, date: '2026-11-25', hour: null, eps_estimate: null, eps_actual: null, revenue_estimate: null, revenue_actual: null }))
     servir({
       '/api/portfolio': cartera([lote({ id: 1, symbol: 'KO' })], repasoDe([posicionDelRepaso({ symbol: 'KO' })])),
@@ -403,17 +410,8 @@ describe('lo que Inicio afirma, solo si lo ha mirado', () => {
     })
     pintar()
     const proximos = screen.getByRole('region', { name: 'Próximos días' })
-    await within(proximos).findByText(/Resultados:/)
+    await within(proximos).findByText(/No se sabe quién presenta/)
     expect(proximos.textContent).not.toContain('ninguna empresa de tu cartera presenta')
-    expect(proximos.textContent).toContain('el calendario solo trae los 120 más próximos de 900')
-  })
-
-  it('«Próximos días» no dice «sin tu cartera» mientras la cartera carga', async () => {
-    servir({ '/api/portfolio': { status: 0, json: null }, '/api/market/calendar': { status: 200, json: { events: [], total: 0, error: null } } })
-    pintar()
-    const proximos = screen.getByRole('region', { name: 'Próximos días' })
-    expect(await within(proximos).findByText('Comprobando cuáles son de tu cartera…')).toBeInTheDocument()
-    expect(proximos.textContent).not.toContain('Sin tu cartera')
   })
 
   const ideas = () => screen.getByRole('region', { name: 'Ideas para invertir hoy' })

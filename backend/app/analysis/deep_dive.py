@@ -14,6 +14,7 @@ from __future__ import annotations
 from app.analysis.calidad_beneficios import FCF_NI_DEBIL, FCF_NI_FUERTE
 from app.analysis.fundamentals import (
     _div,
+    anos_entre,
     cagr,
     derive_ratio_series,
     free_cash_flow,
@@ -94,8 +95,8 @@ def business_section(periods: list[dict], profile: dict) -> dict:
         "years_of_history": years,
         "note": (
             "El desglose por segmento y la concentración de clientes no salen de "
-            "companyfacts de EDGAR: para eso hay que leer el 10-K (enlace en la "
-            "pestaña Filings)."
+            "companyfacts de EDGAR: para eso hay que leer el 10-K (enlace en "
+            "Novedades › Filings)."
         ),
     }
 
@@ -113,17 +114,19 @@ def growth_section(periods: list[dict]) -> dict:
     summary = growth_summary(periods)
     usable = [p for p in periods if p.get("revenue") is not None]
 
-    three_year = None
-    if len(usable) >= 4:
-        three_year = cagr(usable[-4].get("revenue"), usable[-1].get("revenue"), 3)
+    # Tres años ANTES DEL ÚLTIMO ejercicio, por fechas: contando los que tienen
+    # ingresos, el «a 3 años» de hoy podía acabar en 2020.
+    hace_tres = next((p for p in usable if anos_entre(p, periods[-1]) == 3), None)
+    three_year = cagr(hace_tres.get("revenue"), periods[-1].get("revenue"), 3) if hace_tres else None
 
     yoy = []
     for prev, curr in zip(usable, usable[1:]):
         prev_rev, curr_rev = prev.get("revenue"), curr.get("revenue")
+        seguidos = anos_entre(prev, curr) in (None, 1)
         yoy.append(
             {
                 "year": curr.get("fiscal_year"),
-                "growth": (curr_rev / prev_rev - 1) if prev_rev else None,
+                "growth": (curr_rev / prev_rev - 1) if prev_rev and seguidos else None,
             }
         )
 
@@ -140,7 +143,8 @@ def growth_section(periods: list[dict]) -> dict:
         "yoy": yoy,
         "acceleration": acceleration,
         "ventana_nominal": VENTANA_NOMINAL,
-        "reading": _growth_reading(summary.get("revenue_cagr"), acceleration, summary.get("years", 0)),
+        "reading": _growth_reading(summary.get("revenue_cagr"), acceleration, summary.get("years", 0),
+                                   summary.get("motivos")),
     }
 
 
@@ -148,9 +152,13 @@ def _anos(n: int) -> str:
     return f"{n} {plural(n, 'año', 'años')}"
 
 
-def _growth_reading(cagr_5y: float | None, acceleration: str | None, years: int = VENTANA_NOMINAL) -> str:
+def _growth_reading(cagr_5y: float | None, acceleration: str | None, years: int = VENTANA_NOMINAL,
+                    motivos: list[str] | None = None) -> str:
     if cagr_5y is None:
-        return "Sin histórico suficiente para medir el crecimiento."
+        # Sin los ingresos del último ejercicio no falta histórico: falta el dato.
+        falta = next((m for m in motivos or [] if m.endswith("ingresos")), None)
+        return (f"No se puede medir el crecimiento de los ingresos: {falta}." if falta
+                else "Sin histórico suficiente para medir el crecimiento.")
     pace = (
         "crecimiento fuerte" if cagr_5y > 0.15
         else "crecimiento moderado" if cagr_5y > 0.05
@@ -229,14 +237,23 @@ def debt_section(periods: list[dict], ratios: list[dict], market_cap: float | No
         {"year": p.get("fiscal_year"), "total_debt": total_debt(p), "cash": p.get("cash")}
         for p in periods
     ]
-    leverage_trend = _trend([r.get("debt_to_equity") for r in ratios])
     latest_ratio = ratios[-1] if ratios else {}
+    # Con patrimonio negativo el cociente cambia de signo: MCD (−22,33) salía «(bajo)
+    # … el apalancamiento viene bajando» (revisión del 24 dic). Con un solo año así
+    # tampoco hay tendencia: los años que quedan se saltan justo el peor.
+    sin_lectura = _deuda_capital_sin_lectura(latest_ratio)
+    leverage_trend = (
+        None if any(_deuda_capital_sin_lectura(r) for r in ratios)
+        else _trend([r.get("debt_to_equity") for r in ratios])
+    )
 
     return {
         "net_debt": health.get("net_debt"),
         "total_debt": total_debt(latest),
         "cash": latest.get("cash"),
         "debt_to_equity": latest_ratio.get("debt_to_equity"),
+        # Solo cuando pasa: por qué la casilla va sin cifra teniendo los datos.
+        **({"deuda_capital_motivo": sin_lectura} if sin_lectura else {}),
         "interest_coverage": health.get("interest_coverage"),
         "altman_z": health.get("altman_z"),
         "piotroski_f": health.get("piotroski_f"),
@@ -250,8 +267,19 @@ def debt_section(periods: list[dict], ratios: list[dict], market_cap: float | No
             net_debt=health.get("net_debt"), altman=(health.get("altman_z") or {}).get("score"),
             deuda_parcial=health.get("deuda_parcial"),
             altman_aplica=(health.get("altman_z") or {}).get("aplica") is not False,
+            sin_lectura=sin_lectura,
         ),
     }
+
+
+def _deuda_capital_sin_lectura(ratio: dict) -> str | None:
+    """El motivo por el que la deuda/capital de ese ejercicio no tiene lectura
+    (`fundamentals.derive_ratio_series`), o None si la tiene o falta el dato."""
+    return (ratio.get("sin_lectura") or {}).get("debt_to_equity")
+
+
+def _frase(texto: str) -> str:
+    return texto[0].upper() + texto[1:]
 
 
 def _lista(nombres: list[str]) -> str:
@@ -260,7 +288,8 @@ def _lista(nombres: list[str]) -> str:
 
 def _debt_reading(d_e: float | None, coverage: float | None, trend: str | None, *,
                   net_debt: float | None = None, altman: float | None = None,
-                  deuda_parcial: list[str] | None = None, altman_aplica: bool = True) -> str:
+                  deuda_parcial: list[str] | None = None, altman_aplica: bool = True,
+                  sin_lectura: str | None = None) -> str:
     """La lectura de «Deuda y solidez».
 
     Antes decía «Sin datos de endeudamiento» en cuanto faltaban deuda/capital y
@@ -268,13 +297,18 @@ def _debt_reading(d_e: float | None, coverage: float | None, trend: str | None, 
     contradicción en dos líneas. Ahora «sin datos» solo si faltan TODOS los datos
     de la sección; si no, dice lo que hay y nombra lo que falta."""
     campos = {"deuda neta": net_debt, "deuda/capital": d_e, "cobertura de intereses": coverage}
+    if sin_lectura:
+        # No «falta»: los datos están y lo que dicen es peor que un ratio alto.
+        del campos["deuda/capital"]
     # En una financiera la Z no «falta»: no se aplica, y se dice al final (M16).
     if altman_aplica:
         campos["Altman Z"] = altman
     faltan = [nombre for nombre, v in campos.items() if v is None]
-    if len(faltan) == len(campos):
+    if len(faltan) == len(campos) and not sin_lectura:
         return "Sin datos de endeudamiento." + ("" if altman_aplica else " El Altman Z no aplica a financieras.")
     parts = []
+    if sin_lectura:
+        parts.append(_frase(sin_lectura))
     if d_e is not None:
         parts.append(
             # Cada cifra, de su lado de los umbrales que la clasifican: 2,004 y
@@ -393,7 +427,20 @@ def _riesgos(
     latest_ratio = ratios[-1] if ratios else {}
 
     d_e = latest_ratio.get("debt_to_equity")
-    if d_e is None:
+    sin_lectura = _deuda_capital_sin_lectura(latest_ratio)
+    if sin_lectura:
+        # Comprobado, y es un riesgo: con el cociente en negativo, MCD salía sin
+        # riesgos y sin nada «sin comprobar» (revisión del 24 dic).
+        risks.append(
+            {
+                "type": "Patrimonio negativo",
+                "severity": "alto",
+                "evidence": _frase(sin_lectura),
+                "why": ("No queda colchón contable: lo que debe se apoya solo en la caja que genere. Pasa por "
+                        "pérdidas acumuladas o por recompras con deuda; mira cuál de las dos es."),
+            }
+        )
+    elif d_e is None:
         sin_comprobar.append("deuda/capital")
     if d_e is not None and d_e > 2:
         risks.append(
@@ -517,9 +564,7 @@ def catalysts_note(sin_comprobar: list[str] | None = None) -> str:
     )
 
 
-def catalysts_section(
-    earnings: list[dict] | None, filings: list[dict] | None, events: list[dict]
-) -> list[dict]:
+def catalysts_section(earnings: list[dict] | None, filings: list[dict] | None) -> list[dict]:
     """Fechas a vigilar sacadas de datos, no de opinión: los resultados previstos
     (`earnings`, ya acotados a `VENTANA_RESULTADOS_DIAS`) y los últimos filings.
     None es una fuente que no respondió (`catalysts_sin_comprobar` la nombra)."""
@@ -531,7 +576,7 @@ def catalysts_section(
                 "when": event.get("date"),
                 "detail": (
                     # El BPA con los decimales de un precio: 0,0042 salía «0,00» (revisión 5).
-                    f"Publicación de resultados"
+                    "Publicación de resultados"
                     + (f" · BPA estimado {fmt_precio(event['eps_estimate'])}" if event.get("eps_estimate") is not None else "")
                 ),
                 "source": "calendario",
@@ -545,17 +590,6 @@ def catalysts_section(
                 "detail": "Documento presentado ante la SEC",
                 "source": "edgar",
                 "url": filing.get("url"),
-            }
-        )
-    for event in events[:5]:
-        if event.get("category") == "irrelevante_para_la_tesis":
-            continue
-        catalysts.append(
-            {
-                "type": event.get("category", "").replace("_", " "),
-                "when": None,
-                "detail": event.get("headline"),
-                "source": "noticias (clasificado por IA)",
             }
         )
     return catalysts
@@ -811,7 +845,6 @@ def assemble(
     signal: dict | None,
     earnings: list[dict] | None,
     filings: list[dict] | None,
-    events: list[dict],
     dcf: dict | None,
 ) -> dict:
     """Informe completo. Función pura: nada aquí toca la red. `earnings` o
@@ -844,7 +877,7 @@ def assemble(
         "risk_metrics": risk,
         "risks": risks,
         "riesgos_sin_comprobar": riesgos_sin_comprobar,
-        "catalysts": catalysts_section(earnings, filings, events),
+        "catalysts": catalysts_section(earnings, filings),
         "catalysts_note": catalysts_note(catalizadores_sin),
         "catalysts_sin_comprobar": catalizadores_sin,
         "verdict": build_verdict(signal, valuation, growth, debt, margins,

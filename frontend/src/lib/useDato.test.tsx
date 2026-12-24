@@ -64,6 +64,27 @@ describe('useDato', () => {
     expect(carga!.refrescando).toBe(false)
   })
 
+  it('revalidar tampoco lo da por anterior a una acción: solo dice que hay una petición en marcha', async () => {
+    const { pendientes, pedir } = crearPeticiones()
+    let carga: CargaConReintento<string> | undefined
+    function Sonda() {
+      carga = useDato(() => pedir('x'), 'x')
+      return <p>{carga.estado === 'listo' ? carga.datos : carga.estado}</p>
+    }
+    render(<Sonda />)
+    await act(async () => pendientes.x[0].resolver('primera'))
+    act(() => carga!.revalidar())
+    expect([carga!.datos, carga!.refrescando, carga!.pidiendo]).toEqual(['primera', false, true])
+
+    // Una acción mientras tanto manda: lo que se ve ya no vale, y la respuesta de
+    // antes de guardar se descarta aunque llegue después.
+    act(() => carga!.refrescar())
+    expect(carga!.refrescando).toBe(true)
+    await act(async () => pendientes.x[2].resolver('después de guardar'))
+    await act(async () => pendientes.x[1].resolver('de antes de guardar'))
+    expect([carga!.datos, carga!.refrescando, carga!.pidiendo]).toEqual(['después de guardar', false, false])
+  })
+
   // Guarda de no regresión (pasa también con el código anterior): el botón
   // «Reintentar» sí pasa por «cargando»; solo `refrescar` conserva lo visible.
   it('reintentar, en cambio, sí vuelve a «cargando»', async () => {

@@ -84,6 +84,8 @@ class FakeService:
             g, q, pe = combos.get(kwargs["symbol"], (0.05, 0.15, 15.0))
             return {**common, "symbol": kwargs["symbol"],
                     "metrics": {"pe_ttm": pe, "revenue_growth_5y": g, "roe": q}}
+        if data_type in ("splits", "profile"):
+            raise DataNotFoundError(f"sin {data_type}")
         raise AssertionError(f"tipo inesperado: {data_type}")
 
 

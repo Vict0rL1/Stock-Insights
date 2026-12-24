@@ -8,7 +8,7 @@ convierte 1,37 en 0,73— y por eso casi todos estos tests son sobre dirección.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
 
 import pytest
 
@@ -80,6 +80,18 @@ def test_se_coge_la_observacion_mas_reciente_con_valor():
     assert t["fecha"] == "2026-09-09"
     assert t["dias"] == 3
     assert t["fresco"] is True
+
+
+def test_el_tipo_dice_de_donde_salio():
+    """Sin clave de FRED lo da Yahoo, y la cartera lo firmaba «DEXCAUS» (24 dic)."""
+    puntos = [{"ts": "2026-12-23", "value": 1.4363}]
+    ahora = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
+    yahoo = fx.tipo_desde_observaciones("CAD", puntos, ahora, ahora, "yfinance")
+    fred = fx.tipo_desde_observaciones("CAD", puntos, ahora, ahora, "fred")
+    assert (fx.de_donde(yahoo), fx.de_donde(fred)) == ("Yahoo Finance", "FRED DEXCAUS")
+    # Una traza guardada de antes no lo dice: entonces solo había FRED.
+    assert fx.de_donde({"serie": "DEXCAUS"}) == "FRED DEXCAUS"
+    assert fx.convertir_con_traza(100.0, "CAD", "USD", {"CAD": yahoo})["traza"]["fuente"] == "Yahoo Finance"
 
 
 def test_un_tipo_viejo_se_usa_pero_se_dice_su_fecha():
@@ -170,7 +182,7 @@ def test_una_cartera_mezclada_se_convierte_antes_de_sumar():
     total = sum(p["market_value_base"] for p in r["posiciones"])
     assert total == pytest.approx(200.0)
     assert total != pytest.approx(237.0), "sumar sin convertir daría 237"
-    assert "creíble y equivocado" in r["nota"]
+    assert "todo se convierte a USD antes de sumar" in r["nota"]
 
 
 def test_una_sola_divisa_distinta_de_la_base_tambien_es_mezcla():

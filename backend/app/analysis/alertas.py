@@ -18,7 +18,8 @@ vuelve a tocar. Si se notificara en cada pasada, una alerta cumplida un lunes
 mandaría un aviso cada quince minutos durante toda la semana, y a los dos días
 estarían todas silenciadas — que es la única forma segura de no enterarse de la
 siguiente. Para volver a armarla hay que rearmarla a mano, que es una decisión,
-no un descuido.
+no un descuido: «Volver a vigilar» en Mi cartera, o crear la misma otra vez
+(`app.vigilancia.rearmar`).
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ import json
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from app.formato import ZONA_MERCADO, fmt_fecha, fmt_num, fmt_precio, plural
+from app.formato import ZONA_MERCADO, fmt_fecha, fmt_precio, plural
 
 OPERADORES = {
     "lt": ("por debajo de", lambda precio, umbral: precio < umbral),
@@ -142,19 +143,28 @@ def resumir(resultados: list[dict]) -> dict:
     exactamente lo que hace creerse cubierto sin estarlo.
     """
     nuevas = [r for r in resultados if r["nueva"]]
-    ya_estaban = [r for r in resultados if r["veredicto"].get("cumple") and not r["nueva"]]
     apagadas = [r for r in resultados if r["veredicto"].get("estado") == DESACTIVADA]
+    # Las gastadas: ya saltaron y no vuelven a avisar, se cumpla hoy la condición, no
+    # se cumpla o no haya precio. Contar solo las que se cumplen dejaba «KO baja de
+    # 110», gastada en octubre y con KO otra vez a 120, entre las que siguen en
+    # guardia; y con KO sin cotización, entre las que no se pudieron comprobar.
+    ya_estaban = [
+        r for r in resultados
+        if not r["nueva"] and r["veredicto"].get("estado") != DESACTIVADA
+        and (r["veredicto"].get("cumple") or r.get("ya_saltada"))
+    ]
     rotas = [
         r
         for r in resultados
         if not r["veredicto"].get("evaluable")
         and r["veredicto"].get("estado") != DESACTIVADA
+        and not r.get("ya_saltada")
     ]
     sin_datos = [r for r in rotas if r["veredicto"].get("estado") == SIN_PRECIO]
     errores = [r for r in rotas if r["veredicto"].get("estado") == ERROR]
     tranquilas = sum(
         1 for r in resultados
-        if r["veredicto"].get("evaluable") and not r["veredicto"].get("cumple")
+        if r["veredicto"].get("evaluable") and not r["veredicto"].get("cumple") and not r.get("ya_saltada")
     )
     return {
         # `total` son todas las que existen; `revisadas`, las que de verdad se
@@ -270,7 +280,8 @@ def _marca_previa(ruta: Path) -> dict:
 # Lo que describe la última revisión COMPLETA. Una pasada fuera de sesión no
 # revisa nada: lo hereda de la anterior, en vez de pisarlo con ceros («0 alertas
 # revisadas» un sábado diría que no se vigila ninguna).
-_DE_LA_REVISION = ("revisadas", "total", "nuevas", "no_evaluables", "resumen_revision", "ultima_completa", "stops")
+_DE_LA_REVISION = ("revisadas", "total", "nuevas", "ya_saltadas", "no_evaluables", "error_alertas",
+                   "resumen_revision", "ultima_completa", "stops")
 # Lo que se arrastra hasta que una pasada traiga uno nuevo: el último correo
 # intentado y el último resumen del día.
 _ARRASTRADOS = ("ultimo_correo", "resumen_diario")
@@ -286,6 +297,11 @@ def anotar_pasada(directorio: Path, salida: dict, ahora: datetime | None = None)
 
     `completa` (por defecto, sí): si la pasada revisó de verdad o solo pasó fuera
     de sesión; la pantalla dice cuál fue la última completa.
+
+    `error_alertas`: por qué no se pudo revisar NINGUNA alerta en esa pasada. Sin
+    recuentos entonces: con la base bloqueada por otro programa la marca guardaba 0
+    revisadas y 0 sin comprobar, y la pestaña salía en verde («0 alertas revisadas,
+    0 nuevas») encima de las alertas de la persona. Tampoco cuenta como completa.
     """
     ahora = ahora or datetime.now(timezone.utc)
     ruta = ruta_de_estado(directorio)
@@ -298,13 +314,16 @@ def anotar_pasada(directorio: Path, salida: dict, ahora: datetime | None = None)
         "resumen": salida.get("resumen", ""),
     }
     if completa:
+        error = salida.get("error_alertas")
         marca.update({
-            "revisadas": salida.get("revisadas", 0),
-            "total": salida.get("total", 0),
-            "nuevas": len(salida.get("nuevas") or []),
-            "no_evaluables": len(salida.get("no_evaluables") or []),
+            "revisadas": None if error else salida.get("revisadas", 0),
+            "total": None if error else salida.get("total", 0),
+            "nuevas": None if error else len(salida.get("nuevas") or []),
+            "ya_saltadas": None if error else salida.get("ya_saltadas", 0),
+            "no_evaluables": None if error else len(salida.get("no_evaluables") or []),
+            "error_alertas": error,
             "resumen_revision": salida.get("resumen", ""),
-            "ultima_completa": ahora.isoformat(),
+            "ultima_completa": previa.get("ultima_completa") if error else ahora.isoformat(),
             "stops": salida.get("stops"),
         })
     else:
@@ -367,7 +386,11 @@ def ultima_pasada(directorio: Path, ahora: datetime | None = None) -> dict:
     antiguedad = ahora - cuando
     fresca = antiguedad <= CADUCA_EN
     completa = marca.get("completa", True)
-    ultima_completa = _instante(marca.get("ultima_completa")) if not completa else cuando
+    error = marca.get("error_alertas")
+    ultima_completa = cuando if completa and not error else _instante(marca.get("ultima_completa"))
+    cuando_fue_la_completa = (
+        f"La última revisión completa fue el {fmt_fecha(ultima_completa, hora=True, zona=ZONA_MERCADO)}."
+        if ultima_completa else "Aún no ha hecho ninguna revisión completa.")
     if not fresca:
         nota = (
             f"La última revisión en segundo plano fue hace {_hace(antiguedad)}. "
@@ -375,14 +398,18 @@ def ultima_pasada(directorio: Path, ahora: datetime | None = None) -> dict:
             "estuviera apagada, o que el programador (launchd o cron) haya dejado de "
             "funcionarle. «./start.sh vigilancia estado» dice cuál."
         )
+    elif error:
+        # También fuera de sesión: hasta la próxima que salga bien, lo último que se
+        # sabe de las alertas es que no se pudieron mirar.
+        nota = (f"La última revisión en segundo plano{f', hace {_hace(antiguedad)},' if completa else ''} no pudo "
+                f"mirar las alertas de precio ({error}). {cuando_fue_la_completa}")
     elif completa:
         nota = f"Última revisión en segundo plano hace {_hace(antiguedad)}."
     else:
         nota = (
             f"Última pasada hace {_hace(antiguedad)}, fuera del horario de mercado (lunes a "
             "viernes de 9:30 a 16:00, hora de Nueva York): fuera de él no se revisa nada. "
-            + (f"La última revisión completa fue el {fmt_fecha(ultima_completa, hora=True, zona=ZONA_MERCADO)}."
-               if ultima_completa else "Aún no ha hecho ninguna revisión completa.")
+            + cuando_fue_la_completa
         )
     return {
         "activa": fresca,
@@ -393,7 +420,9 @@ def ultima_pasada(directorio: Path, ahora: datetime | None = None) -> dict:
         "ultima_completa": ultima_completa.isoformat() if ultima_completa else None,
         "revisadas": marca.get("revisadas"),
         "nuevas": marca.get("nuevas"),
+        "ya_saltadas": marca.get("ya_saltadas"),
         "no_evaluables": marca.get("no_evaluables"),
+        "error_alertas": error,
         "stops": marca.get("stops"),
         "correo": estado_del_correo(marca),
         "resumen_diario": marca.get("resumen_diario"),
@@ -428,7 +457,8 @@ def estado_del_correo(marca: dict) -> dict | None:
         return {
             "configurado": False, "falta": correo.get("falta") or [], "ultimo": None, "ok": False,
             "nota": (f"Los avisos no salen por correo: {correo.get('motivo') or 'correo sin configurar'} "
-                     "en .env (está en el README). Mientras, solo llegan al escritorio de esta máquina."),
+                     "en .env (está en docs/AVISOS.md). Mientras, solo llegan al escritorio de esta máquina, y "
+                     "solo si tienes la sesión abierta."),
         }
     if ultimo is None:
         return {"configurado": True, "falta": [], "ultimo": None, "ok": None,

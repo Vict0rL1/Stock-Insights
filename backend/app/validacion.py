@@ -33,7 +33,7 @@ rango donde un precio puede estar. Detectar un 150,00 que en realidad era
 from __future__ import annotations
 
 from app import datos
-from app.analysis import fx
+from app.analysis import fx, options
 from app.formato import plural
 
 
@@ -85,7 +85,7 @@ def _barras(payload: dict) -> dict:
             tiradas += 1
             continue
         fila = {**b, "close": cierre}
-        for campo in ("open", "high", "low"):
+        for campo in ("open", "high", "low", "close_sin_dividendos"):
             if campo in fila:
                 fila[campo] = datos.precio(fila[campo])
         if "volume" in fila:
@@ -213,9 +213,17 @@ def _cadena_opciones(p: dict) -> dict:
     """Una cadena sin precio de la acción no sirve para nada relativo: es un
     fallo, y como fallo no se cachea. Devuelta con `spot: None`, se guardaba una
     hora y «Reintentar» leía la misma cadena rota aunque Yahoo ya diera precio
-    (tercera pasada de la revisión del 2.1)."""
+    (tercera pasada de la revisión del 2.1).
+
+    Con el mercado cerrado, lo mismo: Yahoo manda la cadena con bid y ask a cero, y
+    esa cadena, pedida a las 9:25 ET, se servía hasta las 10:25 con el mercado ya
+    abierto (revisión del 24 dic). Rechazada, no se guarda, y la caché rescata la
+    última buena marcada como vieja."""
     if datos.numero(p.get("spot")) is None:
         raise PayloadInvalido("la cadena de opciones llegó sin precio de la acción")
+    contratos = p.get("contratos")
+    if isinstance(contratos, list) and options.sin_horquillas(contratos):
+        raise PayloadInvalido(f"{options.SIN_HORQUILLAS} en casi ningún contrato")
     return p
 
 

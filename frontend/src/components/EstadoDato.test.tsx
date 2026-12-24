@@ -56,7 +56,10 @@ describe('BloqueDatos', () => {
     let reintentos = 0
     render(
       <BloqueDatos
-        carga={{ estado: 'error', datos: null, error: 'Timeout tras 15 s', reintentar: () => (reintentos += 1), refrescar: () => undefined, refrescando: false }}
+        carga={{
+          estado: 'error', datos: null, error: 'Timeout tras 15 s', reintentar: () => (reintentos += 1),
+          refrescar: () => undefined, refrescando: false, revalidar: () => undefined, pidiendo: false,
+        }}
         que="los índices"
         vacio={(d: string[]) => d.length === 0}
         mensajeVacio="No hay índices."

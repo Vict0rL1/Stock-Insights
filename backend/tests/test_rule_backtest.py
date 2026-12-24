@@ -252,19 +252,12 @@ def test_el_endpoint_valida_reglas_y_lo_deja_guardado(session_factory, monkeypat
 
     universo = _universo_sintetico(n=9)
 
-    def fake_get(service, data_type, **kwargs):
-        symbol = kwargs.get("symbol")
-        if symbol not in universo:
-            return None
-        if data_type == "financials":
-            return {"periods": universo[symbol]["periods"]}
-        if data_type == "filings":
-            return {"filings": universo[symbol]["filings"]}
-        if data_type == "price_history":
-            return {"bars": universo[symbol]["bars"]}
-        return None
+    class Servicio:
+        def get(self, data_type, symbol, **_):
+            suyo = universo[symbol]
+            return {"financials": {"periods": suyo["periods"]}, "filings": {"filings": suyo["filings"]},
+                    "price_history": {"bars": suyo["bars"], "splits": []}}[data_type]
 
-    monkeypatch.setattr(S, "_safe_get", fake_get)
     # El sector de cada una, como lo daría el archivo del mercado: sin él no se
     # puntuaría ninguna (M10).
     monkeypatch.setattr(S, "sectores_de", lambda mercado: {s: "Sintético" for s in universo})
@@ -276,7 +269,7 @@ def test_el_endpoint_valida_reglas_y_lo_deja_guardado(session_factory, monkeypat
         finally:
             session.close()
 
-    app.dependency_overrides[get_service] = lambda: object()
+    app.dependency_overrides[get_service] = Servicio
     app.dependency_overrides[get_session] = override_session
     app.dependency_overrides[get_llm] = lambda: None
     try:

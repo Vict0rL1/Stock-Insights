@@ -10,6 +10,7 @@ intentó, porque el segundo se ve en el log.
 
 from __future__ import annotations
 
+import os
 import subprocess
 
 from app import notify
@@ -35,11 +36,18 @@ def test_linux_sin_notify_send_lo_dice(monkeypatch):
     assert "notify-send" in r["motivo"]
 
 
-def test_linux_sin_sesion_grafica_lo_dice(monkeypatch):
+def _entorno_de_cron(monkeypatch, sesiones):
+    """Lo que tiene cron: ni pantalla ni bus en el entorno. Las sesiones abiertas,
+    en un directorio de la prueba y no en el /run/user de esta máquina."""
+    for variable in ("DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"):
+        monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setattr(notify, "SESIONES", sesiones)
+
+
+def test_linux_sin_sesion_grafica_lo_dice(monkeypatch, tmp_path):
     monkeypatch.setattr(notify.platform, "system", lambda: "Linux")
     monkeypatch.setattr(notify.shutil, "which", lambda _: "/usr/bin/notify-send")
-    monkeypatch.delenv("DISPLAY", raising=False)
-    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    _entorno_de_cron(monkeypatch, tmp_path)
     r = notify.notificar("Alerta", "AAPL a 140")
     assert not r["enviado"]
     # Este es el caso de este contenedor, y el de un servidor: hay que decirlo,
@@ -62,6 +70,29 @@ def test_linux_con_sesion_grafica_llama_a_notify_send(monkeypatch):
     assert r["enviado"] and r["via"] == "notify-send"
     assert llamadas[0][0] == "notify-send"
     assert "AAPL a 140,00, por debajo de 150,00" in llamadas[0]
+
+
+def test_desde_cron_llega_al_escritorio_por_el_bus_de_tu_sesion(monkeypatch, tmp_path):
+    """La vigilancia programada corre sin DISPLAY: con la guardia de antes, cada stop
+    perforado acababa solo en el log, y «vigilancia probar» (desde tu terminal) decía
+    que la notificación salía."""
+    llamadas = []
+    monkeypatch.setattr(notify.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(notify.shutil, "which", lambda _: "/usr/bin/notify-send")
+    monkeypatch.setattr(notify.subprocess, "run",
+                        lambda cmd, **kw: llamadas.append(kw["env"]) or subprocess.CompletedProcess(cmd, 0, b"", b""))
+    _entorno_de_cron(monkeypatch, tmp_path)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    bus = tmp_path / str(os.getuid()) / "bus"
+    bus.parent.mkdir()
+    bus.touch()
+    assert notify.notificar("Stop perforado: KO", "KO cotiza a 112,00")["enviado"]
+    # notify-send necesita la dirección (cron no la pone) y el resto de tu entorno.
+    assert llamadas[0]["DBUS_SESSION_BUS_ADDRESS"] == f"unix:path={bus}" and llamadas[0]["PATH"] == "/usr/bin:/bin"
+    # Si el entorno ya la trae, esa.
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/otro/bus")
+    assert notify.notificar("Alerta", "AAPL a 140")["enviado"]
+    assert llamadas[1]["DBUS_SESSION_BUS_ADDRESS"] == "unix:path=/otro/bus"
 
 
 def test_un_codigo_de_salida_malo_no_se_cuenta_como_enviado(monkeypatch):

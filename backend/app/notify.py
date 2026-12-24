@@ -26,8 +26,11 @@ import os
 import platform
 import shutil
 import subprocess
+from pathlib import Path
 
 TIMEOUT = 5
+# Donde systemd deja el D-Bus de cada sesión abierta: /run/user/<uid>/bus.
+SESIONES = Path("/run/user")
 
 
 def _mac(titulo: str, cuerpo: str) -> tuple[bool, str]:
@@ -44,14 +47,29 @@ def _mac(titulo: str, cuerpo: str) -> tuple[bool, str]:
     )
 
 
+def _bus_de_sesion() -> str | None:
+    """El D-Bus de tu sesión, que es por donde notify-send pide el globo."""
+    if bus := os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        return bus
+    ruta = SESIONES / str(os.getuid()) / "bus"
+    return f"unix:path={ruta}" if ruta.exists() else None
+
+
 def _linux(titulo: str, cuerpo: str) -> tuple[bool, str]:
     if not shutil.which("notify-send"):
         return False, "no hay notify-send (instala libnotify-bin)"
-    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+    # cron arranca sin DISPLAY, sin WAYLAND_DISPLAY y sin la dirección del bus.
+    # Mirando solo las dos primeras, la vigilancia programada no avisaba nunca en
+    # el escritorio, aunque «vigilancia probar», desde tu terminal, dijera que sí.
+    # El bus se busca donde está y se le pasa a notify-send: vale también para la
+    # línea de cron que ya tuvieras pegada.
+    bus = _bus_de_sesion()
+    if not (bus or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
         # Sin sesión gráfica no hay escritorio al que avisar. Decirlo es mejor
         # que dejar que notify-send falle con un error críptico.
-        return False, "sin sesión gráfica (ni DISPLAY ni WAYLAND_DISPLAY)"
-    return _correr(["notify-send", titulo, cuerpo], "notify-send")
+        return False, "sin sesión gráfica abierta (ni DISPLAY ni WAYLAND_DISPLAY ni el bus de la sesión)"
+    entorno = {**os.environ, "DBUS_SESSION_BUS_ADDRESS": bus} if bus else None
+    return _correr(["notify-send", titulo, cuerpo], "notify-send", entorno)
 
 
 def _windows(titulo: str, cuerpo: str) -> tuple[bool, str]:
@@ -65,10 +83,10 @@ def _windows(titulo: str, cuerpo: str) -> tuple[bool, str]:
     return _correr(["powershell", "-NoProfile", "-Command", guion], "powershell")
 
 
-def _correr(cmd: list[str], nombre: str) -> tuple[bool, str]:
+def _correr(cmd: list[str], nombre: str, entorno: dict | None = None) -> tuple[bool, str]:
     try:
         completado = subprocess.run(
-            cmd, capture_output=True, timeout=TIMEOUT, check=False
+            cmd, capture_output=True, timeout=TIMEOUT, check=False, env=entorno
         )
     except (OSError, subprocess.SubprocessError) as exc:
         return False, f"{nombre} falló: {exc}"

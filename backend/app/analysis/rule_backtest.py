@@ -49,6 +49,7 @@ from app import punto_en_el_tiempo as pit
 from app.analysis.backtest import (
     _closest_bar,
     _to_date,
+    cierre_para_multiplos,
     metrics_from_period,
     momentum_12_1,
     point_in_time_period,
@@ -109,7 +110,18 @@ SESIONES_SMA = 200
 #      (6 nov) medían el stop con su propia volatilidad (`VOLATILIDAD_DEL_MOTOR_DESDE`).
 #   2  dentro de cada sector, con la misma función que la lista del día
 #      (`factors.puntuar_sector`; M10), la banda del motor y `vol_diaria_pct`.
-VERSION_METODO = 2
+#   3  las cuentas en la escala del precio (`desdoblamientos.ajustar_cuentas`), los
+#      múltiplos con el cierre sin restarle los dividendos posteriores
+#      (`backtest.cierre_para_multiplos`) y sin entradas cuyo seguimiento cruce el
+#      holdout (`experiments.partir_con_corte`).
+VERSION_METODO = 3
+
+# Qué hacía mal cada versión anterior, para decirlo donde se dice «sin calibrar».
+_QUE_CAMBIO = {
+    2: ("comparaba un precio ya dividido por los desdoblamientos posteriores con el BPA y las acciones de "
+        "entonces (NVIDIA salía en 2021 con un PER de 2 cuando era de 80), y le restaba los dividendos "
+        "repartidos después (el PER de Verizon en 2019, un 35\u00a0% más barato)"),
+}
 
 # Cuándo entró en el backtest la volatilidad del motor (`vol_diaria_pct`, commit
 # 79a2f2d de la revisión 8). Lo guardado no dice con qué volatilidad se midió el
@@ -119,8 +131,8 @@ VERSION_METODO = 2
 # motivo; lo que invalida es no llevar `version_metodo`.
 VOLATILIDAD_DEL_MOTOR_DESDE = datetime(2026, 11, 6, 20, 30, 47, tzinfo=timezone.utc)
 
-# Cómo volver a ejecutarlo, para decirlo donde se dice «sin calibrar» (README,
-# «¿Y funcionan? El backtest de reglas»).
+# Cómo volver a ejecutarlo, para decirlo donde se dice «sin calibrar»
+# (docs/MOTOR.md, «¿Y funcionan? El backtest de reglas»).
 COMO_EJECUTAR = {
     "accion": "cd backend && .venv/bin/python scripts/run_rule_backtest.py",
     "cripto": "cd backend && .venv/bin/python scripts/run_rule_backtest.py --cripto",
@@ -153,9 +165,9 @@ def desglose_de_costes(con_divisa: bool = True) -> dict:
     }
 
 
-def _serie(bars: list[dict]) -> list[tuple[date, float]]:
+def _serie(bars: list[dict], cierre=lambda b: b["close"]) -> list[tuple[date, float]]:
     salida = [
-        (d, b["close"])
+        (d, cierre(b))
         for b in bars
         if (d := _to_date(b.get("ts"))) is not None and b.get("close")
     ]
@@ -271,11 +283,13 @@ def _snapshot(
         )
         if barra is None:
             continue
+        de_multiplos = data.get("_serie_de_multiplos", serie)
         metrics = (
             {}
             if period is None
             else metrics_from_period(
-                period, barra["close"], period.get("shares_outstanding")
+                period, _closest_bar([(d, {"close": c}) for d, c in de_multiplos], as_of)["close"],
+                period.get("shares_outstanding"),
             )
         )
         crudo[symbol] = {
@@ -323,7 +337,10 @@ def run_rule_backtest(
 
     `universe`: {símbolo: {periods, filings, bars, sector}}. El `sector` es el
     de la lista del día en su mercado (`markets.sectores_de`): sin él la empresa
-    no se puntúa.
+    no se puntúa. Los `periods`, en la escala del precio
+    (`desdoblamientos.ajustar_cuentas`): las barras vienen ya divididas por los
+    desdoblamientos posteriores, y llevar los dos lados a la misma escala no es
+    mirar el futuro; comparar uno dividido con el otro sin dividir, sí.
 
     `exigir_tendencia=False` desactiva el filtro de la media de 200 sesiones.
     Sirve para responder a una pregunta concreta: ese filtro, ¿aporta algo o es
@@ -331,6 +348,8 @@ def run_rule_backtest(
     """
     for data in universe.values():
         data["_serie"] = _serie(data.get("bars", []))
+        # Solo para los múltiplos: la entrada, el stop y la salida van con la de arriba.
+        data["_serie_de_multiplos"] = _serie(data.get("bars", []), cierre_para_multiplos)
 
     coste_lado = costes_por_lado(con_divisa)
     operaciones: list[dict] = []
@@ -542,7 +561,10 @@ def _resumen(
         "coste_total_por_operacion_pct": round(2 * coste_lado, 2),
         "desglose_costes": desglose_de_costes(coste_lado > COMISION_PCT + HORQUILLA_PCT + DESLIZAMIENTO_PCT),
         "descartes": descartes,
-        "operaciones": operaciones[-200:],
+        # Todas: la curva contra los baselines se reconstruye con ellas. Con las
+        # últimas 200 (el recorte que se sirve, `signals.run_rules_backtest`), «TU
+        # ESTRATEGIA» pasaba en liquidez los años de las demás.
+        "operaciones": operaciones,
         # Una media resume mal: dos sistemas con el mismo +2 % son cosas
         # distintas si uno gana poco casi siempre y el otro pierde nueve veces
         # y acierta una enorme. Y una ventaja que sale entera de un tramo no es
@@ -820,6 +842,7 @@ def vigencia(guardado: dict, guardado_en=None) -> dict:
     elif version != VERSION_METODO:
         diferencias.append(
             f"se midió con la versión {version} del método, y la de ahora es la {VERSION_METODO}"
+            + (f" ({_QUE_CAMBIO[version]})" if version in _QUE_CAMBIO else "")
         )
 
     banda = guardado.get("banda_tendencia_pct")

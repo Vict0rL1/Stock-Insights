@@ -18,17 +18,22 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
-from app.analysis.backtest import _to_date, point_in_time_period
+from app.analysis.backtest import _to_date, cierre_para_multiplos, point_in_time_period
 from app.analysis.fundamentals import free_cash_flow
 
 MIN_POINTS = 12  # menos de ~1 año de muestras mensuales no describe un rango
+
+_AVISO_AJUSTADOS = (
+    "Los precios de esta serie vienen ajustados por dividendos: en una empresa que los reparte, los múltiplos "
+    "de hace años salen más bajos de lo que fueron y hoy parece más cara frente a su historia de lo que está."
+)
 
 
 def _monthly_samples(bars: list[dict], years: int) -> list[tuple[date, float]]:
     """Una muestra de precio por mes, para no inflar la serie con 2.500 días."""
     parsed = sorted(
         (
-            (d, bar["close"])
+            (d, cierre_para_multiplos(bar))
             for bar in bars
             if (d := _to_date(bar.get("ts"))) is not None and bar.get("close")
         ),
@@ -152,6 +157,10 @@ def _stats(points: list[dict], current: float | None, higher_is_cheaper: bool,
     return {
         "available": True,
         "n": n,
+        # Desde cuándo hay de verdad, por múltiplo: empiezan en fechas distintas, y
+        # quince meses en bolsa salían como «15 observaciones · 10 años» (24 dic).
+        "desde": points[0]["ts"],
+        "hasta": points[-1]["ts"],
         "current": current,
         "median": median,
         "min": ordered[0],
@@ -171,8 +180,10 @@ def valuation_vs_history(
     bars: list[dict],
     current_price: float | None,
     years: int = 10,
+    fuente_precios: str | None = None,
 ) -> dict:
-    """Valoración actual frente al rango histórico de la propia empresa."""
+    """Valoración actual frente al rango histórico de la propia empresa.
+    `fuente_precios`: la de `bars`, para decir si solo hay precios ajustados."""
     series = historical_multiples(periods, filings, bars, years)
     latest = periods[-1] if periods else {}
     shares = latest.get("shares_outstanding")
@@ -207,11 +218,15 @@ def valuation_vs_history(
         else None
     )
 
+    # Lo medido, no lo pedido (`years`): EDGAR da como mucho ocho ejercicios, así que
+    # los diez años que se rotulaban no se cubrían nunca.
+    dias = [date.fromisoformat(p["ts"]) for puntos in series.values() for p in puntos]
+
     return {
         "multiples": multiples,
         "cheapness_score": overall,
         "reading": _reading(overall),
-        "years_covered": years,
+        "years_covered": round((max(dias) - min(dias)).days / 365.25, 1) if dias else None,
         "caveats": [
             "Los múltiplos usan el BPA y el patrimonio del último ejercicio ANUAL "
             "publicado, no cifras TTM trimestrales: la serie es más rugosa que la "
@@ -221,7 +236,24 @@ def valuation_vs_history(
             "permanente porque el mercado ha rebajado lo que cree que vale. Antes "
             "de leer esto como oportunidad, comprueba si márgenes, ingresos y ROIC "
             "siguen intactos.",
+            # Yahoo sin el cierre aparte: una copia de caché de antes de que viniera.
+            *([_AVISO_AJUSTADOS] if fuente_precios == "yfinance"
+              and any(b.get("close_sin_dividendos") is None for b in bars) else []),
         ],
+    }
+
+
+def sin_base_de_acciones(valoracion: dict, motivo: str) -> dict:
+    """La misma respuesta sin ningún múltiplo, cuando el precio y las cuentas no van en
+    la misma acción o no se sabe (`valuation.base_de_acciones`, desdoblamientos sin
+    consultar): con el BPA de antes de un 25×1, Booking salía a 0,9 veces beneficios."""
+    return {
+        **valoracion,
+        "multiples": {k: {"available": False, "n": 0, "reason": "Sin calcular: el motivo, arriba."}
+                      for k in valoracion["multiples"]},
+        "cheapness_score": None,
+        "reading": f"No se puede comparar con su propia historia: {motivo}.",
+        "caveats": [],
     }
 
 

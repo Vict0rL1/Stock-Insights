@@ -14,6 +14,7 @@ import type {
 } from '../../api/types'
 import { etiqueta } from '../../lib/etiquetas'
 import { fmtAntiguedad, fmtCifras, fmtFrente, fmtNum, fmtPct, fmtPrecio, signoLeido } from '../../lib/formato'
+import { conGuion } from '../../lib/simbolos'
 import { mensajeDeError, useDato, type CargaConReintento } from '../../lib/useDato'
 
 const ACCIONES = ['comprar', 'reforzar', 'mantener', 'reducir', 'vender', 'descartar']
@@ -169,6 +170,9 @@ function Disparador({
   )
 }
 
+/** La tesis a la que se le añade un punto. */
+type TesisAbierta = { id: number; symbol: string; title: string }
+
 function TarjetaTesis({
   t,
   onBorrar,
@@ -177,8 +181,8 @@ function TarjetaTesis({
   unidadDe,
 }: {
   t: VigilanciaTesis
-  onBorrar: (id: number) => void
-  onAñadir: (thesisId: number) => void
+  onBorrar: (d: DisparadorVigilado) => void
+  onAñadir: (tesis: TesisAbierta) => void
   onConfirmar: (id: number, lectura: Lectura) => void
   unidadDe: (clave: unknown) => UnidadMetrica | undefined
 }) {
@@ -195,7 +199,7 @@ function TarjetaTesis({
           <span className="ml-2 text-sm text-slate-600">{t.title}</span>
         </div>
         <button
-          onClick={() => onAñadir(t.thesis_id)}
+          onClick={() => onAñadir({ id: t.thesis_id, symbol: t.symbol, title: t.title })}
           className="text-xs text-sky-700 hover:underline"
         >
           + punto de invalidación
@@ -221,7 +225,7 @@ function TarjetaTesis({
               confirmar={(lectura) => onConfirmar(d.id, lectura)}
               accion={
                 <button
-                  onClick={() => onBorrar(d.id)}
+                  onClick={() => onBorrar(d)}
                   className="text-[10px] text-slate-400 hover:text-red-600"
                   title="Quitar este punto"
                 >
@@ -238,13 +242,17 @@ function TarjetaTesis({
   )
 }
 
+/** El formulario de un punto nuevo. Dice de qué tesis es y se lleva el foco: se
+ *  abría arriba de la sección sin nombrar la empresa, así que desde la quinta
+ *  tarjeta parecía que el botón no hacía nada; al pulsar entonces el de otra, lo
+ *  escrito para KO se guardaba en la tesis de PEP (24 dic). */
 function FormularioDisparador({
-  thesisId,
+  tesis,
   metricas,
   onHecho,
   onCancelar,
 }: {
-  thesisId: number
+  tesis: TesisAbierta
   metricas: MetricasVigilables | null
   onHecho: () => void
   onCancelar: () => void
@@ -256,6 +264,7 @@ function FormularioDisparador({
   const [umbral, setUmbral] = useState('18')
   const [palabras, setPalabras] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [guardando, setGuardando] = useState(false)
 
   const opciones =
     kind === 'crecimiento' ? (metricas?.crecimientos ?? []) : (metricas?.metricas ?? [])
@@ -267,6 +276,7 @@ function FormularioDisparador({
   const avisoDeLaMetrica = kind === 'metrica' ? metricas?.metricas.find((m) => m.clave === metrica)?.aviso : undefined
 
   const enviar = async () => {
+    if (guardando) return
     setError(null)
     // `Number('') / 100` daba 0: un umbral borrado se guardaba como «0 %», un
     // punto que nadie escribió (segunda revisión del 2.1). Ausente no es cero.
@@ -283,23 +293,27 @@ function FormularioDisparador({
       )
       return
     }
+    setGuardando(true)
     try {
       const config =
         kind === 'noticia'
           ? { palabras: palabras.split(',').map((p) => p.trim()).filter(Boolean) }
           : { metrica, op, umbral: enPct ? (u as number) / 100 : (u as number) }
-      await api.addTrigger(thesisId, { kind, descripcion, config })
+      await api.addTrigger(tesis.id, { kind, descripcion, config })
       onHecho()
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error')
+    } finally {
+      setGuardando(false)
     }
   }
 
   return (
     <div className="rounded-xl border border-sky-200 bg-sky-50 p-4">
       <h3 className="text-sm font-semibold text-sky-900">
-        Qué tendría que pasar para cambiar de opinión
+        Qué tendría que pasar para cambiar de opinión sobre {tesis.symbol}
       </h3>
+      <p className="mt-0.5 text-xs font-medium text-sky-900">Tesis: {tesis.title}</p>
       <p className="mt-1 text-xs leading-relaxed text-sky-800">
         Escríbelo ahora, que es cuando piensas con calma. Dentro de ocho meses,
         con la empresa subiendo, la tesis se habrá convertido en identidad y este
@@ -326,6 +340,7 @@ function FormularioDisparador({
       </div>
 
       <input
+        autoFocus
         value={descripcion}
         onChange={(e) => setDescripcion(e.target.value)}
         placeholder="Por qué esto invalidaría la tesis"
@@ -342,7 +357,9 @@ function FormularioDisparador({
           />
           <p className="mt-1 text-[11px] leading-relaxed text-amber-800">
             Esto busca palabras en titulares, no entiende. Dará falsos positivos y
-            se perderá lo que venga dicho de otra forma. Es una red de arrastre
+            se perderá lo que venga dicho de otra forma. Una palabra de hasta cuatro
+            letras («SEC») se busca entera; una más larga, también al principio
+            de otra: «investiga» encuentra «investigará». Es una red de arrastre
             gruesa, no vigilancia — los umbrales de métrica sí son sólidos.
           </p>
         </>
@@ -385,10 +402,10 @@ function FormularioDisparador({
       <div className="mt-3 flex items-center gap-2">
         <button
           onClick={enviar}
-          disabled={!descripcion.trim()}
+          disabled={guardando || !descripcion.trim()}
           className="rounded-lg bg-sky-800 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50"
         >
-          Guardar
+          {guardando ? 'Guardando…' : 'Guardar'}
         </button>
         <button onClick={onCancelar} className="text-xs text-sky-800 hover:underline">
           Cancelar
@@ -435,6 +452,8 @@ function Decision({ d }: { d: DecisionRegistrada }) {
           </span>
         )}
       </div>
+
+      {d.aviso_escala && <p className="mt-1 text-right text-[11px] text-slate-500">{d.aviso_escala}</p>}
 
       <p className="mt-2 border-l-2 border-slate-300 pl-2 text-sm leading-relaxed text-slate-700">
         {d.razonamiento}
@@ -521,15 +540,18 @@ export function PuntosDeVigilancia({
   const metricas = useDato(() => api.metricasVigilables(), 'metricas')
   const catalogo = [...(metricas.datos?.metricas ?? []), ...(metricas.datos?.crecimientos ?? [])]
   const unidadDe = (clave: unknown) => catalogo.find((m) => m.clave === clave)?.unidad
-  const [añadiendoA, setAñadiendoA] = useState<number | null>(null)
+  const [añadiendoA, setAñadiendoA] = useState<TesisAbierta | null>(null)
   // «quitar» un punto hacía `await` sin capturar: un rechazo no decía nada y el
   // punto seguía ahí (revisión del 2.1).
   const [fallo, setFallo] = useState<string | null>(null)
 
-  const quitar = async (id: number) => {
+  const quitar = async (d: DisparadorVigilado) => {
+    // Como al borrar una tesis: la pantalla no deja recuperarlo, y uno nuevo
+    // nacería con la fecha de hoy (24 dic).
+    if (!window.confirm(`¿Quitar el punto «${d.descripcion}»? Si lo vuelves a escribir, contará desde ese día.`)) return
     setFallo(null)
     try {
-      await api.deleteTrigger(id)
+      await api.deleteTrigger(d.id)
       alCambiar()
     } catch (e) {
       // Un 404 es que ya no existía (otro clic, otra pestaña): no es un fallo.
@@ -565,7 +587,9 @@ export function PuntosDeVigilancia({
       )}
       {añadiendoA !== null && (
         <FormularioDisparador
-          thesisId={añadiendoA}
+          // Uno nuevo por tesis: lo escrito para una no se queda para otra.
+          key={añadiendoA.id}
+          tesis={añadiendoA}
           metricas={metricas.datos}
           onHecho={() => {
             setAñadiendoA(null)
@@ -624,13 +648,17 @@ export function DiarioDeDecisiones({
   const [form, setForm] = useState({ symbol: '', accion: 'comprar', razonamiento: '', thesis_id: '' })
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // Solo las de la empresa escrita: con todas, se podía dejar elegida la de otra y la
+  // decisión quedaba con los puntos de aquella comprobados con las cuentas de esta.
+  const symbol = form.symbol.trim().toUpperCase()
+  const suyas = (tesis.datos ?? []).filter((t) => conGuion(t.symbol) === conGuion(symbol))
 
   const registrar = async () => {
     setBusy(true)
     setError(null)
     try {
       await api.registrarDecision({
-        symbol: form.symbol.trim().toUpperCase(),
+        symbol,
         accion: form.accion,
         razonamiento: form.razonamiento,
         thesis_id: form.thesis_id ? Number(form.thesis_id) : null,
@@ -657,7 +685,7 @@ export function DiarioDeDecisiones({
         <div className="mt-3 flex flex-wrap gap-2">
           <input
             value={form.symbol}
-            onChange={(e) => setForm({ ...form, symbol: e.target.value })}
+            onChange={(e) => setForm({ ...form, symbol: e.target.value, thesis_id: '' })}
             placeholder="AAPL"
             className="w-28 rounded-lg border border-slate-300 px-3 py-1.5 text-sm uppercase focus:border-sky-500 focus:outline-none"
           />
@@ -677,8 +705,10 @@ export function DiarioDeDecisiones({
             onChange={(e) => setForm({ ...form, thesis_id: e.target.value })}
             className="max-w-full rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
           >
-            <option value="">Sin tesis enlazada</option>
-            {(tesis.datos ?? []).map((t) => (
+            <option value="">
+              {tesis.estado === 'listo' && symbol && suyas.length === 0 ? `Sin tesis de ${symbol}` : 'Sin tesis enlazada'}
+            </option>
+            {suyas.map((t) => (
               <option key={t.id} value={t.id}>
                 {t.symbol} — {t.title}
               </option>

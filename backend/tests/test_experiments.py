@@ -18,7 +18,6 @@ from app.analysis.experiments import (
     corregir_multiples,
     historial,
     partir_periodo,
-    pvalor_desde_bootstrap,
     registrar,
     sharpe_deflactado,
     sharpe_esperado_del_mejor,
@@ -130,14 +129,6 @@ def test_un_pvalor_que_pasaria_solo_deja_de_pasar_al_probar_muchas():
 def test_la_nota_explica_para_que_sirve_cada_correccion():
     r = corregir_multiples({"a": 0.01, "b": 0.4})
     assert "proporción de falsos" in r["nota"]
-
-
-def test_el_pvalor_del_bootstrap_no_asume_normalidad():
-    """Los retornos tienen colas gordas; asumir normalidad estrecharía todo."""
-    centrado = [-1.0, -0.5, 0.0, 0.5, 1.0] * 20
-    assert pvalor_desde_bootstrap(centrado) > 0.5
-    todo_positivo = [1.0] * 100
-    assert pvalor_desde_bootstrap(todo_positivo) == 0.0
 
 
 # --- El registro -------------------------------------------------------------

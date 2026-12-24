@@ -90,6 +90,13 @@ class Instrument(Base):
     last_refreshed: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+# --- Del diseño inicial, sin uso -------------------------------------------------
+# De `PriceBar` a `EtfHolding`, y `Evaluation` más abajo: nada las lee, y salvo
+# `Evaluation` (`POST /api/theses/{id}/evaluate`) nada las escribe. Los precios, los
+# filings, las noticias y la composición de los ETF viven en `api_cache`. No se borran
+# porque las migraciones no son destructivas.
+
+
 class PriceBar(Base):
     __tablename__ = "price_bars"
     __table_args__ = (
@@ -482,6 +489,11 @@ class OptionsSnapshot(Base):
 
     Una fila por símbolo y día: consultar el panel diez veces en una tarde no
     debe pesar diez veces en la media.
+
+    `iv_30d` y `prima` van a None si la implícita de ese día no era a 30 días. Las
+    filas anteriores a la migración 0014 no lo garantizan (la de AAPL podía ser de 15)
+    ni dicen qué vencimientos sumaban: tienen `por_vencimiento` a NULL, se conservan y
+    no entran en ninguna comparación.
     """
 
     __tablename__ = "options_snapshots"
@@ -503,6 +515,10 @@ class OptionsSnapshot(Base):
     skew_25d: Mapped[float | None] = mapped_column(Float)
     volumen_total: Mapped[int | None] = mapped_column(Integer)
     oi_total: Mapped[int | None] = mapped_column(Integer)
+    # {vencimiento: {oi, volumen}} (`options.por_vencimiento`). Los totales de arriba
+    # suman cada día unos vencimientos distintos, y comparados entre sí decían «+461 %»
+    # porque había entrado el mensual.
+    por_vencimiento: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
 
 
 # ---------------------------------------------------------------------------
@@ -758,8 +774,9 @@ class AvisoEnviado(Base):
       (`seguidas`) y cuándo se avisó del atasco (`atasco_avisado_en`).
     - `resumen`, el día en ET («2026-11-30»): cuándo se intentó (`avisado_en`), los
       intentos y el resultado en `detalle`.
-    - `dia`, el día en ET: las pasadas de ese día, las que fallaron y los avisos que
-      no se pudieron enviar (`detalle`), para que el resumen lo diga.
+    - `dia`, el día en ET: las pasadas de ese día, las que fallaron, los avisos que no
+      se pudieron enviar y cuándo se pudo mirar cada alerta (`detalle`), para que el
+      resumen lo diga.
 
     No es un registro inmutable como las instantáneas: es estado de trabajo, y se
     actualiza en su sitio.

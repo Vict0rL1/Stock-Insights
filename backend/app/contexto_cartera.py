@@ -15,21 +15,299 @@ las reglas de la cartera:
 
 from __future__ import annotations
 
+import threading
+import time
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
+from typing import Callable
+from weakref import WeakKeyDictionary
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import datos
+from app import datos, desdoblamientos
 from app import punto_en_el_tiempo as pit
 from app.analysis import fx
 from app.analysis import historial as hist
 from app.analysis.decision import clase_del_simbolo, stop_guardado
 from app.db.models import Instrument, Position
+from app.desdoblamientos import Consulta
 from app.formato import plural
+from app.providers.base import DataNotFoundError
+from app.providers.router import SIN_CUOTA, AllProvidersFailedError
 from app.snapshots import iso_utc
 
 INDICE_MERCADO = "SPY"
+
+
+# --- Los lotes, en la escala de acciones de hoy ----------------------------------
+
+
+@dataclass(frozen=True)
+class Lote:
+    """Un lote de `positions` tal como se lee HOY, desdoblamientos incluidos.
+
+    Diez NVDA a 397,70 anotadas antes del 10×1 son hoy cien a 39,77, y así viene el
+    precio: comparado con lo guardado, ganar un 254 % salía como un −64,6 %, «stop
+    perforado» y un aviso de vender (24 dic). La fila no se reescribe: se ajusta al
+    leerla, y por eso esto es una copia y no el objeto de SQLAlchemy, que el próximo
+    `commit` guardaría ya ajustado y volvería a ajustar en la lectura siguiente."""
+
+    id: int | None
+    quantity: float
+    cost_basis: float
+    stop: float | None
+    stop_provisional: bool | None
+    opened_at: datetime
+    closed_at: datetime | None
+    registrado_en: datetime | None
+    # Entre lo que se dividen el coste y el stop guardados, y por lo que se multiplican
+    # las acciones: solo difieren tras una escisión (`desdoblamientos.es_desdoblamiento`).
+    factor: float = 1.0
+    factor_acciones: float = 1.0
+    # «se desdobló 10×1 el 10 jun 2024», para decirlo en la fila. None: ninguno.
+    desdoblamiento: str | None = None
+    # No se pudo comprobar si hubo alguno: van las cifras con los que se conocen, y se
+    # dice. Perforado sigue avisando; «por encima» no se puede afirmar (`estado_del_stop`).
+    desdoblamientos_sin_comprobar: bool = False
+    # Hubo uno y no se sabe si el lote se anotó antes o después: la frase que lo dice.
+    escala_dudosa: str | None = None
+
+
+def escala_de(lote) -> datetime | date:
+    """Cuándo se escribieron las cifras del lote: al anotarlo (`registrado_en`), que no es
+    cuando se compró (`opened_at`).
+
+    Los anteriores a esa columna no lo guardan. Con microsegundos, su `opened_at` es la
+    hora que puso la app al anotarlos (la pantalla nunca mandó una fecha), y vale igual.
+    Sin ellos es un día que tecleó alguien por la API: se compró entonces, y de cuándo se
+    anotó no dice nada (`_se_sabe_la_escala`)."""
+    if lote.registrado_en is not None:
+        return lote.registrado_en
+    return lote.opened_at if lote.opened_at.microsecond else pit.dia_utc(lote.opened_at)
+
+
+def _se_sabe_la_escala(lote) -> bool:
+    return lote.registrado_en is not None or bool(lote.opened_at.microsecond)
+
+
+def _escala_mas_protectora(splits: list[dict] | None, desde: date) -> date:
+    """De todas las escalas en que pudo escribirse un lote, el día de la que deja el
+    stop más alto. Por encima de ese stop, lo está en cualquiera de ellas.
+
+    Cien NVDA a 39,77 con el stop en 35, compradas en 2023 y anotadas ya tras el 10×1:
+    ajustadas otra vez eran mil a 3,977 con el stop en 3,50, y a 30 salían «por encima»
+    y ganando un 654 % (24 dic)."""
+    dias = [desde, *(d for d, _ in desdoblamientos.lista(splits) if d > desde)]
+    return min(dias, key=lambda d: desdoblamientos.factor_desde(splits, d))
+
+
+# --- Preguntar por los desdoblamientos --------------------------------------------------
+
+# Cuánto se recuerda lo contestado, también un fallo. Una carga de Mi cartera lee los
+# lotes cuatro veces, y ni un fallo de Yahoo (tres intentos y 3 s de espera) ni un
+# símbolo que no conoce se guardan en la caché de datos.
+RECORDAR_SEGUNDOS = 900
+# Con tantos fallos seguidos, de símbolos distintos, es la fuente la que no contesta, y no
+# se pregunta por los demás hasta pasado ese rato: con diez posiciones y Yahoo dando 401,
+# Mi cartera tardaba 30 s más (24 dic). Dos y no uno: si no, un solo símbolo que falle
+# siempre dejaría a todos los demás sin comprobar.
+FALLOS_PARA_CALLAR = 2
+
+
+class _Memoria:
+    """Lo que ha contestado UN servicio hace un momento."""
+
+    def __init__(self):
+        self.cerrojo = threading.Lock()  # Mi cartera pide tres cosas a la vez
+        self.vistos: dict[str, tuple[float, date, Consulta]] = {}
+        self.fallos_seguidos = 0
+        self.callada_desde: float | None = None
+
+
+_consultados: WeakKeyDictionary = WeakKeyDictionary()
+_AL_CREAR = threading.Lock()
+
+
+def _memoria_de(service) -> _Memoria:
+    with _AL_CREAR:
+        try:
+            return _consultados.setdefault(service, _Memoria())
+        except TypeError:  # un servicio que no admite referencias débiles
+            return _Memoria()
+
+
+def renovar(service, tipo: str, symbol: str) -> dict | None:
+    """Vuelve a pedir un dato aunque su copia siga vigente, y la cambia por la nueva. Si
+    falla, la copia se queda: tirarla antes dejaría sin ella a quien la usa. None si el
+    servicio no tiene fuentes (los que solo leen lo guardado)."""
+    cache, fuentes = getattr(service, "cache", None), getattr(service, "router", None)
+    if cache is None or fuentes is None:
+        return None
+    payload = fuentes.fetch(tipo, symbol=symbol)
+    cache.set(tipo, {"symbol": symbol}, payload)
+    return {**payload, "fetched_at": iso_utc(datetime.now(timezone.utc))}
+
+
+def _copia_guardada(service, symbol: str) -> dict | None:
+    """La última copia de sus desdoblamientos, vigente o caducada."""
+    cache = getattr(service, "cache", None)
+    if cache is None:
+        return None
+    vencido = getattr(cache, "get_vencido", None)
+    return cache.get("splits", {"symbol": symbol}) or (vencido("splits", {"symbol": symbol}) if vencido else None)
+
+
+def _leer(copia: dict | None, apertura: date) -> Consulta:
+    """Una copia llega hasta hoy si se pidió después de la última apertura, y no por estar
+    dentro de sus 24 h: la de ayer por la tarde no sabe del desdoblamiento de esta mañana."""
+    if copia is None:
+        return Consulta()
+    pedida = copia.get("fetched_at")
+    al_dia = (copia.get("estado") != datos.Estado.VIEJO.value if pedida is None
+              else not desdoblamientos.abrio_despues(apertura, pedida))
+    return Consulta(list(copia.get("splits") or []), al_dia)
+
+
+def _consultar(service, symbol: str, apertura: date, memoria: _Memoria, insistir: bool) -> Consulta:
+    visto = memoria.vistos.get(symbol)
+    reciente = visto is not None and visto[1] == apertura and time.monotonic() - visto[0] <= RECORDAR_SEGUNDOS
+    if reciente and visto[2].al_dia:
+        return visto[2]
+    guardada = _leer(_copia_guardada(service, symbol), apertura)
+    if guardada.al_dia:
+        return guardada
+    callada = memoria.callada_desde is not None and time.monotonic() - memoria.callada_desde <= RECORDAR_SEGUNDOS
+    if (reciente or callada) and not insistir:
+        return guardada
+    try:
+        payload = renovar(service, "splits", symbol)
+        consulta = _leer(service.get("splits", symbol=symbol) if payload is None else payload, apertura)
+    except DataNotFoundError:
+        consulta = Consulta([], True)
+    except AllProvidersFailedError as exc:
+        if exc.reasons and all(m == SIN_CUOTA for m in exc.reasons.values()):
+            return guardada  # el tope de cada minuto: no costó nada y se recupera solo
+        consulta = guardada
+    except (KeyError, AttributeError):
+        consulta = guardada
+    memoria.fallos_seguidos = 0 if consulta.al_dia else memoria.fallos_seguidos + 1
+    memoria.callada_desde = time.monotonic() if memoria.fallos_seguidos >= FALLOS_PARA_CALLAR else None
+    memoria.vistos[symbol] = (time.monotonic(), apertura, consulta)
+    return consulta
+
+
+def desdoblamientos_desde(service, symbol: str, momento, *, insistir: bool = False) -> Consulta:
+    """Los desdoblamientos de `symbol`, si pudo haber alguno después de `momento`.
+
+    No se pregunta si no ha abierto ninguna sesión desde entonces, que es lo normal al
+    anotar: lo escrito hoy está en la escala de hoy. `al_dia` a False si no se pudo
+    comprobar hasta hoy, que no es «no hubo ninguno»; quien juzga un stop sigue avisando
+    y no da nada por bueno. `insistir`: vuelve a preguntar aunque la fuente acabe de
+    fallar, para lo que se va a GUARDAR."""
+    apertura = desdoblamientos.ultima_apertura(datetime.now(timezone.utc))
+    pudo_haber = desdoblamientos.abrio_despues(apertura, momento)
+    if service is None:
+        return Consulta() if pudo_haber else Consulta([], True)
+    memoria = _memoria_de(service)
+    with memoria.cerrojo:
+        if pudo_haber:
+            return _consultar(service, symbol, apertura, memoria, insistir)
+        # Lo ya sabido, sin preguntar: antes de abrir, Yahoo puede dar ya el de hoy. Si
+        # contara para el lote y no para la lista de ayer por la tarde, uno perforaría al otro.
+        visto = memoria.vistos.get(symbol)
+        sabidos = visto[2].splits if visto else (_copia_guardada(service, symbol) or {}).get("splits")
+        return Consulta(list(sabidos or []), True)
+
+
+def _sin_ruido(valor: float | None) -> float | None:
+    """Quita el error de coma flotante de multiplicar y dividir: con un 3×1, un stop de
+    75,1 puede volver como 75,10000000000001, y la rejilla, que redondea hacia arriba,
+    lo dejaría en 75,11."""
+    return None if valor is None else round(valor, 9)
+
+
+def lote_de_hoy(lote: Position, symbol: str, consulta: Consulta) -> Lote:
+    """`lote` en la escala de hoy: el único sitio que ajusta una posición. Puro."""
+    desde, splits = escala_de(lote), consulta.splits
+    dicho, dudosa = desdoblamientos.describir(splits, desde), None
+    if dicho and not _se_sabe_la_escala(lote):
+        desde, dudosa = _escala_mas_protectora(splits, desde), f"{dicho} y no se sabe si la anotaste antes o después"
+    factor = desdoblamientos.factor_desde(splits, desde)
+    de_acciones = desdoblamientos.factor_de_acciones_desde(splits, desde)
+    quantity, coste, stop, provisional = lote.quantity, lote.cost_basis, lote.stop, lote.stop_provisional
+    if factor != 1.0:
+        if provisional is None:
+            # Si un lote antiguo es provisional se deduce de que su stop sea EXACTAMENTE
+            # el punto medio de su clase: ajustado, un redondeo lo volvería «fijado».
+            provisional = stop_guardado(stop, coste, clase_del_simbolo(symbol))["provisional"]
+        quantity = _sin_ruido(desdoblamientos.acciones(quantity, de_acciones))
+        coste = _sin_ruido(desdoblamientos.por_accion(coste, factor))
+        stop = _sin_ruido(desdoblamientos.por_accion(stop, factor))
+    return Lote(
+        id=lote.id, quantity=quantity, cost_basis=coste, stop=stop, stop_provisional=provisional,
+        opened_at=lote.opened_at, closed_at=lote.closed_at, registrado_en=lote.registrado_en, factor=factor,
+        factor_acciones=de_acciones,
+        desdoblamiento=(f"{dudosa}: comprueba las acciones y el precio de compra" if dudosa else
+                        f"{dicho}: tus acciones siguen como las anotaste, compruébalas en tu broker"
+                        if dicho and de_acciones != factor else dicho),
+        desdoblamientos_sin_comprobar=not consulta.al_dia, escala_dudosa=dudosa,
+    )
+
+
+def leer_lote(service, lote: Position, symbol: str, *, insistir: bool = False) -> Lote:
+    return lote_de_hoy(lote, symbol, desdoblamientos_desde(service, symbol, escala_de(lote), insistir=insistir))
+
+
+def leer_lote_guardado(service, lote: Position, symbol: str) -> Lote:
+    """El lote con los desdoblamientos que ya se conocen, sin preguntar por más: para los
+    vendidos, que no se vigilan y son uno por cada venta que se anotó nunca."""
+    copia = _copia_guardada(service, symbol)
+    return lote_de_hoy(lote, symbol, Consulta(list((copia or {}).get("splits") or []), copia is not None))
+
+
+# Lo que del bloque `price` de una señal va en la escala de la acción; lo demás son
+# porcentajes y posiciones relativas, que un desdoblamiento no mueve.
+_CIFRAS_DEL_PRECIO = ("last", "low_52w", "high_52w", "sma50", "sma200")
+
+
+def senal_de_hoy(service, senal: dict | None) -> dict | None:
+    """Una señal de la lista con su precio en la escala de hoy, como los lotes.
+
+    La lista se sirve seis horas, y caducada hasta siete días, con los precios de cuando
+    se calculó. Con el lote ya ajustado, GE a 14,08 en la lista de ayer y agrupada 1×10
+    esta mañana «perforaba» el stop de 120, el correo mandaba vender y la acción estaba
+    a 140,80; tras un 10×1, «llevas un +1.025 %» (24 dic). `escala`, el día del último
+    desdoblamiento aplicado, evita contarlo dos veces: la misma señal pasa por la decisión
+    y por el repaso. Una copia, nunca en su sitio."""
+    precio = (senal or {}).get("price")
+    if not precio:
+        return senal
+    escrito = precio.get("escala") or precio.get("as_of")
+    splits = desdoblamientos_desde(service, senal.get("symbol"), escrito).splits
+    factor = desdoblamientos.factor_desde(splits, escrito)
+    if factor == 1.0:
+        return senal
+
+    def hoy(valor):
+        return _sin_ruido(desdoblamientos.por_accion(datos.numero(valor), factor))
+
+    return {**senal, "price": {
+        **precio, **{c: hoy(precio[c]) for c in _CIFRAS_DEL_PRECIO if c in precio},
+        **({"spark": [hoy(v) for v in precio["spark"]]} if precio.get("spark") else {}),
+        "escala": desdoblamientos.lista(splits)[-1][0].isoformat(),
+    }}
+
+
+def leer_lotes(session: Session, service, cuales: Callable[[Position], bool] | None = None) -> list[tuple[Lote, Instrument]]:
+    """Las filas de `positions` que pasan `cuales`, en la escala de hoy, con su
+    instrumento. Por aquí pasan todos los que leen posiciones (la cartera, su riesgo,
+    la curva, el motor, los avisos y el coste de oportunidad): con una lectura propia
+    en cada uno, el que se olvidara de ajustar volvería a decir «vende»."""
+    filas = session.execute(
+        select(Position, Instrument).join(Instrument, Position.instrument_id == Instrument.id)
+    ).all()
+    return [(leer_lote(service, p, i.symbol), i) for p, i in filas if cuales is None or cuales(p)]
 
 
 def agregar_lotes(lotes: list, stops: list[dict] | None = None, clase: str = "accion") -> dict | None:
@@ -81,7 +359,7 @@ def agregar_lotes(lotes: list, stops: list[dict] | None = None, clase: str = "ac
     }
 
 
-def lote_abierto_en(lote: Position, ahora: datetime | None) -> bool:
+def lote_abierto_en(lote: Position | Lote, ahora: datetime | None) -> bool:
     """¿Estaba abierto el lote en `ahora` (None: hoy), con lo que la app sabía entonces?
 
     Comprado ya (`opened_at`), ANOTADO ya (`registrado_en`) y sin cerrar. La
@@ -107,7 +385,7 @@ def _es_reconstruccion(ahora: datetime | None) -> bool:
     return ahora is not None and pit.descargado_a_tiempo(datetime.now(timezone.utc), ahora) is False
 
 
-def sin_registro(lotes: list[Position], ahora: datetime | None) -> dict:
+def sin_registro(lotes: list[Lote], ahora: datetime | None) -> dict:
     """Lo que una reconstrucción del pasado no pudo comprobar de estos lotes:
     cuántos se anotaron antes de que la app guardara cuándo (`registrado_en`
     NULL), con su aviso. Entran por su fecha de compra, como antes, pero quizá
@@ -127,16 +405,16 @@ def sin_registro(lotes: list[Position], ahora: datetime | None) -> dict:
     }
 
 
-def lotes_abiertos(session: Session, ahora: datetime | None = None) -> dict[str, list[Position]]:
+def lotes_abiertos(session: Session, ahora: datetime | None = None, service=None) -> dict[str, list[Lote]]:
     """{símbolo: sus lotes} de lo abierto en `ahora` (por defecto, hoy), con
-    la regla de `lote_abierto_en`."""
-    filas = session.execute(
-        select(Position, Instrument.symbol).join(Instrument, Position.instrument_id == Instrument.id)
-    ).all()
+    la regla de `lote_abierto_en` y en la escala de hoy (`leer_lotes`; sin
+    `service` no hay con qué ajustarlos: solo para saber qué hay abierto).
+
+    También al reconstruir el pasado: los cierres de entonces los da la fuente en
+    la escala de hoy, así que el lote tiene que estar en esa misma."""
     por_simbolo: dict[str, list] = {}
-    for lote, symbol in filas:
-        if lote_abierto_en(lote, ahora):
-            por_simbolo.setdefault(symbol, []).append(lote)
+    for lote, instrumento in leer_lotes(session, service, lambda p: lote_abierto_en(p, ahora)):
+        por_simbolo.setdefault(instrumento.symbol, []).append(lote)
     return por_simbolo
 
 
@@ -156,13 +434,16 @@ def posiciones_para_decidir(session: Session, ahora: datetime | None = None, ser
 
     en_vivo = not _es_reconstruccion(ahora)
     salida = {}
-    for s, l in lotes_abiertos(session, ahora).items():
+    for s, l in lotes_abiertos(session, ahora, service).items():
         clase = clase_del_simbolo(s)
         sin_fijar = any(stop_guardado(lote.stop, lote.cost_basis, clase, lote.stop_provisional)["stop"] is None
                         for lote in l)
         stops = ([stop_del_lote(service, s, lote.stop, lote.cost_basis, lote.stop_provisional) for lote in l]
                  if service is not None and en_vivo and len(l) > 1 and sin_fijar else None)
-        salida[s] = {**agregar_lotes(l, stops, clase), **sin_registro(l, ahora)}
+        salida[s] = {**agregar_lotes(l, stops, clase), **sin_registro(l, ahora),
+                     # Para que la traza no dé por comprobado un stop que podría ir en otra escala.
+                     **({"desdoblamientos_sin_comprobar": True}
+                        if any(lote.desdoblamientos_sin_comprobar for lote in l) else {})}
     return salida
 
 
@@ -171,6 +452,9 @@ _ORDEN_DEL_STOP = {"perforado": 0, "sin_comprobar": 1, "por_encima": 2}
 
 # De dónde sale cada precio con que se mira un stop (`precio_fuente`).
 FUENTES_DEL_PRECIO = {"cotizacion": "la cotización", "cierre_de_la_lista": "el último cierre de la lista"}
+
+SIN_ESCALA = ("no se pudo comprobar si se ha desdoblado desde que la anotaste: su stop podría ir en otra escala que "
+              "el precio")
 
 
 def _precios_para_el_stop(service, symbol: str, senal: dict | None) -> tuple[list[dict], str | None]:
@@ -190,12 +474,18 @@ def _precios_para_el_stop(service, symbol: str, senal: dict | None) -> tuple[lis
     cotizado, moneda, estado = _cotizacion(service, symbol)
     if datos.precio(cotizado) is not None:
         precios.append({"precio": datos.precio(cotizado), "fuente": "cotizacion", "estado": estado["estado"],
-                        "proveedor": estado.get("fuente"), "fecha": estado.get("publicado")})
+                        "proveedor": estado.get("fuente"), "fecha": estado.get("publicado"),
+                        **({"obtenido": estado["obtenido"]} if estado.get("obtenido") else {}),
+                        **({"ya_no_cotiza": True} if estado.get("ya_no_cotiza") else {})})
     bloque = (senal or {}).get("price") or {}
     if datos.precio(bloque.get("last")) is not None:
         precios.append({"precio": datos.precio(bloque["last"]), "fuente": "cierre_de_la_lista",
                         "estado": bloque.get("estado") or "valido", "proveedor": bloque.get("source"),
-                        "fecha": bloque.get("as_of")})
+                        # `fecha`: cuándo se descargó, que es lo que dice si el lote ya
+                        # existía. `fecha_cierre`: de qué día es, que es lo que se escribe, y
+                        # `sesion_cerrada`: si ese día había acabado (`pit.sesion_cerrada`).
+                        "fecha": bloque.get("as_of"),
+                        **{k: bloque[k] for k in ("fecha_cierre", "sesion_cerrada") if bloque.get(k) is not None}})
     return precios, moneda
 
 
@@ -210,8 +500,14 @@ def precios_del_lote(precios: list[dict], abierto_en) -> list[dict]:
     cartera, Inicio y la fila decían «Vender» por un precio de antes de tenerla,
     hasta 7 días con la lista caducada (revisión 15, cartera H4). Sin fecha no se
     puede probar que sea anterior: cuenta (fail-safe, un stop perforado no se
-    calla por falta de un dato)."""
-    return [p for p in precios if pit.descargado_a_tiempo(abierto_en, p.get("fecha")) is not False]
+    calla por falta de un dato).
+
+    La cotización se compara por cuándo se PIDIÓ (`obtenido`), no por la hora del
+    precio (`fecha`, la que se enseña): con el mercado cerrado, la de ahora es la del
+    último cruce. AAPL anotada un domingo a 400 con el stop en 380 y cotizando a
+    342,43 salía «sin comprobar» en vez de «perforado» hasta la sesión del lunes
+    (24 dic). El cierre de la lista no: puede llevar días guardado."""
+    return [p for p in precios if pit.descargado_a_tiempo(abierto_en, p.get("obtenido") or p.get("fecha")) is not False]
 
 
 def _clave_del_stop(lote: dict) -> tuple:
@@ -232,7 +528,8 @@ def estado_del_stop(precios: list[dict], lotes: list[dict], ahora: datetime, mon
     (`precios_del_lote`) está en o por debajo de su stop (regla del motor,
     `stop_perforado`); `por_encima` solo con todos los lotes con stop y, para
     cada uno, una COTIZACIÓN válida de cuando existía por encima; si no,
-    `sin_comprobar` con su motivo.
+    `sin_comprobar` con su motivo. También si no se pudo comprobar que el stop vaya en
+    la escala del precio (`desdoblamientos_sin_comprobar` del lote).
 
     Solo la cotización puede dar `por_encima`; el último cierre de la lista,
     perforar sí. Con la cotización rescatada de hace 20 min (`viejo`), el cierre
@@ -274,6 +571,10 @@ def estado_del_stop(precios: list[dict], lotes: list[dict], ahora: datetime, mon
     sin_prueba = [(lote, ps) for lote, ps in con_stop if not prueban(ps)]
     if not sin_prueba:
         de_mayor = next(ps for lote, ps in con_stop if lote is mayor)
+        if any(lote.get("desdoblamientos_sin_comprobar") for lote, _ in con_stop):
+            # Tras un agrupamiento que aún no se conoce, 110 está «por encima» de un stop
+            # de 12 que en la escala de hoy es 120.
+            return {"estado": "sin_comprobar", "elegido": prueban(de_mayor)[0], "lote": mayor, "motivo": SIN_ESCALA}
         return {"estado": "por_encima", "elegido": prueban(de_mayor)[0], "lote": mayor, "motivo": None}
     if all(not ps for _, ps in sin_prueba):
         # Todo lo que hay es de antes de abrirlo: el último cierre de la lista.
@@ -286,11 +587,20 @@ def estado_del_stop(precios: list[dict], lotes: list[dict], ahora: datetime, mon
     if not hay_cotizacion:
         # Solo el último cierre de la lista: por encima del stop no prueba nada.
         cierre = precios[0]
-        fecha = f" el {fmt_fecha(cierre['fecha'], zona=ZONA_MERCADO)}" if cierre.get("fecha") else ", sin fecha"
+        dia = cierre.get("fecha_cierre") or cierre.get("fecha")
+        fecha = f" el {fmt_fecha(dia, zona=ZONA_MERCADO)}" if dia else ", sin fecha"
+        que = FUENTES_DEL_PRECIO[cierre["fuente"]]
+        if cierre.get("sesion_cerrada") is False:
+            # Descargado a media sesión: es el precio de entonces, no el cierre del día.
+            que = "un precio de la lista de antes del cierre"
+            fecha += f" ({fmt_antiguedad(cierre.get('fecha'), ahora)})"
         return {"estado": "sin_comprobar", "elegido": cierre, "lote": mayor,
-                "motivo": f"solo {FUENTES_DEL_PRECIO[cierre['fuente']]}, {fmt_precio(cierre['precio'], moneda)}"
-                          f"{fecha}: sin cotización de ahora"}
+                "motivo": f"solo {que}, {fmt_precio(cierre['precio'], moneda)}{fecha}: sin cotización de ahora"}
     elegido = precios[0]
+    if elegido.get("ya_no_cotiza"):
+        return {"estado": "sin_comprobar", "elegido": elegido, "lote": mayor,
+                "motivo": f"no ha vuelto a cotizar desde el {fmt_fecha(elegido['fecha'], zona=ZONA_MERCADO)} "
+                          "(la han comprado, la han excluido de la bolsa o está suspendida)"}
     edad = fmt_antiguedad(elegido["fecha"], ahora)
     return {"estado": "sin_comprobar", "elegido": elegido, "lote": mayor,
             "motivo": (f"solo hay un precio viejo ({FUENTES_DEL_PRECIO[elegido['fuente']]}, "
@@ -382,7 +692,7 @@ def stops_de_la_cartera(session: Session, service, senales: list[dict], *,
     from app.routers.portfolio import stop_del_lote
 
     ahora = datetime.now(timezone.utc)
-    lotes = lotes_abiertos(session)
+    lotes = lotes_abiertos(session, service=service)
     if simbolos is not None:
         lotes = {s: l for s, l in lotes.items() if s in simbolos}
     por_simbolo = {s.get("symbol"): s for s in senales or []}
@@ -391,10 +701,10 @@ def stops_de_la_cartera(session: Session, service, senales: list[dict], *,
     ).all()) if lotes else {}
     filas = []
     for symbol, del_simbolo in lotes.items():
-        senal = por_simbolo.get(symbol)
+        senal = senal_de_hoy(service, por_simbolo.get(symbol))
         precios, moneda_cotizada = _precios_para_el_stop(service, symbol, senal)
         stops = [{**stop_del_lote(service, symbol, lote.stop, lote.cost_basis, lote.stop_provisional),
-                  "abierto_en": lote.opened_at}
+                  "abierto_en": lote.opened_at, "desdoblamientos_sin_comprobar": lote.desdoblamientos_sin_comprobar}
                  for lote in del_simbolo]
         con_stop = [s for s in stops if datos.precio(s["stop"]) is not None]
         moneda = moneda_cotizada or monedas.get(symbol)
@@ -430,6 +740,12 @@ def stops_de_la_cartera(session: Session, service, senales: list[dict], *,
             "lotes_sin_stop": len(stops) - len(con_stop),
             "estado": e["estado"],
             "motivo": e["motivo"],
+            # Un «perforado» puede ser falso, y quien lo escribe lo dice
+            # (`avisos._descripcion_del_stop`).
+            **({"desdoblamientos_sin_comprobar": True}
+               if any(lote.desdoblamientos_sin_comprobar for lote in del_simbolo) else {}),
+            **({"escala_dudosa": dudosa}
+               if (dudosa := next((lote.escala_dudosa for lote in del_simbolo if lote.escala_dudosa), None)) else {}),
         })
     filas.sort(key=lambda f: (_ORDEN_DEL_STOP[f["estado"]], f["symbol"]))
     return {
@@ -538,23 +854,25 @@ def convertir_serie(serie: list[tuple[date, float]], moneda: str | None, fx_seri
 def construir(session: Session, service, *, descargar: bool = False, ahora: datetime | None = None) -> dict:
     """{posiciones, series (en USD), sin_peso, mercado, total_usd}. Nunca lanza
     por una posición: la que falla queda fuera con su motivo."""
-    from app.routers.portfolio import _cotizacion, _fx_completo, _historico_largo, _resolver_divisa
+    from app.routers.portfolio import (
+        _cotizacion,
+        _fx_completo,
+        _payloads_largos,
+        _puntos,
+        _resolver_divisa,
+        _serie_de_hoy,
+    )
 
     from app.oportunidad import _tipo_en, _ultimas_anotaciones
 
     ahora = ahora or datetime.now(timezone.utc)
-    filas = session.execute(
-        select(Position, Instrument).join(Instrument, Position.instrument_id == Instrument.id)
-    ).all()
     agregadas: dict[str, dict] = {}
-    for pos, inst in filas:
-        # Abierta en `ahora`, con la misma regla que `posiciones_para_decidir`
-        # (`lote_abierto_en`). Antes se filtraba en SQL por `closed_at IS NULL`:
-        # en una reconstrucción, una posición abierta ese día y cerrada después
-        # desaparecía del capital y de los comparables, mientras el mismo
-        # análisis la daba por abierta (revisión de A5).
-        if not lote_abierto_en(pos, ahora):
-            continue
+    # Abierta en `ahora`, con la misma regla que `posiciones_para_decidir`
+    # (`lote_abierto_en`). Antes se filtraba en SQL por `closed_at IS NULL`:
+    # en una reconstrucción, una posición abierta ese día y cerrada después
+    # desaparecía del capital y de los comparables, mientras el mismo
+    # análisis la daba por abierta (revisión de A5).
+    for pos, inst in leer_lotes(session, service, lambda p: lote_abierto_en(p, ahora)):
         a = agregadas.setdefault(inst.symbol, {"symbol": inst.symbol, "nombre": inst.name, "sector": inst.sector,
                                                "industria": inst.industry, "cantidad": 0.0, "coste": 0.0,
                                                "stops": [], "abierta_desde": pos.opened_at, "instrument": inst,
@@ -571,7 +889,8 @@ def construir(session: Session, service, *, descargar: bool = False, ahora: date
     # anclado a `ahora`, y pedir primero el histórico de todas las posiciones lo
     # consumía (revisión de 2f8d84b).
     cotizaciones = {s: _cotizacion(service, s) for s in agregadas}
-    crudas, fallos = _historico_largo(service, list(agregadas) + [INDICE_MERCADO], descargar)
+    largos, fallos = _payloads_largos(service, list(agregadas) + [INDICE_MERCADO], descargar)
+    crudas = {s: _puntos(p["bars"]) for s, p in largos.items()}
     reconstruccion = _es_reconstruccion(ahora)
     sin_peso, valoradas = [], []
     monedas = set()
@@ -589,7 +908,12 @@ def construir(session: Session, service, *, descargar: bool = False, ahora: date
             # fuera y nombrada, como en /api/portfolio. Con el cierre viejo de la
             # caché entraba en los pesos, el coste de oportunidad y el tamaño sin
             # que nada lo dijera, y los dos totales no cuadraban (revisión 4).
-            previos = [c for d, c in crudas.get(a["symbol"]) or [] if pit.barra_disponible(d, ahora)]
+            # El que se vio ese día: el ajustado por los dividendos de después es menor.
+            # En la escala de hoy, como las acciones del lote: con un largo de hace cinco
+            # días y un 10×1 de hace dos, cien acciones a 900 «valían» 90.000 (24 dic).
+            cierres = (_serie_de_hoy(service, a["symbol"], largos.get(a["symbol"]), "close_sin_dividendos")
+                       or _serie_de_hoy(service, a["symbol"], largos.get(a["symbol"]), "close"))
+            previos = [c for d, c in cierres if pit.barra_disponible(d, ahora)]
             if previos:
                 precio, estado = previos[-1], {"estado": "viejo"}
             else:

@@ -1,8 +1,7 @@
-# ruff, de partida laxo (fase 0 del plan): solo errores seguros — sintaxis,
-# nombres sin definir, comparaciones imposibles. Sin reformatear nada. Se
-# endurece en la fase 4.5.
+# ruff, laxo a propósito: solo errores seguros — sintaxis, nombres sin definir,
+# comparaciones imposibles, importaciones y variables que nadie usa. Sin reformatear nada.
 target-version = "py311"
 extend-exclude = ["data", "migrations/versions/__pycache__"]
 
 [lint]
-select = ["E9", "F63", "F7", "F82"]
+select = ["E9", "F401", "F63", "F7", "F82", "F841"]

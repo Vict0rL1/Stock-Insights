@@ -280,6 +280,9 @@ EXENTOS: dict[str, str] = {
     "app.analysis.decision.STOP_MAX_PCT": "se copia en TOPES_STOP al importar: lo que se lee es la tabla (cubierta)",
     "app.analysis.sizing.SESIONES_ANO": "sin uso en sizing: la anualización vive en portfolio_risk (cubierta)",
     "app.analysis.calidad_beneficios.FCF_NI_FUERTE": "solo lo lee el informe narrativo (deep_dive) para un adjetivo",
+    "app.analysis.portfolio_risk.MARGEN_EXTREMOS_DIAS": (
+        "decide si una serie cubre una crisis entera; las del paquete la cubren o no llegan. Los dos lados del "
+        "margen los prueba tests/test_crisis_a_medias.py"),
     "app.analysis.reverse_dcf.ITERACIONES": "precisión de la bisección: con 30 o 120 el resultado a 6 decimales no cambia",
     "app.analysis.signal.MIN_OBSERVATIONS": "fiabilidad de la calibración del historial de puntuaciones, no una decisión",
     "app.analysis.fx.DIAS_FRESCO": "solo decide un aviso de texto y una comprobación de coherencia, ninguna cifra",
@@ -296,11 +299,20 @@ EXENTOS: dict[str, str] = {
     "app.analysis.rule_backtest.VERSION_METODO": (
         "versión del método con que se mide un backtest de reglas: decide qué backtest GUARDADO calibra "
         "(al leerlo), y el golden no guarda ninguno; lo cubre tests/test_backtest_vigente.py"),
+    "app.analysis.thesis_watch.LETRAS_DE_UNA_CORTA": (
+        "decide qué palabras de un punto de noticias se buscan enteras, pero ningún caso del golden lleva una "
+        "corta y añadirlo es reescribirlo; por los dos lados del 4 lo cubre tests/test_thesis_watch.py"),
     "app.analisis_empresa.MAX_NOTICIAS": "cuántos titulares se muestran: presentación",
     "app.analisis_empresa.MAX_CUERPO_TESIS": "dónde se trunca el texto de la tesis: presentación",
     "app.routers.signals.MAX_UNIVERSE": "tope de coste de llamadas, no una decisión",
     "app.routers.signals.DEFAULT_FETCH_BUDGET": "tope de coste de llamadas, no una decisión",
     "app.routers.valuation.MAX_PARES": "cuántos comparables se piden: tope de coste",
+    "app.analysis.fundamentals.SALTO_DE_ACCIONES": (
+        "quita el crecimiento del BPA en Multifactor, que no está en el golden, y es el margen con la capitalización "
+        "cuando no se sabe si hubo desdoblamiento; sus dos lados, en tests/test_escala_de_las_cuentas.py"),
+    "app.analysis.valuation.MARGEN_DE_CAPITALIZACION": (
+        "contrasta las cuentas con la capitalización del perfil, y en el golden no hay perfil; sus dos lados, en "
+        "tests/test_escala_de_las_cuentas.py"),
     "app.analysis.valuation.ANOS": (
         "valor por defecto de un campo de la petición (se fija al definir el modelo y no se puede mover en "
         "caliente); comprobado a mano: con ANOS = 10, dcf_modulo cambia"),

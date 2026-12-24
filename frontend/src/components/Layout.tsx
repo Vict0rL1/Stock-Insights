@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { Link, Outlet, useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import { RUTAS, rutaEmpresa } from '../lib/rutas'
 import { ApiUsageBar } from './ApiUsageBar'
+import { ErrorBoundary } from './ErrorBoundary'
 
 /**
  * El menú de la app: tres sitios y un cajón de herramientas avanzadas
@@ -163,7 +164,7 @@ function Buscador() {
 }
 
 export function Layout() {
-  const { pathname, hash } = useLocation()
+  const { pathname, search, hash } = useLocation()
   const tipoNavegacion = useNavigationType()
   const rutaDesplazada = useRef(pathname)
   // Una pantalla nueva se abre por arriba (revisión 12, visual): la página no
@@ -237,7 +238,9 @@ export function Layout() {
 
       <main className="min-w-0 flex-1 px-4 pb-28 pt-5 md:px-6 md:pb-10 md:pt-7">
         <Buscador />
-        <Outlet />
+        <ErrorBoundary reiniciarCon={pathname + search}>
+          <Outlet />
+        </ErrorBoundary>
       </main>
 
       {/* La barra de abajo del móvil: los mismos destinos, con su nombre corto.

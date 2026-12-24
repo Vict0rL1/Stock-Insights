@@ -1,6 +1,7 @@
 """Screener multifactor: seis exposiciones, normalizadas por sector.
 
-El modelo que ya usa la lista diaria puntúa cuatro familias con pesos fijos.
+El modelo que ya usa la lista diaria puntúa tres familias (valor, calidad y
+momentum) con pesos fijos.
 Esto es otra cosa: **seis exposiciones estándar, con los pesos en tus manos**, y
 —lo que de verdad falta en casi todos los screeners— el percentil de cada
 métrica **frente a la propia historia de la empresa**, no solo frente a sus
@@ -32,7 +33,7 @@ mismos nombres. Por eso el resultado incluye la **matriz de correlación entre
 las familias**: poner los seis pesos al máximo no diversifica, concentra.
 
 **Este screener no está validado contra histórico.** El backtest de reglas de la
-app valida el compuesto de cuatro familias de la lista diaria, no este. Ordenar
+app mide la lista del día (valor, calidad y momentum), no este. Ordenar
 por seis factores con pesos elegidos a mano es exactamente la clase de cosa que
 produce resultados bonitos por azar, así que lo que sale de aquí es una
 herramienta de exploración, no una señal probada. Ver `experiments.py`.
@@ -46,7 +47,7 @@ from app.analysis.factors import zscores
 from app.analysis.fundamentals import aviso_roic
 from app.analysis.valuation_history import percentile_rank
 from app.etiquetas import nombre_de_sector
-from app.formato import fmt_num
+from app.formato import fmt_num, plural
 
 # --- Las seis familias -------------------------------------------------------
 
@@ -418,16 +419,50 @@ def historia_de_la_empresa(
         "interest_coverage",
         "asset_turnover",
     ]
+    sin_lectura = (serie_anual[-1].get("sin_lectura") or {}) if serie_anual else {}
     salida = {}
     for metrica in metricas:
         # El valor actual NO entra en la serie contra la que se compara: un dato
         # comparado consigo mismo se arrastra el percentil hacia el centro.
         serie = [r.get(metrica) for r in serie_anual[:-1] if r.get(metrica) is not None]
-        actual = actuales.get(metrica)
+        # Con patrimonio negativo la cifra de `actuales` lleva el signo cambiado, y una
+        # deuda/capital de −15 salía como la mejor marca de la empresa.
+        actual = None if sin_lectura.get(metrica) else actuales.get(metrica)
         if actual is None and serie_anual:
             actual = serie_anual[-1].get(metrica)
         salida[metrica] = percentil_de_metrica(serie, actual, metrica)
+        if actual is None and sin_lectura.get(metrica):
+            # «Sin valor actual con el que comparar» era falso: el dato está y lo que dice
+            # es que el patrimonio es negativo. Aparte, y solo cuando pasa, para que
+            # `resumen_historico` lo avise: la tabla no enseña lo que no se puede medir.
+            salida[metrica].update(motivo=sin_lectura[metrica], sin_lectura=True)
     return salida
+
+
+def _aviso_sin_lectura(historia: dict) -> list[dict]:
+    """El aviso de las métricas que este ejercicio no tienen lectura, o [].
+
+    Tras siete años con patrimonio, el paso a negativo borraba ROE y deuda/capital de
+    la tabla sin decir nada, y el aviso de deterioro salía vacío (revisión del 24 dic)."""
+    metricas = sorted(m for m, d in historia.items() if d.get("sin_lectura"))
+    if not metricas:
+        return []
+    causas = [
+        causa for causa, suyas in (
+            ("el patrimonio neto", {"roe", "debt_to_equity"}), ("el capital invertido", {"roic"}),
+        ) if suyas & set(metricas)
+    ]
+    return [
+        {
+            "tipo": "sin_lectura",
+            "metricas": metricas,
+            "advertencia": (
+                f"Sin lectura en el último ejercicio: {' y '.join(causas)} no "
+                f"{plural(len(causas), 'es positivo', 'son positivos')}. No falta el dato ni está dentro de su "
+                "rango normal: mira el balance antes de fiarte del resto de esta tabla."
+            ),
+        }
+    ]
 
 
 def resumen_historico(historia: dict) -> dict:
@@ -438,11 +473,14 @@ def resumen_historico(historia: dict) -> dict:
     lee en dos segundos.
     """
     medibles = [(m, d) for m, d in historia.items() if d.get("disponible")]
+    avisos = _aviso_sin_lectura(historia)
     if not medibles:
         return {
             "medidas": 0,
             "deteriorandose": [],
             "en_maximos": [],
+            # También con pocos ejercicios: una salida a bolsa con pérdidas acumuladas.
+            **({"avisos": avisos} if avisos else {}),
             "nota": (
                 "Sin histórico anual suficiente para situar ninguna métrica frente "
                 "a la propia empresa."
@@ -464,7 +502,6 @@ def resumen_historico(historia: dict) -> dict:
     # frase ya montada obliga a la UI a enseñar «asset_turnover, fcf_margin»
     # junto a una tabla que las llama «Rotación de activos» y «Margen FCF»: los
     # mismos datos con dos nombres en la misma pantalla.
-    avisos = []
     if deteriorando:
         avisos.append(
             {
@@ -616,10 +653,12 @@ def rankear(
         "aviso_roic": aviso_roic(),
         "advertencia": (
             "Este screener NO está validado contra histórico. El backtest de "
-            "reglas de la app valida el compuesto de cuatro familias de la lista "
-            "diaria, no este. Ordenar por seis factores con pesos elegidos a mano "
-            "es justo la clase de cosa que produce resultados bonitos por azar: "
-            "úsalo para explorar, no como señal probada."
+            # Ni «valida» (puede estar sin calibrar o refutada) ni «cuatro
+            # familias»: la lista no puntúa el sentimiento.
+            "reglas de la app mide la lista del día (valor, calidad y momentum), no "
+            "este. Ordenar por seis factores con pesos elegidos a mano es justo la "
+            "clase de cosa que produce resultados bonitos por azar: úsalo para "
+            "explorar, no como señal probada."
         ),
     }
 

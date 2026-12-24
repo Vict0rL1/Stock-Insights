@@ -52,7 +52,8 @@ export const GLOSARIO = {
     concepto: 'Precio medio de cierre de las últimas 200 sesiones',
     definicion:
       'El precio medio de cierre de las últimas 200 sesiones de bolsa (unos diez meses). Un precio claramente ' +
-      'por encima dice que la tendencia va al alza; por debajo, a la baja. En el gráfico es la línea «SMA 200».',
+      'por encima dice que la tendencia va al alza; por debajo, a la baja. En el gráfico es la línea «SMA 200» ' +
+      '(en las vistas de 5 y 10 años, de 200 semanas).',
   },
   puntuacion: {
     termino: 'puntuación',

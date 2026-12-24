@@ -12,11 +12,12 @@ import type {
   SignalResponse,
 } from '../api/types'
 import { BloqueDatos } from '../components/EstadoDato'
+import { SinDatos } from '../components/SinDatos'
 import { etiqueta, nombreDeSector } from '../lib/etiquetas'
 import { fmtFecha, fmtFrente, fmtNum, fmtPct, plural } from '../lib/formato'
 import { useLlmStatus } from '../lib/llm'
 import { listaDeSimbolos } from '../lib/simbolos'
-import { useDato } from '../lib/useDato'
+import { useDato, type CargaConReintento } from '../lib/useDato'
 import { BloqueIA, BotonIA, EtiquetaIA } from '../components/ia/ContenidoIA'
 import { MarcoTabla } from '../components/MarcoTabla'
 import { rutaEmpresa } from '../lib/rutas'
@@ -421,9 +422,9 @@ function ScanMode() {
                 .join(' · ')}
             </p>
             {result.unavailable.length > 0 && (
-              <p className="mt-1 text-xs text-amber-800">
-                Sin datos: {result.unavailable.map((u) => u.symbol).join(', ')}
-              </p>
+              <div className="mt-2">
+                <SinDatos titulo="Sin puntuar:" filas={result.unavailable} />
+              </div>
             )}
           </section>
 
@@ -682,9 +683,11 @@ function RuleBacktestPanel({ result }: { result: RuleBacktestResponse }) {
  *  (`/api/signals/rule-backtest/estado`), con el porqué cuando no calibra y la
  *  orden que lo vuelve a ejecutar. Un backtest medido con la regla anterior
  *  seguía dando «calibrada»; ahora queda «sin calibrar» y aquí se dice por qué
- *  (decisión de Victor, 30 nov). */
-function EstadoDeLasReglas() {
-  const estado = useDato(() => api.estadoReglas('accion'), 'reglas:accion')
+ *  (decisión de Victor, 30 nov).
+ *
+ *  La carga es de la página: «Validar reglas» guarda su backtest y este panel seguía
+ *  diciendo lo de antes, contradiciendo el resultado de debajo (revisión del 24 dic). */
+function EstadoDeLasReglas({ estado }: { estado: CargaConReintento<EstadoReglas> }) {
   return (
     <section aria-labelledby="estado-reglas" className="rounded-xl border border-slate-200 bg-white p-4">
       <h2 id="estado-reglas" className="text-sm font-semibold text-slate-800">
@@ -736,8 +739,8 @@ function ContenidoEstadoReglas({ estado }: { estado: EstadoReglas }) {
       <div className="mt-3 text-xs leading-relaxed text-slate-600">
         <p>
           <strong>{estado.vigente === null ? 'Cómo ejecutarlo' : 'Cómo volver a ejecutarlo'}:</strong>{' '}
-          desde la línea de comandos, sobre un universo amplio (README, «¿Y funcionan? El backtest de
-          reglas»):
+          desde la línea de comandos, sobre un universo amplio (docs/MOTOR.md, «¿Y funcionan? El backtest
+          de reglas»):
         </p>
         <pre className="mt-1 whitespace-pre-wrap break-all rounded bg-slate-900 px-3 py-2 text-[11px] text-slate-100">
           <code>{estado.como_ejecutar}</code>
@@ -756,7 +759,7 @@ function ContenidoEstadoReglas({ estado }: { estado: EstadoReglas }) {
 /** El tope del backend (`MAX_UNIVERSE` en `routers/signals.py`). */
 const MAX_UNIVERSO = 15
 
-function ManualMode() {
+function ManualMode({ alValidarReglas }: { alValidarReglas: () => void }) {
   // Tres de cada sector: el backtest de reglas puntúa dentro de cada sector
   // (M10), y con uno o dos por sector no puntuaba ninguna.
   const [universe, setUniverse] = useState('AAPL, MSFT, NVDA, JNJ, PFE, MRK, JPM, BAC, WFC, XOM, CVX, COP')
@@ -785,6 +788,8 @@ function ManualMode() {
       setError(e instanceof Error ? e.message : 'Error')
     } finally {
       setBusy(null)
+      // También si falló: el backtest puede haberse guardado antes.
+      if (what === 'rules') alValidarReglas()
     }
   }
 
@@ -860,9 +865,8 @@ function ManualMode() {
           {!result.calibrated && <UncalibratedBanner />}
           <div className="text-xs text-slate-400">
             {result.universe_size} empresas puntuadas
-            {result.unavailable.length > 0 &&
-              ` · sin datos: ${result.unavailable.map((u) => u.symbol).join(', ')}`}
           </div>
+          <SinDatos titulo="Sin puntuar:" filas={result.unavailable} />
           <ul className="space-y-3">
             {result.signals.map((signal) => (
               <SignalCard key={signal.symbol} signal={signal} umbrales={result.label_thresholds} />
@@ -880,6 +884,7 @@ function ManualMode() {
 
 export function SignalsPage() {
   const [mode, setMode] = useState<'scan' | 'manual'>('scan')
+  const reglas = useDato(() => api.estadoReglas('accion'), 'reglas:accion')
 
   return (
     <div className="space-y-4">
@@ -899,7 +904,7 @@ export function SignalsPage() {
         empresa en concreto.
       </div>
 
-      <EstadoDeLasReglas />
+      <EstadoDeLasReglas estado={reglas} />
 
       <nav className="flex gap-1 border-b border-slate-200">
         {(
@@ -922,7 +927,14 @@ export function SignalsPage() {
         ))}
       </nav>
 
-      {mode === 'scan' ? <ScanMode /> : <ManualMode />}
+      {/* Los dos montados: cambiar de pestaña borraba un resultado que tarda un
+          minuto en calcularse y el universo escrito (revisión del 24 dic). */}
+      <div hidden={mode !== 'scan'}>
+        <ScanMode />
+      </div>
+      <div hidden={mode !== 'manual'}>
+        <ManualMode alValidarReglas={reglas.refrescar} />
+      </div>
     </div>
   )
 }

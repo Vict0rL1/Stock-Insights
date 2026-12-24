@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../../api/client'
-import type { CalibracionExpectativas, LecturaEvento } from '../../api/types'
+import type { CalibracionExpectativas, CapturaExpectativas, LecturaEvento, RegistroResultados } from '../../api/types'
 import { etiqueta } from '../../lib/etiquetas'
 import { fmtFecha, fmtFrente, fmtNum, fmtPct, plural } from '../../lib/formato'
 import { fmtMetrica } from '../../lib/metricas'
@@ -40,25 +40,60 @@ function cifra(v: number | null | undefined, unidad: string | null): string {
   return fmtMetrica(v, unidad, { ausente: '—' })
 }
 
-function Evento({ id, alCambiar }: { id: number; alCambiar: () => void }) {
+/** Qué dejó una captura. La respuesta del botón se tiraba: con el calendario caído o
+ *  la empresa fuera de él parecía que no había hecho nada. */
+function textoDeCaptura(c: CapturaExpectativas): string {
+  const n = c.registradas.length
+  return [
+    c.fecha_anterior && c.fecha_prevista
+      ? `La fecha prevista pasa del ${fmtFecha(c.fecha_anterior)} al ${fmtFecha(c.fecha_prevista)}.`
+      : null,
+    c.aviso_fecha,
+    `${n} ${plural(n, 'expectativa capturada', 'expectativas capturadas')}${c.ya_existian > 0 ? ` (${c.ya_existian} ya ${plural(c.ya_existian, 'estaba', 'estaban')})` : ''}.`,
+    c.sin_fuente.length > 0 ? `Sin fuente: ${c.sin_fuente.join(' · ')}` : null,
+  ].filter(Boolean).join(' ')
+}
+
+function textoDeRegistro(r: RegistroResultados): string {
+  if (r.motivo) return r.motivo
+  const hecho =
+    r.registrados.length > 0
+      ? `Registrado${r.trimestre ? ` de ${r.trimestre}` : ''}: ${r.registrados.map((m) => etiqueta(m)).join(', ')}.`
+      : r.pendiente
+        ? null
+        : 'Nada nuevo que registrar: estos resultados ya estaban guardados.'
+  return [hecho, r.pendiente].filter(Boolean).join(' ')
+}
+
+/** `vuelta`: sube cuando algo de fuera (el botón «Preparar») ha podido cambiar el evento. */
+function Evento({ id, vuelta, alCambiar }: { id: number; vuelta: number; alCambiar: () => void }) {
   // Si la lectura no llegaba, el fallo se guardaba en un mensaje que solo se
   // pintaba con la lectura cargada: «Cargando evento…» para siempre (ítem 2.1).
   const carga = useDato(() => api.evento(id), id)
   const [msg, setMsg] = useState<string | null>(null)
+  const { refrescar } = carga
+  // Solo si sube estando ya abierto: al abrirse, la primera carga ya trae lo de ahora.
+  const vista = useRef(vuelta)
+  useEffect(() => {
+    if (vista.current === vuelta) return
+    vista.current = vuelta
+    refrescar()
+  }, [vuelta, refrescar])
 
   // Capturar y registrar son acciones del usuario: su fallo va en `msg`, junto
   // a los botones, y no tapa la lectura.
-  const accion = (p: Promise<unknown>) =>
-    p.then(
-      () => {
-        setMsg(null)
-        // `refrescar`, no `reintentar`: la lectura sigue a la vista hasta que
-        // llega la nueva (antes desaparecía y la página saltaba).
-        carga.refrescar()
-        alCambiar()
-      },
-      (e: unknown) => setMsg(mensajeDeError(e)),
-    )
+  // Lo que devuelven también se dice: «el 10-Q aún no está en EDGAR» se tiraba y
+  // «Registrar resultados» parecía no hacer nada.
+  // Se recarga también si falla: un 409 puede haber movido antes la fecha del evento
+  // (la da el calendario), y el botón seguía enseñando la vieja (24 dic).
+  const accion = (p: Promise<string>) =>
+    p.catch(mensajeDeError).then((texto) => {
+      setMsg(texto)
+      // `refrescar`, no `reintentar`: la lectura sigue a la vista hasta que
+      // llega la nueva (antes desaparecía y la página saltaba).
+      refrescar()
+      alCambiar()
+    })
 
   return (
     <BloqueDatos carga={carga} que="el evento">
@@ -82,6 +117,19 @@ function OtroTrimestre({ nombre, filas }: { nombre: string; filas: LecturaEvento
   )
 }
 
+/** Resultados que se guardaron de otro trimestre: se pulsó «Registrar» antes de que
+ *  el 10-Q estuviera en EDGAR y se cogió el anterior. Las filas no se borran; no cuentan. */
+function OtrosReales({ filas }: { filas: NonNullable<LecturaEvento['reales_de_otro_trimestre']> }) {
+  if (filas.length === 0) return null
+  const de = [...new Set(filas.map((r) => `${r.periodo ?? 'otro trimestre'}${r.publicado ? `, publicado el ${fmtFecha(r.publicado)}` : ''}`))]
+  return (
+    <p className="rounded bg-amber-50 p-2 text-[11px] text-amber-900">
+      {filas.length} {plural(filas.length, 'resultado guardado es', 'resultados guardados son')} de otro trimestre
+      ({de.join('; ')}): no {plural(filas.length, 'cuenta', 'cuentan')} en la lectura ni en la calibración.
+    </p>
+  )
+}
+
 function LecturaDeEvento({
   l,
   msg,
@@ -90,7 +138,7 @@ function LecturaDeEvento({
 }: {
   l: LecturaEvento
   msg: string | null
-  accion: (p: Promise<unknown>) => void
+  accion: (p: Promise<string>) => void
   id: number
 }) {
   return (
@@ -115,9 +163,9 @@ function LecturaDeEvento({
         )}
         {l.guidance && <span className="text-xs text-slate-600">guidance: {l.guidance}</span>}
         <button type="button" className="ml-auto rounded-md border border-slate-300 px-2 py-1 text-xs"
-          onClick={() => accion(api.capturarExpectativas(id))}>Capturar expectativas</button>
+          onClick={() => accion(api.capturarExpectativas(id).then(textoDeCaptura))}>Capturar expectativas</button>
         <button type="button" className="rounded-md border border-slate-300 px-2 py-1 text-xs"
-          onClick={() => accion(api.registrarResultados(id))}>Registrar resultados (EDGAR)</button>
+          onClick={() => accion(api.registrarResultados(id).then(textoDeRegistro))}>Registrar resultados (EDGAR)</button>
       </div>
       {msg && <p className="rounded bg-amber-50 p-2 text-xs text-amber-900">{msg}</p>}
       {(l.a_favor.length > 0 || l.en_contra.length > 0) && (
@@ -126,6 +174,7 @@ function LecturaDeEvento({
         </p>
       )}
       <p className="text-[10px] text-slate-400">{l.regla_clasificacion}</p>
+      <OtrosReales filas={l.reales_de_otro_trimestre ?? []} />
 
       {Object.keys(l.por_fuente).length === 0 && (
         <p className="text-xs text-slate-500">Sin expectativas válidas registradas para este evento todavía.</p>
@@ -159,6 +208,11 @@ function LecturaDeEvento({
             </tbody>
           </table>
           <OtroTrimestre nombre={nombre} filas={filas} />
+          {filas.some((c) => c.desdoblamiento) && (
+            <p className="mt-1 text-[11px] text-slate-500">
+              BPA esperado en la escala del publicado: la acción {filas.find((c) => c.desdoblamiento)?.desdoblamiento}.
+            </p>
+          )}
         </div>
       ))}
 
@@ -213,15 +267,23 @@ function Expectativas({ symbol }: { symbol: string }) {
     cal.refrescar()
   }
 
+  // Cuántas veces se ha pulsado «Preparar»: el evento abierto se vuelve a leer, también
+  // si ha fallado (el 409 llega después de mover la fecha).
+  const [vuelta, setVuelta] = useState(0)
   const preparar = () =>
-    api.prepararResultados(symbol).then(
-      (r) => {
-        setMsg(`Evento ${r.evento.periodo ?? ''} creado; ${r.captura.registradas.length} ${plural(r.captura.registradas.length, 'expectativa capturada', 'expectativas capturadas')}.${r.captura.sin_fuente.length ? ' Sin fuente: ' + r.captura.sin_fuente.join(' · ') : ''}`)
+    api
+      .prepararResultados(symbol)
+      .then((r) => {
         setAbierto(r.evento.id)
+        // Decía «creado» también cuando el evento ya existía.
+        return `Evento ${r.evento.periodo ?? ''} ${r.creado ? 'creado' : 'ya existente'}. ${textoDeCaptura(r.captura)}`
+      })
+      .catch(mensajeDeError)
+      .then((texto) => {
+        setMsg(texto)
+        setVuelta((n) => n + 1)
         recargar()
-      },
-      (e: unknown) => setMsg(mensajeDeError(e)),
-    )
+      })
 
   return (
     <div className="space-y-4">
@@ -257,7 +319,7 @@ function Expectativas({ symbol }: { symbol: string }) {
           </BloqueDatos>
         </div>
         {/* Fuera del bloque de la lista: recargarla no desmonta el evento abierto. */}
-        {abierto != null && <div className="mt-4"><Evento key={abierto} id={abierto} alCambiar={recargar} /></div>}
+        {abierto != null && <div className="mt-4"><Evento key={abierto} id={abierto} vuelta={vuelta} alCambiar={recargar} /></div>}
       </section>
 
       <section className="rounded-xl border border-slate-200 bg-white p-4">

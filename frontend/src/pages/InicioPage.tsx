@@ -12,18 +12,19 @@ import type {
   VigilanciaResponse,
 } from '../api/types'
 import { AvisoDeAccion, TONOS } from '../components/AvisoDeAccion'
-import { BloqueDatos, ErrorDeCarga } from '../components/EstadoDato'
+import { BloqueDatos, ErrorDeCarga, VolverAComprobar } from '../components/EstadoDato'
 import { ProgresoAnalisis } from '../components/ProgresoAnalisis'
 import { alcanceDeLaRegla, atencionDeCartera, decidida, deLaLista, porQueSoloSuStop, type AtencionDeCartera } from '../components/cartera/atencion'
 import { PreguntaIA } from '../components/ia/PreguntaIA'
 import { useListaDiaria, type ListaDiaria } from '../hooks/useListaDiaria'
+import { REVALIDAR_TESIS_MS, useHaceCuanto, useRefrescarAlVolver } from '../lib/alVolver'
 import { avisoDeLaFila, carteraRepasada, SIN_TESIS, tesisInvalidadas, type AvisoDePosicion, type TesisDeCartera } from '../lib/avisos'
 import { etiqueta, nombreDeSector } from '../lib/etiquetas'
 import { fmtDinero, fmtFecha, fmtNum, fmtPct, fmtPrecio, plural, signoLeido } from '../lib/formato'
 import { RUTAS, rutaCartera, rutaEmpresa, rutaExplorar } from '../lib/rutas'
 import { listaDeSimbolos } from '../lib/simbolos'
 import { useDato, type CargaConReintento } from '../lib/useDato'
-import { ChangeChip, Procedencia } from './DashboardPage'
+import { AvisoDeCotizaciones, ChangeChip, Procedencia } from './DashboardPage'
 import { MAX_ETFS } from './EtfsPage'
 import { NotaDeLaLista } from './MiCarteraPage'
 
@@ -222,7 +223,8 @@ export function atencionesDeInicio(
     if (!a.active) continue
     if (a.triggered === true) {
       lista.push({ tono: 'rojo', de: 'alerta', clave: `alerta-${a.id}`, titulo: `Saltó tu alerta de ${a.symbol}`, texto: a.motivo, to: rutaEmpresa(a.symbol) })
-    } else if (a.triggered === null) {
+    } else if (a.triggered === null && !a.triggered_at) {
+      // Una que ya saltó no vuelve a avisar, se pueda comprobar o no: no hay nada en el aire.
       lista.push({ tono: 'ambar', de: 'alerta', clave: `alerta-${a.id}`, titulo: `Tu alerta de ${a.symbol}: sin comprobar`, texto: a.motivo, to: rutaCartera() })
     }
   }
@@ -252,6 +254,13 @@ function Atenciones({
   alertas: CargaConReintento<{ alerts: PriceAlert[] }>
   tesis: CargaConReintento<VigilanciaResponse>
 }) {
+  // De la más antigua de las dos comprobaciones de precios: «nada urgente» lo es
+  // de ambas.
+  const hace = useHaceCuanto(
+    typeof cartera.recibidaEn === 'number' && typeof alertas.recibidaEn === 'number'
+      ? Math.min(cartera.recibidaEn, alertas.recibidaEn)
+      : cartera.recibidaEn,
+  )
   if (cartera.estado === 'cargando') {
     return (
       <p role="status" className="text-sm text-slate-400">
@@ -313,8 +322,14 @@ function Atenciones({
           Comprobando {pendientes.join(' y ')}…
         </p>
       )}
-      {a.repasada && a.avisos.some(deLaLista) && <NotaDeLaLista lista={a.lista} deLaLista />}
-      {todoMirado && lista.length === 0 && a.abiertas > 0 && <p className="text-sm text-slate-600">{nadaUrgente(a)}</p>}
+      {a.repasada && a.avisos.some(deLaLista) && <NotaDeLaLista lista={a.lista} deLaLista hace={hace} />}
+      {todoMirado && lista.length === 0 && a.abiertas > 0 && <p className="text-sm text-slate-600">{nadaUrgente(a, hace)}</p>}
+      {hace && a.abiertas > 0 && (
+        <div className="flex flex-wrap items-center gap-x-2 text-sm text-slate-600">
+          {lista.length > 0 && <span>Comprobado {hace}.</span>}
+          <VolverAComprobar ocupado={cartera.pidiendo || alertas.pidiendo} />
+        </div>
+      )}
     </div>
   )
 }
@@ -325,13 +340,20 @@ function Atenciones({
  *  regla. Lo decía de SHOP.TO (fuera de la lista), de una posición abierta
  *  después de calcularla, de las aún sin puntuar en una lista parcial y con la
  *  lista de hace 5 días como si fuera de hoy (revisión 15, cartera H2 y
- *  costuras H2). */
-export function nadaUrgente(a: Extract<AtencionDeCartera, { repasada: true }>): string {
+ *  costuras H2).
+ *
+ *  `hace`: «hace 3 h», cuándo se comprobó, o `null` si es de ahora. Con la página
+ *  abierta desde la apertura, a mediodía seguía en presente («todas tus posiciones
+ *  siguen por encima») con una ya perforada (revisión del 24 dic). */
+export function nadaUrgente(a: Extract<AtencionDeCartera, { repasada: true }>, hace: string | null = null): string {
   if (a.lista === null) {
-    return 'Ningún límite de pérdida perforado. Sin la lista del día guardada no se ha mirado si la regla manda vender o reducir alguna.'
+    return `${hace ? `Ningún límite de pérdida estaba perforado cuando se comprobó, ${hace}` : 'Ningún límite de pérdida perforado'}. Sin la lista del día guardada no se ha mirado si la regla manda vender o reducir alguna.`
   }
   const { decididas, soloSuStop, vieja } = alcanceDeLaRegla(a)
   const deCuando = vieja ? ` (según ${vieja}: Explorar la recalcula)` : ''
+  if (soloSuStop === null && hace) {
+    return `Nada urgente cuando se comprobó, ${hace}: todas tus posiciones estaban por encima de su límite de pérdida y la regla no mandaba vender ni reducir ninguna${deCuando}.`
+  }
   if (soloSuStop === null) {
     return `Nada urgente: todas tus posiciones siguen por encima de su límite de pérdida y la regla no manda vender ni reducir ninguna${deCuando}.`
   }
@@ -341,7 +363,10 @@ export function nadaUrgente(a: Extract<AtencionDeCartera, { repasada: true }>): 
       : decididas === 1
         ? ` La regla no manda vender ni reducir la única que decide la lista${deCuando}.`
         : ` La regla no manda vender ni reducir ninguna de las ${fmtNum(decididas, 0)} que decide la lista${deCuando}.`
-  return `Ningún límite de pérdida perforado: todas tus posiciones siguen por encima.${regla} ${soloSuStop}`
+  const limites = hace
+    ? `Ningún límite de pérdida estaba perforado cuando se comprobó, ${hace}.`
+    : 'Ningún límite de pérdida perforado: todas tus posiciones siguen por encima.'
+  return `${limites}${regla} ${soloSuStop}`
 }
 
 const simbolosDe = (filas: { symbol: string }[]) => [...new Set(filas.map((f) => f.symbol))]
@@ -366,7 +391,7 @@ export function valorDeLaCartera(c: Portfolio): string {
     if (sinConvertir.length === 0) return ' · valor desconocido: ninguna tiene precio de hoy'
     return ` · valor desconocido: ${fuera.join(' ni ')}`
   }
-  const viejos = c.summary.precios_viejos ?? []
+  const viejos = [...(c.summary.precios_viejos ?? []), ...(c.summary.ya_no_cotizan ?? [])]
   return (
     ` · valor ${fmtDinero(total, base)}` +
     (fuera.length > 0 ? `, sin contar ${fuera.join(' ni ')}` : '') +
@@ -379,6 +404,7 @@ export function valorDeLaCartera(c: Portfolio): string {
  *  pintaba KO dos veces, «Por debajo de su límite» y «En orden» a la vez
  *  (revisión 14). */
 function TuCartera({ cartera, tesis = SIN_TESIS }: { cartera: CargaConReintento<Portfolio>; tesis?: TesisDeCartera }) {
+  const hace = useHaceCuanto(cartera.recibidaEn)
   return (
     <BloqueDatos carga={cartera} que="tu cartera">
       {(c) => {
@@ -407,6 +433,12 @@ function TuCartera({ cartera, tesis = SIN_TESIS }: { cartera: CargaConReintento<
             <p className="text-sm text-slate-600">
               {a.abiertas} {plural(a.abiertas, 'posición abierta', 'posiciones abiertas')}
               {valorDeLaCartera(c)}
+              {hace && (
+                <>
+                  {' · '}
+                  <span className="whitespace-nowrap">comprobado {hace}</span>
+                </>
+              )}
             </p>
             <ul className="space-y-1.5">
               {a.repasada
@@ -494,6 +526,7 @@ function Mercado({ indices, sectores }: { indices: CargaConReintento<IndexEntry[
                   El VIX es el «índice del miedo»: mide cuánto esperan que se mueva la bolsa; cuanto más alto, más nervios.
                 </p>
               )}
+              <AvisoDeCotizaciones lista={elegidos} />
               <Procedencia quotes={elegidos.map((i) => i.quote)} className="text-[11px] text-slate-400" />
             </>
           )
@@ -516,6 +549,8 @@ function Mercado({ indices, sectores }: { indices: CargaConReintento<IndexEntry[
             <div className="space-y-1">
               {linea(mejor, e.sube)}
               {linea(peor, e.baja)}
+              <AvisoDeCotizaciones lista={[e.sube, e.baja]} />
+              <Procedencia quotes={[e.sube.quote, e.baja.quote]} className="text-[11px] text-slate-400" />
             </div>
           )
         }}
@@ -738,17 +773,16 @@ function Ideas({
 
 /** Los resultados de tu cartera en el calendario de dos semanas.
  *
- *  El backend sirve los 120 eventos más próximos y `total` dice cuántos había:
- *  en temporada de resultados, con 900, «ninguna empresa de tu cartera
- *  presenta» era una afirmación sobre lo que no se había mirado. Mientras la
- *  cartera carga, se dice que carga: decía «Sin tu cartera no se puede saber…»
- *  con «Comprobando tu cartera…» justo encima (revisión 14). */
-function ProximosDias({ cartera, calendario }: { cartera: CargaConReintento<Portfolio>; calendario: CargaConReintento<CalendarioMercado> }) {
+ *  Cuáles son tuyos lo dice el backend (`tuyos`), que mira el calendario entero:
+ *  aquí se comparaba el texto exacto con los 120 eventos servidos, y con BRK-B en
+ *  cartera y BRK.B en el calendario decía «ninguna empresa de tu cartera presenta
+ *  cuentas» (revisión del 24 dic). */
+function ProximosDias({ calendario }: { calendario: CargaConReintento<CalendarioMercado> }) {
   return (
     <div className="space-y-2 text-sm text-slate-700">
       <BloqueDatos carga={calendario} que="el calendario de resultados">
         {(c) => {
-          if (c.error != null || c.events == null) {
+          if (c.error != null || c.events == null || c.tuyos == null) {
             // «No respondió» era falso sin clave de Finnhub: no se le preguntó a nadie.
             return (
               <>
@@ -757,39 +791,29 @@ function ProximosDias({ cartera, calendario }: { cartera: CargaConReintento<Port
               </>
             )
           }
-          if (cartera.estado === 'cargando') return <p className="text-slate-400">Comprobando cuáles son de tu cartera…</p>
-          if (cartera.estado === 'error') {
-            return <p className="text-slate-500">Sin tu cartera no se puede saber cuáles de estos resultados son tuyos.</p>
-          }
-          const mias = new Set(cartera.datos.positions.map((p) => p.symbol))
-          const tuyos = c.events.filter((e) => mias.has(e.symbol))
-          const recortado = c.total != null && c.total > c.events.length
-          const deCuantos = recortado
-            ? `el calendario solo trae los ${fmtNum(c.events.length, 0)} más próximos de ${fmtNum(c.total, 0)}`
-            : ''
-          if (tuyos.length === 0) {
-            return recortado ? (
-              <p>
-                <b className="text-slate-900">Resultados:</b> {deCuantos}; entre ellos no hay ninguno de tu cartera, pero no
-                se puede asegurar para las próximas dos semanas.
-              </p>
-            ) : (
-              <p>
-                <b className="text-slate-900">Resultados:</b> ninguna empresa de tu cartera presenta cuentas en el calendario
-                de las próximas dos semanas.
-              </p>
-            )
-          }
+          const sinCubrir = c.sin_cubrir ?? []
           return (
             <>
-              <ul className="space-y-1">
-                {tuyos.map((e) => (
-                  <li key={`${e.symbol}-${e.date}`}>
-                    <b className="text-slate-900">{e.symbol}</b> presenta resultados el {fmtFecha(e.date)}.
-                  </li>
-                ))}
-              </ul>
-              {recortado && <p className="text-xs text-slate-500">Puede haber más: {deCuantos}.</p>}
+              {c.tuyos.length === 0 ? (
+                <p>
+                  <b className="text-slate-900">Resultados:</b> ninguna empresa de tu cartera presenta cuentas en el calendario
+                  de las próximas dos semanas.
+                </p>
+              ) : (
+                <ul className="space-y-1">
+                  {c.tuyos.map((e) => (
+                    <li key={`${e.symbol}-${e.date ?? 'sin-fecha'}`}>
+                      <b className="text-slate-900">{e.symbol}</b> presenta resultados el {fmtFecha(e.date)}.
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {sinCubrir.length > 0 && (
+                <p className="text-xs text-slate-500">
+                  De {sinCubrir.join(', ')} no se sabe: el calendario es de EE. UU. y no {plural(sinCubrir.length, 'la', 'las')}{' '}
+                  trae.
+                </p>
+              )}
             </>
           )
         }}
@@ -813,6 +837,7 @@ export function InicioPage() {
   const sectores = useDato(() => api.marketSectors().then((d) => d.sectors), 'inicio-sectores')
   const calendario = useDato(() => api.calendar(), 'inicio-calendario')
   const lista = useListaDiaria(MERCADO)
+  useRefrescarAlVolver([{ carga: cartera }, { carga: alertas }, { carga: tesis, tras: REVALIDAR_TESIS_MS }])
 
   // El estado de cada posición sale del repaso de `/api/portfolio`, el de
   // Explorar con la lista GUARDADA (una fuente para las tres pantallas; ver
@@ -869,7 +894,7 @@ export function InicioPage() {
         {/* Lo que la IA dice va aparte y etiquetado; solo usa lo ya calculado. */}
         <PreguntaIA mercado={MERCADO} />
         <Tarjeta titulo="Próximos días" id="proximos-t">
-          <ProximosDias cartera={cartera} calendario={calendario} />
+          <ProximosDias calendario={calendario} />
         </Tarjeta>
       </div>
 

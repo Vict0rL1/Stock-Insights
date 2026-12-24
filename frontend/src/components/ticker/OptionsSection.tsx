@@ -43,7 +43,7 @@ function NoDisponible({ nota }: { nota?: string }) {
   return <p className="text-sm text-slate-500">{nota ?? 'No hay datos suficientes.'}</p>
 }
 
-function Prima({ p }: { p: PrimaDeRiesgo }) {
+function Prima({ p, notaIv }: { p: PrimaDeRiesgo; notaIv?: string }) {
   if (!p.disponible) return <NoDisponible nota={p.nota} />
   // Sin prima, «—» y en neutro: `p.prima ?? 0` pintaba «0,0 %» en azul, una
   // prima medida de cero que nadie midió (ítem 2.1).
@@ -53,7 +53,9 @@ function Prima({ p }: { p: PrimaDeRiesgo }) {
       <div className="flex flex-wrap items-baseline gap-x-8 gap-y-3">
         <div>
           <div className="text-[10px] uppercase tracking-wide text-slate-400">
-            Implícita 30 d
+            {/* Los días que de verdad mide: sin vencimientos a ambos lados de 30, la IV
+                es la de otro plazo, y se rotulaba «30 d» una de 15 (revisión del 24 dic). */}
+            Implícita{p.dias != null ? ` ${p.dias} d` : ''}
           </div>
           <div className="text-2xl font-semibold tabular-nums text-slate-800">
             {pct(p.iv)}
@@ -89,6 +91,7 @@ function Prima({ p }: { p: PrimaDeRiesgo }) {
           </div>
         )}
       </div>
+      {p.dias !== 30 && <Nota>{notaIv}</Nota>}
       <Nota>{p.nota}</Nota>
       {/* El sesgo va SIEMPRE, tenga o no percentil: es la letra pequeña de la
           resta misma, no un aviso de cobertura. */}
@@ -126,7 +129,10 @@ function Skew({ s }: { s: SkewSignal }) {
           </div>
         </div>
       </div>
-      <Nota>{s.nota}</Nota>
+      <Nota>
+        {s.dias != null && `Vencimiento a ${s.dias} ${s.dias === 1 ? 'día' : 'días'}. `}
+        {s.nota}
+      </Nota>
     </>
   )
 }
@@ -309,7 +315,8 @@ function Actividad({ a }: { a: ActividadOpciones }) {
         {a.variacion_oi?.disponible && (
           <div>
             <div className="text-[10px] uppercase tracking-wide text-slate-400">
-              OI desde ayer
+              {/* La lectura anterior puede ser de hace semanas: «desde ayer» lo suponía. */}
+              OI desde {a.variacion_oi.desde ? `el ${fmtFecha(a.variacion_oi.desde)}` : 'la lectura anterior'}
             </div>
             <div
               className={`text-xl font-semibold tabular-nums ${
@@ -336,9 +343,10 @@ function Actividad({ a }: { a: ActividadOpciones }) {
           </thead>
           <tbody className="divide-y divide-slate-100">
             {a.posiciones_nuevas.map((p) => (
-              <tr key={`${p.tipo}-${p.strike}`}>
+              <tr key={`${p.tipo}-${p.strike}-${p.vencimiento}`}>
                 <td className="py-1 text-slate-700">
-                  {p.tipo === 'call' ? 'Call' : 'Put'} {fmtNum(p.strike, 2, { ceros: false })}
+                  {p.tipo === 'call' ? 'Call' : 'Put'} {fmtNum(p.strike, 2, { ceros: false })} ·{' '}
+                  {fmtFecha(p.vencimiento)}
                 </td>
                 <td className="py-1 text-right tabular-nums text-slate-700">
                   {fmtNum(p.volumen, 0)}
@@ -377,9 +385,16 @@ export function OptionsSection({ symbol }: { symbol: string }) {
 }
 
 function Opciones({ datos }: { datos: SeñalesDeOpciones }) {
+  const fallidos = datos.vencimientos_fallidos?.length ?? 0
+  const copia = datos.aviso_copia ? (
+    <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+      {datos.aviso_copia}
+    </p>
+  ) : null
   if (!datos.disponible) {
     return (
       <div className="space-y-3">
+        {copia}
         <p className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
           {datos.nota}
         </p>
@@ -390,6 +405,8 @@ function Opciones({ datos }: { datos: SeñalesDeOpciones }) {
 
   return (
     <div className="space-y-4">
+      {copia}
+
       {/* La regla de la casa, arriba del todo y no en letra pequeña: esto va al
           lado del fundamental, no dentro de él. */}
       <p className="rounded-xl border border-sky-200 bg-sky-50 p-3 text-xs leading-relaxed text-sky-900">
@@ -407,7 +424,7 @@ function Opciones({ datos }: { datos: SeñalesDeOpciones }) {
           titulo="Prima de riesgo"
           pregunta="¿Se está pagando más por cubrirse de lo que la acción se mueve de verdad?"
         >
-          <Prima p={datos.prima_de_riesgo} />
+          <Prima p={datos.prima_de_riesgo} notaIv={datos.iv_30d?.nota} />
         </Bloque>
       )}
 
@@ -447,7 +464,8 @@ function Opciones({ datos }: { datos: SeñalesDeOpciones }) {
         {datos.calidad && <Nota>{datos.calidad.nota}</Nota>}
         <Nota>
           {datos.vencimientos_leidos?.length} de {datos.vencimientos_totales} vencimientos
-          leídos{datos.fuente ? ` · fuente: ${etiqueta(datos.fuente)}` : ''}
+          leídos{fallidos > 0 ? ` (${fallidos} ${fallidos === 1 ? 'falló' : 'fallaron'})` : ''}
+          {datos.fuente ? ` · fuente: ${etiqueta(datos.fuente)}` : ''}
           {/* La copia de caché dice de cuándo es (`as_of` es la hora de la descarga):
               «(de caché)» a secas hacía pasar por fresca una cadena de hace una hora. */}
           {datos.cacheado ? ` (de caché, ${fmtAntiguedad(datos.as_of)})` : ''}

@@ -14,7 +14,7 @@ proveedores cambiaron algo. Para eso está `--grabar` con tus claves.
 from __future__ import annotations
 
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 
 TICKER, CIK = "SIMU", 1234567
 ANOS = (2022, 2023, 2024, 2025)
@@ -93,7 +93,11 @@ def red(hoy: date):
                 return Respuesta(401, {"error": "Invalid API key"})
             if url.endswith("/quote"):
                 return Respuesta(200, {"c": 182.4, "d": 1.2, "dp": 0.66, "h": 183.0, "l": 180.9, "o": 181.0,
-                                       "pc": 181.2, "t": 1790000000})
+                                       "pc": 181.2,
+                                       # El cierre de ayer: con una hora fija, el precio envejecía hasta
+                                       # ser el de un valor que ya no cotiza.
+                                       "t": int(datetime.combine(hoy - timedelta(days=1), time(20), timezone.utc)
+                                                .timestamp())})
             if url.endswith("/stock/profile2"):
                 return Respuesta(200, {"name": "Simulada Corp", "ticker": TICKER, "currency": "USD", "country": "US",
                                        "finnhubIndustry": "Technology", "marketCapitalization": 182400})

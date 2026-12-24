@@ -47,6 +47,24 @@ describe('la frase de «Qué dice la app»', () => {
     expect(frase('vigilar_por_precio_viejo')).toMatch(/el precio es antiguo .* La app sugerirá comprar cuando vuelva a haber un precio actual\.$/)
   })
 
+  it('de algo que ya no cotiza ni promete una compra ni culpa a las fuentes (KVUE, 24 dic)', () => {
+    const desde = '2026-10-30T20:00:00+00:00'
+    const viejo = caso('vigilar_por_precio_viejo')
+    expect(fraseDeLaApp({ ...viejo, cambiaria: [], ya_no_cotiza_desde: desde })).toBe(
+      'La han comprado, la han excluido de la bolsa o está suspendida: no ha vuelto a cotizar desde el 30 oct 2026. Hoy no se puede comprar.',
+    )
+    const mia = fraseDeLaApp({ ...caso('mantener_con_precio_viejo'), cambiaria: [], ya_no_cotiza_desde: desde })
+    expect(mia).toContain('Ojo: no ha vuelto a cotizar desde el 30 oct 2026; mira en tu broker qué ha sido de tus acciones.')
+    expect(mia).not.toContain('fuentes')
+  })
+
+  it('sin calendario de resultados, la compra lo advierte; lo demás no', () => {
+    const aviso = 'Ojo: no se pudo consultar el calendario de resultados'
+    expect(fraseDeLaApp({ ...caso('comprar'), sin_calendario: true })).toContain(aviso)
+    expect(fraseDeLaApp({ ...caso('ninguna'), sin_calendario: true })).not.toContain(aviso)
+    expect(frase('comprar')).not.toContain('calendario')
+  })
+
   it('evitar y no hacer nada dicen por qué y qué lo cambiaría', () => {
     expect(frase('evitar')).toBe(
       'Queda claramente por detrás de las empresas de su sector, así que la app sugiere no comprarla. ' +
@@ -82,6 +100,13 @@ describe('la frase de «Qué dice la app»', () => {
     // La auditoría del 19 oct: con dos decimales fijos el stop de 0,004 era «0,00».
     expect(frase('vender_por_stop')).toBe(`El precio ha caído hasta tu stop (0,004${NBSP}USD): la app sugiere vender.`)
     expect(frase('vender_por_puntuacion_y_stop')).toMatch(/la app sugiere vender\. Además, el precio está en o por debajo de tu stop \(70,00\u00a0USD\)\.$/)
+  })
+
+  it('sin puntuación pero ya sin cotizar: dice esto, que lo otro no va a llegar (Kenvue, 24 dic)', () => {
+    const d = { ...caso('sin_datos'), owned: false, ya_no_cotiza_desde: '2026-10-30T20:00:00+00:00' } as Decision
+    const texto = fraseDeLaApp(d, { moneda: 'USD' })
+    expect(texto).toContain('no ha vuelto a cotizar desde el 30 oct 2026. Hoy no se puede comprar.')
+    expect(texto).not.toContain('puntuación')
   })
 
   it('sin datos dice cuáles faltan, con la concordancia que toca', () => {

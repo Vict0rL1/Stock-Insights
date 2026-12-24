@@ -25,7 +25,7 @@ búsqueda. Se aprovecha.
 
 from __future__ import annotations
 
-from app.analysis.valuation import dcf, redondear
+from app.analysis.valuation import dcf
 from app.formato import fmt_num, fmt_pct
 
 # Rango de búsqueda del crecimiento implícito. Se acota por arriba: si hace
@@ -40,6 +40,15 @@ ITERACIONES = 60
 # estable hasta una con riesgo alto; fuera de ahí el ejercicio deja de tener
 # sentido para una cotizada grande.
 DESCUENTOS_CURVA = (0.07, 0.08, 0.09, 0.10, 0.11, 0.12)
+
+
+# Lo que se lee de un descuento sin solución. Viaja en el punto (`texto`) para que la
+# pantalla lo escriba sin su propia copia del límite: «fuera de rango» a secas no
+# decía si el precio pide más del 60 % o descuenta una caída de más del 50 %.
+_FUERA = {
+    "arriba": f"más del {fmt_pct(CRECIMIENTO_MAX, 0)}",
+    "abajo": f"una caída de más del {fmt_pct(abs(CRECIMIENTO_MIN), 0)}",
+}
 
 
 def _valor_equity(
@@ -157,6 +166,8 @@ def curva_de_crecimiento_implicito(
                     else None
                 ),
                 "motivo": resultado.get("motivo") if not resultado.get("disponible") else None,
+                # Solo si se sale de la búsqueda (`_FUERA`).
+                **({"texto": _FUERA[resultado["fuera_de_rango"]]} if resultado.get("fuera_de_rango") else {}),
             }
         )
 
@@ -175,19 +186,70 @@ def curva_de_crecimiento_implicito(
 
     bajo = min(p["crecimiento_implicito"] for p in medibles)
     alto = max(p["crecimiento_implicito"] for p in medibles)
+    fuera = _sin_solucion(puntos)
     return {
         "disponible": True,
         "puntos": puntos,
         "rango": {"bajo": round(bajo, 4), "alto": round(alto, 4)},
         "nota": (
-            f"Según la tasa de descuento que uses ({fmt_pct(descuentos[0], 0)}–"
-            f"{fmt_pct(descuentos[-1], 0)}), el precio de hoy descuenta un "
-            f"crecimiento del FCF de entre {fmt_pct(bajo)} y {fmt_pct(alto)} "
-            f"anual durante {years} años. No es un dato de la empresa: es lo que "
+            (
+                f"Con una tasa de descuento del {_tasas(medibles)}, el precio de hoy descuenta un "
+                f"crecimiento del FCF {_de_cuanto(medibles)} anual durante {years} años; {fuera}."
+                if fuera
+                else f"Según la tasa de descuento que uses ({fmt_pct(descuentos[0], 0)}–"
+                f"{fmt_pct(descuentos[-1], 0)}), el precio de hoy descuenta un "
+                f"crecimiento del FCF de entre {fmt_pct(bajo)} y {fmt_pct(alto)} "
+                f"anual durante {years} años."
+            )
+            + " No es un dato de la empresa: es lo que "
             "implica el precio DADA tu tasa de descuento, y por eso viaja como "
             "rango y no como cifra."
         ),
     }
+
+
+def _tasas(puntos: list[dict]) -> str:
+    """«7 %–9 %», o «7 %» si solo hay una."""
+    primera, ultima = fmt_pct(puntos[0]["discount_rate"], 0), fmt_pct(puntos[-1]["discount_rate"], 0)
+    return primera if len(puntos) == 1 else f"{primera}–{ultima}"
+
+
+def _de_cuanto(medibles: list[dict]) -> str:
+    valores = [p["crecimiento_implicito"] for p in medibles]
+    if len(valores) == 1:
+        # Con un solo descuento medible salía «de entre 54,5 % y 54,5 %».
+        return f"del {fmt_pct(valores[0])}"
+    return f"de entre {fmt_pct(min(valores))} y {fmt_pct(max(valores))}"
+
+
+def _sin_solucion(puntos: list[dict]) -> str:
+    """Qué pide el precio en los descuentos que se salen de la búsqueda, o "".
+
+    El rango sale solo de los que tienen solución: a 120 veces el FCF decía «46 %–58 %
+    según la tasa que uses» cuando al 10, 11 y 12 % ni el 60 % basta, justo en la
+    acción que más exige (revisión del 24 dic)."""
+    return " y ".join(f"al {_tasas(lote)}, {lote[0]['texto']}" for lote in _fuera_por_lado(puntos) if lote)
+
+
+def _fuera_por_lado(puntos: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Los descuentos que se salen de la búsqueda: (por abajo, por arriba)."""
+    fuera = [p for p in puntos if p.get("texto")]
+    return ([p for p in fuera if p["texto"] == _FUERA["abajo"]],
+            [p for p in fuera if p["texto"] == _FUERA["arriba"]])
+
+
+def _tramo(curva: dict) -> str:
+    """El rango implícito en una frase: «46 %–58 %», o «46 % o más» si a algún
+    descuento el precio pide más de lo que la búsqueda alcanza."""
+    bajo, alto = fmt_pct(curva["rango"]["bajo"], 0), fmt_pct(curva["rango"]["alto"], 0)
+    abajo, arriba = _fuera_por_lado(curva["puntos"])
+    if arriba and abajo:
+        return f"de menos del {fmt_pct(CRECIMIENTO_MIN, 0)} a más del {fmt_pct(CRECIMIENTO_MAX, 0)}"
+    if arriba:
+        return f"{bajo} o más"
+    if abajo:
+        return f"{alto} o menos"
+    return f"{bajo}–{alto}"
 
 
 def juzgar_contra_el_pasado(curva: dict, historico: dict) -> dict:
@@ -228,21 +290,36 @@ def juzgar_contra_el_pasado(curva: dict, historico: dict) -> dict:
     mejor = max(referencias.values())
     bajo, alto = curva["rango"]["bajo"], curva["rango"]["alto"]
     medibles = [p for p in curva["puntos"] if p["crecimiento_implicito"] is not None]
+    abajo, arriba = _fuera_por_lado(curva["puntos"])
+    tramo = _tramo(curva)
 
-    if bajo > mejor:
+    # «En todo el rango» solo si no hay un descuento sin solución por el otro lado: con
+    # el histórico en el 62 % y el precio a 120 veces el FCF, tranquilizaba («por debajo
+    # del histórico») cuando al 10-12 % pide más del 60 % (revisión del 24 dic).
+    if (alto < mejor and arriba and mejor > CRECIMIENTO_MAX) or (bajo > mejor and abajo and mejor < CRECIMIENTO_MIN):
+        # El histórico está más allá de lo que mide la búsqueda: en esos descuentos no
+        # se sabe de qué lado cae, y se dice.
+        lado = "por debajo" if alto < mejor else "por encima"
+        lectura = (
+            f"Con una tasa de descuento del {_tasas(medibles)}, el precio descuenta un crecimiento {lado} "
+            f"del histórico ({fmt_pct(mejor, 0)}); {_sin_solucion(curva['puntos'])}, que es hasta donde mide este "
+            "cálculo: ahí no se puede decir si pide más o menos de lo que la empresa ya ha hecho."
+        )
+        cruce = None
+    elif bajo > mejor and not abajo:
         # Afirmación fuerte y segura: vale para TODA la curva, no para un punto.
         lectura = (
             f"En todo el rango de descuentos considerado, el precio exige crecer "
-            f"más ({fmt_pct(bajo, 0)}–{fmt_pct(alto, 0)}) de lo que la empresa ha "
+            f"más ({tramo}) de lo que la empresa ha "
             f"logrado nunca ({fmt_pct(mejor, 0)}). No depende de qué WACC elijas: "
             "para que el precio sea correcto tiene que pasar algo que no ha pasado "
             "antes. Ese algo es la tesis, y conviene poder nombrarlo."
         )
         cruce = None
-    elif alto < mejor:
+    elif alto < mejor and not arriba:
         lectura = (
             f"En todo el rango de descuentos, el precio descuenta un crecimiento "
-            f"({fmt_pct(bajo, 0)}–{fmt_pct(alto, 0)}) por debajo del histórico "
+            f"({tramo}) por debajo del histórico "
             f"({fmt_pct(mejor, 0)}). O el mercado espera un deterioro, o el flujo "
             "de caja del último ejercicio no representa al negocio."
         )
@@ -250,13 +327,16 @@ def juzgar_contra_el_pasado(curva: dict, historico: dict) -> dict:
     else:
         # El histórico cae DENTRO del rango: entonces lo que decide es el WACC, y
         # el dato útil es exactamente dónde está la frontera.
+        # Un descuento sin solución por arriba pide más que el histórico: la frontera
+        # puede estar en él.
         cruce = next(
-            (p["discount_rate"] for p in medibles if p["crecimiento_implicito"] >= mejor),
+            (p["discount_rate"] for p in curva["puntos"]
+             if p in arriba or (p["crecimiento_implicito"] is not None and p["crecimiento_implicito"] >= mejor)),
             None,
         )
         lectura = (
             f"El crecimiento histórico ({fmt_pct(mejor, 0)}) cae DENTRO de lo que "
-            f"descuenta el precio ({fmt_pct(bajo, 0)}–{fmt_pct(alto, 0)}), así que "
+            f"descuenta el precio ({tramo}), así que "
             "aquí no decide la empresa: decide tu tasa de descuento."
             + (
                 f" Por debajo de un WACC del {fmt_pct(cruce, 0)} el precio pide "
@@ -345,10 +425,14 @@ def resumen(curva: dict, margen: dict, contraste: dict) -> str:
     partes = []
     if curva.get("disponible"):
         r = curva["rango"]
+        medibles = [p for p in curva["puntos"] if p["crecimiento_implicito"] is not None]
+        cuanto = (f"de {fmt_pct(r['bajo'], 0)}–{fmt_pct(r['alto'], 0)}" if len(medibles) > 1
+                  else f"del {fmt_pct(r['bajo'], 0)}")
+        fuera = _sin_solucion(curva["puntos"])
         partes.append(
-            f"Al precio de hoy, el mercado descuenta un crecimiento del FCF de "
-            f"{fmt_pct(r['bajo'], 0)}–{fmt_pct(r['alto'], 0)} anual según la tasa "
-            "de descuento que uses."
+            f"Al precio de hoy, el mercado descuenta un crecimiento del FCF {cuanto} anual "
+            + (f"con una tasa de descuento del {_tasas(medibles)}; {fuera}." if fuera
+               else "según la tasa de descuento que uses.")
         )
     if contraste.get("disponible"):
         partes.append(contraste["nota"])

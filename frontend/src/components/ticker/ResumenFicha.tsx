@@ -118,6 +118,11 @@ export function CifrasClaveExplicadas({ analisis, alVerMas }: { analisis: Analis
           </div>
         ))}
       </div>
+      {/* Por qué el PER no sale del BPA del filing tal cual, o que no se pudo comprobar: se
+          servía y la ficha no lo pintaba (revisión de las costuras, 24 dic). */}
+      {analisis.fundamentales.nota_escala && (
+        <p className="mt-3 text-[11px] leading-snug text-slate-500">{analisis.fundamentales.nota_escala}</p>
+      )}
       <p className="mt-3 text-[11px] leading-snug text-slate-400">
         Calculadas por la app con las cuentas presentadas ante la SEC (EDGAR) y la cotización; ninguna la escribe la IA.
         Análisis del {fmtFecha(analisis.analizado_en, { hora: true })}.

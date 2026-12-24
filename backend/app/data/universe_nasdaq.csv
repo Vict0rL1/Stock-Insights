@@ -2,7 +2,6 @@ symbol,name,sector
 AAPL,Apple Inc.,Information Technology
 ABNB,"Airbnb, Inc. Class A",Communication Services
 ACGL,Arch Capital Group Ltd.,Financials
-ACGLP,Arch Capital Group Ltd.,Financials
 ADBE,Adobe Inc.,Information Technology
 ADI,"Analog Devices, Inc.",Information Technology
 ADP,"Automatic Data Processing, Inc.",Industrials
@@ -11,10 +10,6 @@ AEIS,"Advanced Energy Industries, Inc.",Industrials
 AEP,"American Electric Power Company, Inc.",Utilities
 AFRM,"Affirm Holdings, Inc.",Information Technology
 AGNC,AGNC Investment Corp.,Real Estate
-AGNCM,AGNC Investment Corp.,Real Estate
-AGNCN,AGNC Investment Corp.,Real Estate
-AGNCO,AGNC Investment Corp.,Real Estate
-AGNCP,AGNC Investment Corp.,Real Estate
 AKAM,"Akamai Technologies, Inc.",Information Technology
 ALAB,Astera Labs Inc. Common Stock,Information Technology
 ALGN,"Align Technology, Inc.",Health Care
@@ -29,7 +24,6 @@ APP,AppLovin Corp. Class A,Information Technology
 ARCC,Ares Capital Corporation,Financials
 ARGX,argenx SE,Health Care
 ARM,Arm Holdings plc American Depositary Shares,Information Technology
-ARVLW,Arrival,Consumer Discretionary
 ARXS,Arxis Inc. Class A Common Stock,Industrials
 ASML,ASML Holding N.V.,Information Technology
 ASND,Ascendis Pharma A/S,Health Care
@@ -46,19 +40,14 @@ BKNG,Booking Holdings Inc.,Consumer Discretionary
 BLDR,"Builders FirstSource, Inc.",Industrials
 BMRN,BioMarin Pharmaceutical Inc.,Health Care
 BNTX,BioNTech SE,Health Care
-BPYPN,Brookfield Property Partners L.P.,Real Estate
-BPYPO,Brookfield Property Partners L.P.,Real Estate
-BPYPP,Brookfield Property Partners L.P.,Real Estate
 BSP,Bending Spoons S.p.A. Ordinary Shares,Communication Services
 BSY,"Bentley Systems, Incorporated Class B",Information Technology
-BTSGU,BrightSpring Health Services Inc. Tangible Equity Unit,Health Care
 CASY,"Casey's General Stores, Inc.",Consumer Staples
 CBRS,Cerebras Systems Inc. Class A Common Stock,Information Technology
 CDNS,"Cadence Design Systems, Inc.",Information Technology
 CDW,CDW Corporation,Information Technology
 CEG,Constellation Energy Corporation Common Stock,Utilities
 CELH,"Celsius Holdings, Inc.",Consumer Staples
-CERN,Cerner Corporation,Health Care
 CG,The Carlyle Group Inc.,Financials
 CHKP,Check Point Software Technologies Ltd.,Information Technology
 CHRW,"C.H. Robinson Worldwide, Inc.",Industrials
@@ -80,8 +69,6 @@ CSX,CSX Corporation,Industrials
 CTAS,Cintas Corporation,Industrials
 CTSH,Cognizant Technology Solutions Corporation Class A,Information Technology
 DDOG,"Datadog, Inc. Class A",Information Technology
-DISCB,"Discovery, Inc.",Communication Services
-DISCK,"Discovery, Inc.",Communication Services
 DKNG,DraftKings Inc.,Consumer Discretionary
 DLTR,"Dollar Tree, Inc.",Consumer Staples
 DRS,Leonardo DRS Inc. Common Stock,Industrials
@@ -95,7 +82,6 @@ EQIX,"Equinix, Inc.",Real Estate
 ERIC,Telefonaktiebolaget LM Ericsson (publ),Information Technology
 ERIE,Erie Indemnity Company,Financials
 ESLT,Elbit Systems Ltd,Industrials
-ETHA,iShares Ethereum Trust ETF,Financials
 EWBC,"East West Bancorp, Inc.",Financials
 EXC,Exelon Corporation,Utilities
 EXE,Expand Energy Corporation Common Stock,Energy
@@ -106,12 +92,9 @@ FANG,"Diamondback Energy, Inc.",Energy
 FAST,Fastenal Company,Industrials
 FCNCA,"First Citizens BancShares, Inc.",Financials
 FER,Ferrovial SE Ordinary Shares,Information Technology
-FFIV,"F5, Inc.",Financials
-FISV,Fiserv Inc. Common Stock,Real Estate
+FFIV,"F5, Inc.",Information Technology
+FISV,Fiserv Inc. Common Stock,Financials
 FITB,Fifth Third Bancorp,Financials
-FITBI,Fifth Third Bancorp,Financials
-FITBO,Fifth Third Bancorp,Financials
-FITBP,Fifth Third Bancorp,Financials
 FIVE,"Five Below, Inc.",Consumer Discretionary
 FLEX,Flex Ltd.,Information Technology
 FOX,Fox Corporation Class A,Communication Services
@@ -133,13 +116,10 @@ GRAB,Grab Holdings Limited Class A Ordinary Shares,Industrials
 GRMN,Garmin Ltd.,Information Technology
 HAS,"Hasbro, Inc.",Consumer Discretionary
 HBAN,Huntington Bancshares Incorporated,Financials
-HBANP,Huntington Bancshares Incorporated,Financials
 HONA,Honeywell Aerospace Inc. Common Stock,Industrials
-HONAV,Honeywell Aerospace Inc. Common Stock When Issued,Industrials
 HOOD,Robinhood Markets Inc. Class A Common Stock,Financials
 HST,"Host Hotels & Resorts, Inc.",Real Estate
 HTHT,H World Group Limited,Consumer Discretionary
-HZNP,Horizon Therapeutics Public Limited Company,Health Care
 IBKR,"Interactive Brokers Group, Inc. Class A",Financials
 IBRX,ImmunityBio Inc,Health Care
 IDXX,"IDEXX Laboratories, Inc.",Health Care
@@ -192,7 +172,6 @@ NBIX,"Neurocrine Biosciences, Inc.",Health Care
 NDAQ,"Nasdaq, Inc.",Financials
 NDSN,Nordson Corporation,Industrials
 NFLX,"Netflix, Inc.",Communication Services
-NLOK,NortonLifeLock Inc.,Information Technology
 NTAP,"NetApp, Inc.",Information Technology
 NTES,Netease Inc,Communication Services
 NTNX,"Nutanix, Inc. Class A",Information Technology
@@ -211,7 +190,7 @@ ONC,BeOne Medicines AG,Health Care
 ORLY,"O'Reilly Automotive, Inc.",Consumer Discretionary
 PAA,"Plains All American Pipeline, L.P.",Energy
 PAAS,PAN AMERICAN SILVER CORP,Materials
-PAYP,PayPay Corporation American Depository Shares,Real Estate
+PAYP,PayPay Corporation American Depository Shares,Financials
 PAYX,"Paychex, Inc.",Industrials
 PCAR,PACCAR Inc,Industrials
 PDD,PDD Holdings Inc.,Consumer Discretionary
@@ -220,8 +199,6 @@ PFG,"Principal Financial Group, Inc.",Financials
 PNFP,"Pinnacle Financial Partners, Inc.",Financials
 PODD,Insulet Corporation,Health Care
 PPC,Pilgrim's Pride Corporation,Consumer Staples
-PPD,"PPD, Inc.",Health Care
-PRAH,"PRA Health Sciences, Inc.",Health Care
 PSKY,Paramount Skydance Corporation Class B Common Stock,Communication Services
 PTC,PTC Inc.,Information Technology
 PYPL,"PayPal Holdings, Inc.",Financials
@@ -243,26 +220,20 @@ RYAAY,Ryanair Holdings plc,Industrials
 SAIA,"Saia, Inc.",Industrials
 SATS,EchoStar Corporation,Information Technology
 SBAC,SBA Communications Corporation,Real Estate
-SBNYP,Signature Bank,Financials
 SBUX,Starbucks Corporation,Consumer Discretionary
 SITM,SiTime Corporation,Information Technology
 SKHY,SK hynix Inc. American Depositary Shares,Information Technology
-SLMBP,SLM Corporation,Financials
 SMCI,"Super Micro Computer, Inc.",Information Technology
 SMMT,Summit Therapeutics Inc.,Health Care
 SNDK,Sandisk Corporation Common Stock,Information Technology
 SNPS,"Synopsys, Inc.",Information Technology
 SNY,Sanofi,Health Care
 SOFI,"SoFi Technologies, Inc.",Financials
-SOFIW,"SoFi Technologies, Inc.",Financials
 SPCX,Space Exploration Technologies Corp. Class A Common Stock,Industrials
 SSNC,"SS&C Technologies Holdings, Inc.",Industrials
 STLD,"Steel Dynamics, Inc.",Materials
-STRD,Strategy Inc,Information Technology
-STRK,Strategy Inc,Information Technology
 STRL,"Sterling Construction Company, Inc.",Industrials
 STX,Seagate Technology Holdings PLC,Information Technology
-SWAV,"SHOCKWAVE MEDICAL, INC.",Health Care
 SYM,Symbotic Inc. Class A Common Stock,Financials
 TCOM,Trip.com Group Limited,Consumer Discretionary
 TEAM,Atlassian Corporation Plc,Information Technology
@@ -277,15 +248,13 @@ TSCO,Tractor Supply Company,Consumer Discretionary
 TSEM,Tower Semiconductor Ltd,Information Technology
 TSLA,"Tesla, Inc.",Consumer Discretionary
 TTMI,"TTM Technologies, Inc.",Information Technology
-TTWO,"Take-Two Interactive Software, Inc.",Financials
+TTWO,"Take-Two Interactive Software, Inc.",Communication Services
 TW,"Tradeweb Markets, Inc. Class A",Financials
 TXN,Texas Instruments Incorporated,Information Technology
 TXRH,"Texas Roadhouse, Inc.",Consumer Discretionary
 UAL,"United Airlines Holdings, Inc.",Industrials
 ULTA,Ulta Beauty Inc.,Consumer Discretionary
 UTHR,United Therapeutics Corporation,Health Care
-VLYPO,Valley National Bancorp,Financials
-VLYPP,Valley National Bancorp,Financials
 VNOM,Viper Energy Partners LP,Energy
 VRSK,"Verisk Analytics, Inc.",Industrials
 VRSN,"VeriSign, Inc.",Information Technology
@@ -294,18 +263,15 @@ VTRS,"Viatris, Inc.",Health Care
 WBD,Warner Bros. Discovery Inc. Series A Common Stock,Communication Services
 WDAY,"Workday, Inc. Class A",Information Technology
 WDC,Western Digital Corporation,Information Technology
-WLTW,Willis Towers Watson Public Limited Company,Financials
 WMG,Warner Music Group Corp. Class A,Communication Services
-WSE,Wise Group plc Class A Ordinary Shares,Real Estate
+WSE,Wise Group plc Class A Ordinary Shares,Financials
 WTW,Willis Towers Watson Public Limited Company Ordinary Shares,Financials
 WWD,"Woodward, Inc.",Industrials
 WYNN,"Wynn Resorts, Limited",Consumer Discretionary
 XEL,Xcel Energy Inc.,Utilities
-XLNX,"Xilinx, Inc.",Information Technology
 XP,XP Inc. Class A,Financials
 Z,"Zillow Group, Inc.",Communication Services
 ZBRA,Zebra Technologies Corporation Class A,Information Technology
 ZG,"Zillow Group, Inc.",Communication Services
 ZM,"Zoom Video Communications, Inc.",Communication Services
-ZNGA,Zynga Inc.,Communication Services
 ZS,"Zscaler, Inc.",Information Technology

@@ -28,7 +28,7 @@ from datetime import date, datetime
 
 from app import datos
 from app.etiquetas import etiqueta
-from app.formato import decimales_frente, fmt_fecha, fmt_num, fmt_pct, plural
+from app.formato import ZONA_MERCADO, decimales_frente, fmt_fecha, fmt_num, fmt_pct, plural
 
 OK, DEBIL, CRITICO, DESCONOCIDO = "ok", "debil", "critico", "desconocido"
 ALTA, MEDIA, BAJA = "alta", "media", "baja"
@@ -70,6 +70,14 @@ def _hace(dias: int | None) -> str:
     return "hoy" if dias == 0 else f"hace {dias} {plural(dias, 'día', 'días')}"
 
 
+def por_que_es_viejo(precio: dict) -> str:
+    """Detrás de «precio viejo»: que falló una fuente o que ya no cotiza no son lo
+    mismo, y de Kenvue (KVUE), comprada, la ficha decía lo primero (24 dic)."""
+    if precio.get("ya_no_cotiza"):
+        return f"no ha vuelto a cotizar desde el {fmt_fecha(precio.get('publicado'), zona=ZONA_MERCADO)}"
+    return "las fuentes fallaron"
+
+
 def evaluar(analisis: dict, ahora: datetime, reglas: dict | None = None) -> dict:
     """`reglas`: el backtest de reglas con que se decidió, como lo deja
     `signals._stored_rule_backtest`; solo para decir por qué no calibra."""
@@ -91,7 +99,7 @@ def evaluar(analisis: dict, ahora: datetime, reglas: dict | None = None) -> dict
         "frescura_precio", "Precio actual",
         OK if estado == "valido" else CRITICO,
         "cotización actual" if estado == "valido" else
-        "precio viejo (las fuentes fallaron)" if estado == "viejo" else "sin precio",
+        f"precio viejo ({por_que_es_viejo(precio)})" if estado == "viejo" else "sin precio",
     ))
 
     # 3) Frescura de los fundamentales
@@ -174,22 +182,30 @@ def evaluar(analisis: dict, ahora: datetime, reglas: dict | None = None) -> dict
         "un movimiento pequeño la cambia: " + "; ".join(cerca[:3]) if cerca else "ningún umbral al alcance de un movimiento pequeño",
     ))
 
-    # 8) Reglas que no se pudieron evaluar
-    desconocidas = [r.get("regla") for r in decision.get("reglas") or [] if r.get("resultado") == "desconocido"]
+    # 8) Reglas que no se pudieron evaluar. La de los resultados no se cuenta aquí:
+    # tiene su propio factor (el 9), y un calendario caído no son dos puntos débiles.
+    desconocidas = [r.get("regla") for r in decision.get("reglas") or []
+                    if r.get("resultado") == "desconocido" and r.get("id") != "resultados_proximos"]
     factores.append(_f(
         "reglas_desconocidas", "Reglas del motor sin evaluar",
         DEBIL if desconocidas else OK,
-        "sin evaluar: " + ", ".join(desconocidas) if desconocidas else "todas las reglas se pudieron evaluar",
+        "sin evaluar: " + ", ".join(desconocidas) if desconocidas else "todas las demás reglas se pudieron evaluar" if a.get("calendario_sin_consultar")
+        else "todas las reglas se pudieron evaluar",
     ))
 
     # 9) Resultados inminentes
     res = a.get("resultados_proximos")
     dias_res = _dias(ahora.date().isoformat(), datetime.fromisoformat(res + "T00:00:00+00:00")) if res else None
-    factores.append(_f(
-        "resultados_proximos", "Resultados inminentes",
-        DEBIL if res else OK,
-        f"presenta resultados en {dias_res} {plural(dias_res, 'día', 'días')} ({fmt_fecha(res)})" if res else "sin resultados en los próximos 7 días",
-    ))
+    sin_calendario = a.get("calendario_sin_consultar")
+    if res:
+        est, det = DEBIL, f"presenta resultados en {dias_res} {plural(dias_res, 'día', 'días')} ({fmt_fecha(res)})"
+    elif sin_calendario:
+        # Con el calendario caído decía «sin resultados en los próximos 7 días», un
+        # dato bueno, de una empresa que publicaba pasado mañana (24 dic).
+        est, det = DESCONOCIDO, f"no se sabe si presenta resultados en los próximos 7 días: {sin_calendario.rstrip('.')}"
+    else:
+        est, det = OK, "sin resultados en los próximos 7 días"
+    factores.append(_f("resultados_proximos", "Resultados inminentes", est, det))
 
     # 10) Validación de las reglas. Con el último backtest guardado medido con
     # la regla anterior, el porqué y cómo volver a ejecutarlo: «razonables pero

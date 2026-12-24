@@ -32,11 +32,13 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from datetime import date, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from app import datos_de_backtest as datos_bt  # noqa: E402
 from app.analysis.markets import MARKETS, load_market, sectores_de  # noqa: E402
 from app.analysis.baselines import comparar  # noqa: E402
 from app.analysis.experiments import (  # noqa: E402
@@ -46,7 +48,6 @@ from app.analysis.experiments import (  # noqa: E402
     historial,
     corte_fijo,
     partir_con_corte,
-    pvalor_desde_bootstrap,
     registrar,
     sharpe_deflactado,
 )
@@ -57,15 +58,36 @@ from app.analysis.rule_backtest import (  # noqa: E402
 from app.db.engine import Base, SessionLocal, engine  # noqa: E402
 from app.db.models import LlmOutput  # noqa: E402
 from app.deps import get_service  # noqa: E402
-from app.providers.base import DataNotFoundError  # noqa: E402
-from app.providers.router import AllProvidersFailedError  # noqa: E402
+from app.validacion import FALTAN_COMO_MUCHO  # noqa: E402
+
+# Cuando lo que falta es la cuota propia (60 llamadas por minuto a Yahoo), basta con
+# esperar: aquí no hay nadie delante de una pantalla.
+ESPERA_DE_CUOTA_S = 30
+ESPERAS = 3
 
 
-def _safe(service, tipo, **kwargs):
-    try:
-        return service.get(tipo, **kwargs)
-    except (DataNotFoundError, AllProvidersFailedError):
-        return None
+def _con_paciencia(pedir, dormir=time.sleep):
+    """`pedir()`, esperando si se agotó la cuota propia. Lo demás que falle, sube.
+
+    Con las cuentas ya en la caché, el script iba más deprisa que la cuota y las
+    empresas que no cabían en la ventana se quedaban fuera: la validación que enseña
+    la app se medía con 72 de 110 (revisión del motor, 24 dic)."""
+    for _ in range(ESPERAS):
+        try:
+            return pedir()
+        except datos_bt.NoEntra as exc:
+            if not exc.sin_cuota:
+                raise
+        print(f"  (cuota de llamadas agotada: se espera {ESPERA_DE_CUOTA_S} s)")
+        dormir(ESPERA_DE_CUOTA_S)
+    return pedir()
+
+
+def _faltan_demasiadas(fallidas: int, pedidas: int) -> bool:
+    """Más de una de cada tres fuera por un fallo de las fuentes (el mismo listón que
+    la descarga masiva). Las que no tienen datos no cuentan: eso no se arregla
+    repitiéndolo."""
+    return fallidas > pedidas * FALTAN_COMO_MUCHO
 
 
 def _universo_por_defecto(n: int, mercado: str = "us_sp500") -> list[str]:
@@ -126,7 +148,7 @@ def main() -> int:
     p.add_argument(
         "--no-guardar",
         action="store_true",
-        help="solo imprimir; no alimentar la vista Hoy con el resultado",
+        help="solo imprimir; no alimentar las ideas de Explorar con el resultado",
     )
     args = p.parse_args()
 
@@ -153,25 +175,27 @@ def main() -> int:
 
     universo: dict[str, dict] = {}
     sin_datos: list[str] = []
+    fallidas: list[str] = []
     for i, symbol in enumerate(simbolos, start=1):
         # Cripto no tiene estados financieros que pedir: exigirlos dejaría
         # este mercado imposible de validar por construcción.
-        financials = None if solo_momentum else _safe(service, "financials", symbol=symbol)
-        filings = None if solo_momentum else _safe(service, "filings", symbol=symbol)
-        history = _safe(
-            service, "price_history", symbol=symbol, interval="1day", outputsize=5000
-        )
-        if not history or (not solo_momentum and not financials):
+        try:
+            datos_suyos = _con_paciencia(lambda s=symbol: datos_bt.leer(service, s, solo_momentum))
+        except datos_bt.NoEntra as exc:
             sin_datos.append(symbol)
-            print(f"  [{i:3}/{len(simbolos)}] {symbol:6} sin datos suficientes")
+            if exc.fallo:
+                fallidas.append(symbol)
+            print(f"  [{i:3}/{len(simbolos)}] {symbol:6} fuera: {exc.motivo}{' (falló una fuente)' if exc.fallo else ''}")
             continue
-        universo[symbol] = {
-            "periods": (financials or {}).get("periods", []),
-            "filings": (filings or {}).get("filings", []),
-            "bars": history["bars"],
-            "sector": sector_de.get(symbol),
-        }
+        universo[symbol] = {**datos_suyos, "sector": sector_de.get(symbol)}
         print(f"  [{i:3}/{len(simbolos)}] {symbol:6} ok")
+    if not args.no_guardar and _faltan_demasiadas(len(fallidas), len(simbolos)):
+        # Antes de simular: mirar el resultado ya cuenta como una prueba, y con
+        # --abrir-holdout lo quemaría para una parte del universo.
+        print(f"\nNo se ejecuta: {len(fallidas)} de {len(simbolos)} empresas se quedan fuera por un fallo de las fuentes, "
+              "y lo medido no sería el universo que has pedido. Repítelo cuando respondan (lo descargado queda en la "
+              "caché) o añade --no-guardar para verlo sin que cuente como validación.")
+        return 1
 
     if len(universo) < 3:
         print(
@@ -221,7 +245,10 @@ def main() -> int:
             print(f"\n{particion['nota']}")
 
     fechas = fechas_uso
-    print(f"\nSimulando desde {inicio} hasta {fin} ({len(fechas)} fechas de entrada)…")
+    if not fechas:
+        print(f"\nCon {args.anos} años no queda ninguna fecha de desarrollo antes del holdout. Pide más (--anos).")
+        return 1
+    print(f"\nSimulando desde {fechas[0]} hasta {fechas[-1]} ({len(fechas)} fechas de entrada)…")
     con_divisa = not args.sin_divisa
     comun = dict(con_divisa=con_divisa, solo_momentum=solo_momentum, clase=clase)
     resultado = run_rule_backtest(universo, fechas, **comun)
@@ -242,9 +269,10 @@ def main() -> int:
         # del universo (las empresas que existen hoy). Si no se puede bajar, se
         # compara sin él y se dice.
         simbolo_indice = "BTC-USD" if clase == "cripto" else "SPY"
-        indice = _safe(service, "price_history", symbol=simbolo_indice,
-                       interval="1day", outputsize=5000)
-        if not indice:
+        try:
+            indice = _con_paciencia(lambda: datos_bt.historico(service, simbolo_indice))
+        except datos_bt.NoEntra:
+            indice = None
             print(f"\n  (sin histórico de {simbolo_indice}: la comparación va sin índice externo)")
         bases = comparar(
             universo,
@@ -300,7 +328,7 @@ def main() -> int:
                 )
             )
             session.commit()
-        print("\nGuardado. Recarga la vista «Hoy»: cada idea dirá ahora si sus")
+        print("\nGuardado. Recarga Explorar: cada idea dirá ahora si sus")
         print("reglas están validadas o refutadas, en vez de «sin validar».")
     return 0
 
@@ -388,6 +416,9 @@ def _imprimir_baselines(b: dict) -> None:
             f" {num(f.get('costes_pagados_pct'), '6.1f'):>7}"
             f" {num(f.get('exposicion_media_pct'), '5.0f'):>6}%"
         )
+    if b["operaciones_sin_representar"]:
+        print(f"\n  {b['operaciones_sin_representar']} operaciones de la última señal quedan fuera de TU ESTRATEGIA: "
+              "se compran cuando la comparación ya ha acabado.")
 
     print("\n  Diferencia anual frente a cada baseline (bootstrap por bloques):")
     for clave, c in b["comparaciones"].items():

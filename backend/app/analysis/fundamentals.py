@@ -35,10 +35,30 @@ def _div(a: float | None, b: float | None) -> float | None:
     return a / b
 
 
-def _sub(a: float | None, b: float | None) -> float | None:
-    if a is None or b is None:
-        return None
-    return a - b
+def _sobre_positivo(a: float | None, b: float | None) -> float | None:
+    """`a / b` solo si `b` es positivo: con un denominador negativo el cociente
+    cambia de signo y dice lo contrario. McDonald's, con 40 mil millones de deuda
+    y −1,8 mil millones de patrimonio, salía con una deuda/capital de −22 («baja»)
+    y Boeing, con pérdidas y patrimonio negativo, con un ROE de +302 % (revisión
+    del 24 dic)."""
+    return _div(a, b) if b is not None and b > 0 else None
+
+
+def _sin_lectura(equity: float | None, invested: float | None) -> dict[str, str]:
+    """Por qué ROE, deuda/capital o ROIC no tienen lectura aunque los datos estén.
+
+    Un None a secas decía «falta deuda/capital», y no falta: lo que pasa es peor
+    que un ratio alto. El motivo va aparte para que la tesis y el informe lo
+    digan en vez de callarse (revisión del 24 dic)."""
+    motivos = {}
+    if equity is not None and equity <= 0:
+        cual = "patrimonio neto negativo" if equity < 0 else "patrimonio neto de cero"
+        motivos["roe"] = f"{cual}: el ROE no mide la rentabilidad"
+        motivos["debt_to_equity"] = f"{cual}: la deuda/capital no mide el apalancamiento"
+    if invested is not None and invested <= 0:
+        motivos["roic"] = ("el capital invertido (patrimonio más deuda menos efectivo) no es positivo: "
+                           "el ROIC no mide la rentabilidad")
+    return motivos
 
 
 # Sus nombres salen de etiquetas.py: aquí decían «deuda a largo plazo» y la misma
@@ -108,7 +128,10 @@ def partida(periodo: dict, campo: str, obtenido_en: str | None = None) -> dict:
 
 
 def derive_ratio_series(periods: list[dict]) -> list[dict]:
-    """Serie anual de ratios; cada elemento conserva el año y el fin de periodo."""
+    """Serie anual de ratios; cada elemento conserva el año y el fin de periodo.
+
+    Con el patrimonio negativo, ROE y deuda/capital van a None, y `sin_lectura`
+    dice por qué (`_sin_lectura`); la clave solo existe cuando pasa."""
     out = []
     for p in periods:
         revenue = p.get("revenue")
@@ -120,6 +143,7 @@ def derive_ratio_series(periods: list[dict]) -> list[dict]:
         invested = None
         if equity is not None and debt is not None:
             invested = equity + debt - (p.get("cash") or 0.0)
+        sin_lectura = _sin_lectura(equity, invested)
         out.append(
             {
                 "fiscal_year": p["fiscal_year"],
@@ -133,20 +157,21 @@ def derive_ratio_series(periods: list[dict]) -> list[dict]:
                 "net_margin": _div(p.get("net_income"), revenue),
                 "fcf_margin": _div(fcf, revenue),
                 "roa": _div(p.get("net_income"), assets),
-                "roe": _div(p.get("net_income"), equity),
-                "roic": _div(
+                "roe": _sobre_positivo(p.get("net_income"), equity),
+                "roic": _sobre_positivo(
                     ebit * (1 - ROIC_TAX_RATE) if ebit is not None else None, invested
                 ),
                 "current_ratio": _div(p.get("current_assets"), p.get("current_liabilities")),
-                "debt_to_equity": _div(debt, equity),
+                "debt_to_equity": _sobre_positivo(debt, equity),
                 "interest_coverage": _div(ebit, p.get("interest_expense")),
                 "asset_turnover": _div(revenue, assets),
+                **({"sin_lectura": sin_lectura} if sin_lectura else {}),
             }
         )
     return out
 
 
-def cagr(first: float | None, last: float | None, years: int) -> float | None:
+def cagr(first: float | None, last: float | None, years: float) -> float | None:
     """Tasa de crecimiento anual compuesta. None si no es calculable de forma
     significativa (signos negativos o cero en los extremos)."""
     if first is None or last is None or years <= 0:
@@ -177,17 +202,86 @@ def mismo_trimestre_un_ano_antes(trimestres: list[dict]) -> dict | None:
     return None
 
 
+def anos_entre(viejo: dict, nuevo: dict) -> float | None:
+    """Años entre dos ejercicios, por sus fechas de cierre (o, sin ellas, por su nombre).
+
+    Contar posiciones en la lista daba por seguidos a los que no lo son: con un
+    ejercicio que falta en medio, «a 5 años» abarcaba seis y el crecimiento salía de
+    más (Johnson & Johnson: 6,3 % donde era 5,2 %)."""
+    try:
+        anos = (date.fromisoformat(nuevo["end_date"]) - date.fromisoformat(viejo["end_date"])).days / 365.25
+    except (KeyError, TypeError, ValueError):
+        try:
+            return float(int(nuevo["fiscal_year"]) - int(viejo["fiscal_year"]))
+        except (KeyError, TypeError, ValueError):
+            return None
+    # Un ejercicio de 52 o 53 semanas es un año: 5,01 son 5.
+    return float(round(anos)) if abs(anos - round(anos)) < 0.1 else anos
+
+
+def acciones_del_bpa(period: dict) -> float | None:
+    """Las acciones con que se calculó el BPA: beneficio / BPA. Con un BPA de pocos
+    céntimos, su redondeo ya se lleva más de un 10 %, y no se deducen."""
+    beneficio, bpa = period.get("net_income"), period.get("eps_diluted")
+    if beneficio is None or bpa is None or abs(bpa) < 0.05 or beneficio * bpa <= 0:
+        return None
+    return beneficio / bpa
+
+
+# Cuántas veces puede cambiar el número de acciones entre dos ejercicios sin que haga
+# dudar de su escala. Un desdoblamiento y una recompra tiran en sentido contrario: el 3×2
+# de W. R. Berkley de 2022 se quedó en ×1,47 y, con el margen en 1,5, su BPA «caía» un
+# 3,4 % anual mientras crecía un 10,6 %. Con 1,2 caben también los 5×4; equivocarse
+# cuesta un dato que no se da, y no uno falso.
+SALTO_DE_ACCIONES = 1.2
+
+
+def salto_de_acciones(periods: list[dict]) -> bool:
+    """¿Cambia de golpe (`SALTO_DE_ACCIONES`) el número de acciones entre dos ejercicios?
+
+    Para quien solo conoce los desdoblamientos del último año (Multifactor): el BPA de
+    antes de un 10×1 de hace dos años sigue en la escala vieja, y un crecimiento de punta
+    a punta diría que se hundió un 36 % anual. Puede ser una ampliación de verdad; en la
+    duda, ese crecimiento no se mide. Las acciones salen del propio BPA, que es lo que se
+    va a comparar."""
+    acciones = [n for p in periods[-6:] if (n := acciones_del_bpa(p)) is not None]
+    return any(not 1 / SALTO_DE_ACCIONES < b / a < SALTO_DE_ACCIONES for a, b in zip(acciones, acciones[1:]))
+
+
 def growth_summary(periods: list[dict]) -> dict:
     """CAGR de ingresos, EPS y FCF sobre hasta 5 ejercicios, calculado desde
-    los estados financieros reales (no desde el TTM de un agregador)."""
-    usable = [p for p in periods if p.get("revenue") is not None]
-    span = min(len(usable) - 1, 5)
-    if span < 1:
-        return {"years": 0, "revenue_cagr": None, "eps_cagr": None, "fcf_cagr": None}
-    first, last = usable[-span - 1], usable[-1]
-    return {
-        "years": span,
+    los estados financieros reales (no desde el TTM de un agregador).
+
+    La ventana ACABA en el último ejercicio. Una partida que ese ejercicio no trae no
+    tiene crecimiento, y `motivos` lo dice: antes se medía hasta el último que la
+    tuviera, y una empresa cuyos ingresos dejaron de leerse en 2020 «crecía al 26,5 %»
+    en 2025, a favor en la lectura, con el tope en el DCF y con su punto de tesis
+    «intacta» (revisión del 24 dic)."""
+    nada = {"years": 0, "revenue_cagr": None, "eps_cagr": None, "fcf_cagr": None}
+    if not periods:
+        return nada
+    last = periods[-1]
+    ventana = [
+        (anos, p) for p in periods[:-1] if (anos := anos_entre(p, last)) is not None and 0 < anos <= 5
+    ]
+    if not ventana:
+        return nada
+    # Desde el primero con ingresos, si alguno los tiene: que falten todos los de antes no
+    # deja sin medir el BPA ni el FCF.
+    con_ingresos = [v for v in ventana if last.get("revenue") is not None and v[1].get("revenue") is not None]
+    span, first = (con_ingresos or ventana)[0]
+    faltan = [nombre for nombre, valor in (("ingresos", last.get("revenue")), ("BPA", last.get("eps_diluted")),
+                                           ("flujo de caja libre", free_cash_flow(last))) if valor is None]
+    medidos = {
         "revenue_cagr": cagr(first.get("revenue"), last.get("revenue"), span),
         "eps_cagr": cagr(first.get("eps_diluted"), last.get("eps_diluted"), span),
         "fcf_cagr": cagr(free_cash_flow(first), free_cash_flow(last), span),
+    }
+    return {
+        # Sin nada medido no hay ventana de la que hablar.
+        "years": round(span) if any(v is not None for v in medidos.values()) else 0,
+        **medidos,
+        **({"motivos": [last["sin_escala"] if f == "BPA" and last.get("sin_escala")
+                        else f"el último ejercicio ({last.get('fiscal_year')}) no trae {f}" for f in faltan]}
+           if faltan else {}),
     }

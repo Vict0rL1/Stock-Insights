@@ -62,6 +62,14 @@ export function BarraRango({
   )
 }
 
+/** El aviso del DCF de un banco, junto al rango: su flujo operativo mueve préstamos y
+ *  depósitos, no caja libre. Capital One salía «379 – 1.270» con el precio en 170,83,
+ *  tan seguro como cualquier otra (revisión del 24 dic). Lo usa también el módulo. */
+export function AvisoFinanciera({ texto }: { texto: string | undefined }) {
+  if (!texto) return null
+  return <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900">{texto}</p>
+}
+
 /** Los tres escenarios con el nombre que entiende quien no sabe qué es un DCF. */
 const ESCENARIOS = [
   ['bajista', 'Si va mal'],
@@ -103,6 +111,9 @@ export function ResumenDcf({ datos, symbol }: { datos: ResumenValoracion; symbol
           crecimiento y la perpetuidad más altos y el WACC más bajo, y «Si va bien», al revés.
         </p>
       )}
+
+      <AvisoFinanciera texto={datos.aviso_financiera} />
+      <AvisoFinanciera texto={datos.aviso_acciones} />
 
       {g ? (
         <div>

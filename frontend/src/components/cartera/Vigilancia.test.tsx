@@ -10,7 +10,7 @@
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DecisionesResponse, VigilanciaResponse } from '../../api/types'
 import { TesisYVigilancia } from './TesisYVigilancia'
 
@@ -78,7 +78,12 @@ const BASE: Record<string, Respuesta> = {
 
 const pintar = () => render(<MemoryRouter><TesisYVigilancia /></MemoryRouter>)
 
-afterEach(() => vi.unstubAllGlobals())
+// «quitar» pide confirmación (24 dic).
+beforeEach(() => vi.spyOn(window, 'confirm').mockReturnValue(true))
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 describe('Vigilancia (revisión del 2.1)', () => {
   it('si la vigilancia no carga, lo dice con su motivo y se puede reintentar', async () => {
@@ -327,5 +332,41 @@ describe('el ROIC dice su impuesto supuesto al elegirlo (M16; decisión de Victo
     expect(screen.queryByText(/impuesto supuesto/)).toBeNull()
     fireEvent.change(selector, { target: { value: 'roic' } })
     expect(screen.getByText(/^ROIC calculado con un impuesto supuesto del 21/)).toBeInTheDocument()
+  })
+})
+
+describe('el diario de decisiones (revisión del 24 dic)', () => {
+  it('solo ofrece las tesis de la empresa escrita, y cambiarla vacía la elegida', async () => {
+    // PANTALLAS_EMPRESA-10: con todas, una decisión de PEP se guardaba con la tesis
+    // de KO y sus puntos comprobados con las cuentas de PEP.
+    const tesis = (id: number, symbol: string) => ({
+      id, symbol, title: `tesis de ${symbol}`, body_md: '', assumptions: null, invalidation_criteria: null,
+      created_at: '2026-01-05T15:00:00+00:00', days_elapsed: 10, current_price: 60, scenarios: [],
+    })
+    servir({ ...BASE, '/api/theses': { status: 200, json: { theses: [tesis(1, 'KO'), tesis(2, 'PEP'), tesis(3, 'BRK.B')] } } })
+    pintar()
+    const diario = (await screen.findByRole('heading', { name: 'Registrar una decisión' })).closest('div')!
+    const simbolo = within(diario).getByPlaceholderText('AAPL')
+    const selector = within(diario).getAllByRole('combobox')[1] as HTMLSelectElement
+    const opciones = () => [...selector.options].map((o) => o.textContent)
+    fireEvent.change(simbolo, { target: { value: ' ko ' } })
+    await waitFor(() => expect(opciones()).toEqual(['Sin tesis enlazada', 'KO — tesis de KO']))
+    fireEvent.change(selector, { target: { value: '1' } })
+    fireEvent.change(simbolo, { target: { value: 'PEP' } })
+    expect(selector.value).toBe('')
+    expect(opciones()).toEqual(['Sin tesis enlazada', 'PEP — tesis de PEP'])
+    fireEvent.change(simbolo, { target: { value: 'JNJ' } })
+    expect(opciones()).toEqual(['Sin tesis de JNJ'])
+    // «BRK.B» y «BRK-B» son la misma empresa, como en el servidor.
+    fireEvent.change(simbolo, { target: { value: 'BRK-B' } })
+    expect(opciones()).toEqual(['Sin tesis enlazada', 'BRK.B — tesis de BRK.B'])
+  })
+
+  it('dice que el precio de entonces va en la escala de hoy', async () => {
+    const aviso = 'Lo guardado entonces va en la escala de hoy: se desdobló 10×1 el 17 nov 2025 (aquel día cotizaba a 1.120,00).'
+    const decisiones = { ...DECISIONES, decisiones: [{ ...DECISIONES.decisiones[0], aviso_escala: aviso }] }
+    servir({ ...BASE, '/api/theses/decisiones': { status: 200, json: decisiones } })
+    pintar()
+    expect(await screen.findByText(aviso)).toBeInTheDocument()
   })
 })

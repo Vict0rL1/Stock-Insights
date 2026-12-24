@@ -213,14 +213,3 @@ def guardar(directorio: Path, symbol: str, datos: bytes, ext: str) -> Path:
     temporal.write_bytes(datos)
     temporal.replace(ruta)
     return ruta
-
-
-def iniciales(symbol: str, nombre: str | None = None) -> str:
-    """El monograma que se pinta cuando no hay logo.
-
-    Existe porque la mayoría de las empresas pequeñas no tienen logo en ninguna
-    fuente gratuita, y un hueco en blanco en una tabla se lee como «error» en
-    vez de como «esta empresa no tiene logo». Dos letras siempre caben.
-    """
-    base = (symbol or "").strip().upper()
-    return base[:2] if base else "?"

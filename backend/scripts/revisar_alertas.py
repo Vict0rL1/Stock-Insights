@@ -38,7 +38,9 @@ junto a la base (`ultima_revision_alertas.json`), que la pestaña de Mi cartera 
 Sin `--solo-cache`, una cotización por símbolo con alerta activa y otra por
 posición abierta en cada pasada en sesión (la caché de 60 s las comparte): ocho
 símbolos cada quince minutos son ~220 llamadas al día, que caben de sobra en el
-tier gratuito de Finnhub. Con `--solo-cache` no descarga nada (usa lo guardado,
+tier gratuito de Finnhub. Además, de lo anotado antes de hoy, sus desdoblamientos
+(una vez al día por símbolo) y, de las posiciones sin stop fijado, el histórico de
+un año con que se mide (cada 6 h como mucho). Con `--solo-cache` no descarga nada (usa lo guardado,
 que puede estar viejo y lo dice).
 """
 
@@ -57,19 +59,25 @@ from sqlalchemy import select  # noqa: E402
 from app import avisos as av  # noqa: E402
 from app import correo, notify, vigilancia  # noqa: E402
 from app.analysis import alertas as al  # noqa: E402
+from app.cache.cache import con_estado  # noqa: E402
 from app.config import settings  # noqa: E402
+from app.analysis.decision import clase_del_simbolo, stop_guardado  # noqa: E402
 from app.contexto_cartera import (  # noqa: E402
+    desdoblamientos_desde,
     lotes_abiertos,
     posiciones_para_decidir,
     repaso_con_la_lista_guardada,
 )
+from app.datos import Estado  # noqa: E402
 from app.db.engine import SessionLocal, init_db  # noqa: E402
 from app.db.models import Alert, Instrument  # noqa: E402
 from app.deps import get_service  # noqa: E402
 from app.mantenimiento import mantener  # noqa: E402
 from app.providers.base import DataNotFoundError  # noqa: E402
+from app.providers.router import AllProvidersFailedError  # noqa: E402
 from app.registro import configurar as configurar_registro  # noqa: E402
 from app.registro import log  # noqa: E402
+from app.routers.portfolio import SESIONES_HISTORICO  # noqa: E402
 
 
 def _ahora() -> datetime:
@@ -83,8 +91,10 @@ def _directorio() -> Path:
 def _buscador_de_precio(service, solo_cache: bool, cotizaciones: dict):
     """Cómo conseguir el precio: de la red, o solo de lo ya guardado."""
     if solo_cache:
+        # Con su estado: el precio pelado de algo que ya no cotiza dejaba la alerta en
+        # «no cumplida», que es decir que alguien la ha mirado.
         cache = getattr(service, "cache", None)
-        return lambda symbol: ((cache.get("quote", {"symbol": symbol}) if cache else None) or {}).get("price")
+        return lambda symbol: con_estado("quote", dict((cache.get("quote", {"symbol": symbol}) if cache else None) or {}))
 
     # La respuesta entera, no solo el precio: trae su `estado`, y un precio
     # rescatado de caché no basta para afirmar que una alerta no salta. Se
@@ -109,11 +119,14 @@ class _SoloCache:
         params = {k: v for k, v in kw.items() if not k.startswith("_")}
         vigente = self.cache.get(data_type, params)
         if vigente is not None:
-            return {**vigente, "estado": "valido"}
+            return con_estado(data_type, dict(vigente))
         vencido = getattr(self.cache, "get_vencido", None)
         copia = vencido(data_type, params) if vencido is not None else None
         if copia is not None:
-            return {**copia, "estado": "viejo"}
+            return con_estado(data_type, dict(copia), Estado.VIEJO)
+        if data_type == "splits":
+            # Sin copia no es «no hubo ninguno», que es lo que diría «no encontrado».
+            raise AllProvidersFailedError(data_type, {})
         raise DataNotFoundError(f"{data_type}: nada guardado (con --solo-cache no se descarga)")
 
 
@@ -145,6 +158,7 @@ class _Envios:
 def _revisar_alertas(service, solo_cache: bool, ahora: datetime) -> tuple[list, list, dict]:
     cotizaciones: dict[str, dict | None] = {}
     buscar = _buscador_de_precio(service, solo_cache, cotizaciones)
+    con_splits = _SoloCache(service) if solo_cache else service
     with SessionLocal() as session:
         filas = session.execute(
             select(Alert, Instrument).join(Instrument, Alert.instrument_id == Instrument.id)
@@ -163,13 +177,15 @@ def _revisar_alertas(service, solo_cache: bool, ahora: datetime) -> tuple[list, 
                 precio, fallo, detalle = None, None, None
             try:
                 r = vigilancia.evaluar_y_registrar(
-                    alerta, instrumento.symbol, precio, fallo, detalle, ahora
+                    alerta, instrumento.symbol, precio, fallo, detalle, ahora,
+                    consulta=(desdoblamientos_desde(con_splits, instrumento.symbol, alerta.created_at)
+                              if alerta.active else None),
                 )
             except Exception as exc:  # noqa: BLE001 — se aísla por alerta, no se traga
                 log("alertas").exception("alerta #%s de %s: fallo al evaluar", alerta.id, instrumento.symbol)
                 r = vigilancia.evaluar_y_registrar(
                     alerta, instrumento.symbol, None, vigilancia.ERROR,
-                    f"{type(exc).__name__}: {exc}", ahora,
+                    vigilancia.motivo_de(exc), ahora,
                 )
             # Se marca ANTES de notificar (lo hace `evaluar_y_registrar`). Si el
             # aviso falla, la alerta queda igualmente registrada como saltada:
@@ -182,15 +198,37 @@ def _revisar_alertas(service, solo_cache: bool, ahora: datetime) -> tuple[list, 
     return resultados, atascadas, cotizaciones
 
 
+def _bajar_historico_de_los_sin_fijar(service, abiertos: dict) -> None:
+    """El histórico de un año de cada símbolo con algún lote sin stop fijado, con los
+    parámetros exactos con que lo busca el repaso (`portfolio._copias_cacheadas`).
+
+    Ese stop se recalcula con lo guardado, y solo lo bajan la ficha y el análisis: sin
+    abrir la ficha de KO en 24 h, su stop pasaba de 92 (medido) a 83,50 (el punto medio
+    de su clase) y un «perforado» se convertía en «por encima» con el mismo precio
+    (24 dic). La caché de 6 h lo deja en una o dos descargas al día por símbolo; si no
+    se consigue, lo resuelve `avisos.registrar_stops`."""
+    for symbol, lotes in abiertos.items():
+        clase = clase_del_simbolo(symbol)
+        if all(stop_guardado(x.stop, x.cost_basis, clase, x.stop_provisional)["stop"] is not None for x in lotes):
+            continue
+        try:
+            service.get("price_history", symbol=symbol, interval="1day", outputsize=SESIONES_HISTORICO)
+        except Exception as exc:  # noqa: BLE001 — se aísla por símbolo: el repaso sigue sin él
+            log("riesgo").warning("%s: sin histórico para medir su stop: %s", symbol, exc)
+
+
 def _revisar_stops(service, ahora: datetime) -> dict:
     """El repaso de siempre y lo que tiene de nuevo, guardado ANTES de avisar."""
     with SessionLocal() as session:
-        abiertas = set(lotes_abiertos(session))
+        abiertos = lotes_abiertos(session, service=service)
+        abiertas = set(abiertos)
+        if not isinstance(service, _SoloCache):
+            _bajar_historico_de_los_sin_fijar(service, abiertos)
         # Sin posiciones no se pide ni la lista guardada: no hay nada que repasar.
         repaso = (repaso_con_la_lista_guardada(session, service) if abiertas else
                   {"abiertas": 0, "en_lista": 0, "posiciones": [], "senales": [], "lista": None})
         cambios = av.registrar_stops(session, repaso, abiertas, ahora)
-        cantidades = {s: p["quantity"] for s, p in posiciones_para_decidir(session).items()}
+        cantidades = {s: p["quantity"] for s, p in posiciones_para_decidir(session, service=service).items()}
         session.commit()
     filas = repaso.get("posiciones") or []
     return {
@@ -208,7 +246,7 @@ def _revisar_stops(service, ahora: datetime) -> dict:
     }
 
 
-def _mandar_resumen(ahora: datetime, stops: dict | None, envios: _Envios) -> dict:
+def _mandar_resumen(ahora: datetime, stops: dict | None, envios: _Envios, service) -> dict:
     dia = av.dia_et(ahora)
     with SessionLocal() as session:
         av.anotar_intento_de_resumen(session, dia, ahora)
@@ -216,14 +254,18 @@ def _mandar_resumen(ahora: datetime, stops: dict | None, envios: _Envios) -> dic
         filas = session.execute(
             select(Alert, Instrument.symbol).join(Instrument, Alert.instrument_id == Instrument.id)
         ).all()
-        hoy, rotas, activas = av.alertas_del_dia(filas, dia)
         del_dia = av.del_dia(session, dia)
+        # De las que saltaron se pregunta; de las demás basta lo guardado (la pasada ya
+        # preguntó): a las 19:00 no se descarga nada de una alerta que no se va a mirar.
+        guardado = _SoloCache(service)
+        splits = {a.id: desdoblamientos_desde(service if a.triggered_at else guardado, s, a.created_at).splits
+                  for a, s in filas if a.active or a.triggered_at}
+        alertas = av.alertas_del_dia(filas, dia, del_dia, splits)
         # Con el repaso caído, al menos qué posiciones hay: el resumen las nombra
         # como sin comprobar en vez de no decir nada de ellas.
         cantidades = stops["cantidades"] if stops else {
-            s: p["quantity"] for s, p in posiciones_para_decidir(session).items()}
-    asunto, texto = av.resumen_del_dia(ahora, stops["repaso"] if stops else None, cantidades,
-                                       hoy, rotas, del_dia, activas)
+            s: p["quantity"] for s, p in posiciones_para_decidir(session, service=service).items()}
+    asunto, texto = av.resumen_del_dia(ahora, stops["repaso"] if stops else None, cantidades, alertas, del_dia)
     r = envios.enviar({"titulo": asunto, "cuerpo": asunto, "asunto": asunto, "texto": texto}, "resumen",
                       escritorio=False)
     with SessionLocal() as session:
@@ -248,20 +290,23 @@ def revisar(solo_cache: bool = False, avisar: bool = True, siempre: bool = False
     fallos: list[str] = []
 
     # 1. Las alertas de precio, solo en una revisión completa.
-    resultados, atascadas, cotizaciones = [], [], {}
+    resultados, atascadas, cotizaciones, error_alertas = [], [], {}, None
     if completa:
         try:
             resultados, atascadas, cotizaciones = _revisar_alertas(service, solo_cache, ahora)
         except Exception as exc:  # noqa: BLE001 — los stops y la marca siguen, y se dice
             log("alertas").exception("vigilancia: no se pudieron revisar las alertas")
-            fallos.append(f"no se pudieron revisar las alertas ({type(exc).__name__}: {exc})")
+            error_alertas = vigilancia.motivo_de(exc)
+            fallos.append(f"no se pudieron revisar las alertas ({error_alertas})")
     salida = al.resumir(resultados)
     salida["completa"] = completa
+    salida["error_alertas"] = error_alertas
     salida["horario"] = h["texto"]
     if not completa:
         salida["resumen"] = av.frase_fuera_de_sesion(ahora)
-    elif fallos:
-        salida["resumen"] = f"{salida['resumen']} {fallos[0]}."
+    elif error_alertas:
+        # Sin el recuento: «0 alertas revisadas. Ninguna nueva.» no es lo que pasó.
+        salida["resumen"] = f"No se pudieron revisar las alertas ({error_alertas})."
 
     # 2. ¿Toca el resumen del día? Solo si se puede mandar: sin correo, fuera de
     #    sesión no se descarga nada para un resumen que no va a salir.
@@ -272,7 +317,7 @@ def revisar(solo_cache: bool = False, avisar: bool = True, siempre: bool = False
                 resumen_toca = av.resumen_pendiente(session, h["dia"])
         except Exception as exc:  # noqa: BLE001
             log("alertas").exception("vigilancia: no se pudo saber si falta el resumen del día")
-            fallos.append(f"no se pudo saber si falta el resumen del día ({type(exc).__name__}: {exc})")
+            fallos.append(f"no se pudo saber si falta el resumen del día ({vigilancia.motivo_de(exc)})")
 
     # 3. Los stops: en sesión, o fuera de ella solo para el resumen pendiente.
     stops = None
@@ -284,7 +329,7 @@ def revisar(solo_cache: bool = False, avisar: bool = True, siempre: bool = False
                 fallos.append(stops["repaso"]["error"])
         except Exception as exc:  # noqa: BLE001 — se dice en la marca, el log y el resumen
             log("riesgo").exception("vigilancia: no se pudo repasar el stop de las posiciones")
-            motivo = f"no se pudo repasar el stop de tus posiciones ({type(exc).__name__}: {exc})"
+            motivo = f"no se pudo repasar el stop de tus posiciones ({vigilancia.motivo_de(exc)})"
             fallos.append(motivo)
             # Sin recuento: no se sabe cuántas hay ni cómo están, y la pestaña lo dice.
             salida["stops"] = {"posiciones": None, "perforadas": None, "sin_comprobar": None, "error": motivo}
@@ -316,8 +361,9 @@ def revisar(solo_cache: bool = False, avisar: bool = True, siempre: bool = False
                            if f.get("estado") == "sin_comprobar"])]
     try:
         with SessionLocal() as session:
-            av.anotar_en_el_dia(session, ahora, completa=completa, fallos=fallos, avisos_fallidos=envios.fallidos,
-                                sin_comprobar=sin_comprobar)
+            # Sin alertas revisadas no fue completa: el resumen no puede decir que se miraron.
+            av.anotar_en_el_dia(session, ahora, completa=completa and not error_alertas, fallos=fallos,
+                                avisos_fallidos=envios.fallidos, sin_comprobar=sin_comprobar, alertas=resultados)
             session.commit()
     except Exception:  # noqa: BLE001 — sin registro del día, el resumen lo dirá con menos detalle
         log("alertas").exception("vigilancia: no se pudo apuntar la pasada en el registro del día")
@@ -325,11 +371,11 @@ def revisar(solo_cache: bool = False, avisar: bool = True, siempre: bool = False
     # 6. El resumen del día.
     if resumen_toca:
         try:
-            salida["resumen_diario"] = _mandar_resumen(ahora, stops, envios)
+            salida["resumen_diario"] = _mandar_resumen(ahora, stops, envios, _SoloCache(service) if solo_cache else service)
         except Exception as exc:  # noqa: BLE001
             log("alertas").exception("vigilancia: no se pudo preparar el resumen del día")
             salida["resumen_diario"] = {"dia": h["dia"].isoformat(), "cuando": ahora.isoformat(), "enviado": False,
-                                        "motivo": f"no se pudo preparar ({type(exc).__name__}: {exc})"}
+                                        "motivo": f"no se pudo preparar ({vigilancia.motivo_de(exc)})"}
 
     # 7. La marca, SIEMPRE, también cuando no salta nada o fuera de sesión: sirve
     #    para que la pestaña pueda decir «alguien está mirando» en vez de suponerlo.

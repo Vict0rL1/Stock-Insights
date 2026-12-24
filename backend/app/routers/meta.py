@@ -2,14 +2,12 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
-from app.config import PROVIDER_RATE_LIMITS, settings
+from app.config import settings
 from app.deps import get_llm, get_service
 from app.schemas.market import LlmStatus, ProviderUsage
 
 router = APIRouter(prefix="/api/meta", tags=["meta"])
 
-# Alpha Vantage no aparece: con 25 llamadas/día no se usa por defecto
-# (decisión de ahorro de créditos; ver README).
 _ACTIVE = ["finnhub", "twelvedata", "edgar", "fred", "yfinance"]
 
 _KEY_BY_PROVIDER = {

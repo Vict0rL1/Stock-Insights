@@ -23,13 +23,26 @@ VALID_OPS = {"gte", "lte"}
 # dice por qué no: un suspenso con su dato, o un dato que falta.
 PASA, NO_PASA, SIN_DATO, SIN_COMPROBAR = "pasa", "no_pasa", "sin_dato", "sin_comprobar"
 
+# Los que solo se leen en positivo: negativos no son «bajos», son otra cosa (pérdidas
+# o patrimonio negativo). McDonald's, con un P/B de −586 en Yahoo, pasaba un «P/B ≤ 3»
+# (revisión del 24 dic).
+MULTIPLOS = frozenset({"pe_ttm", "pb", "ps_ttm", "debt_to_equity"})
+
+
+def multiplo_sin_lectura(metrica: str, valor: float | None) -> bool:
+    """Si `valor` es un múltiplo negativo. Una sola regla para los filtros y para el
+    percentil frente a los pares, donde McDonald's salía «P14» en P/B (de las más
+    baratas) y Chipotle «P100» con cinco negativos en una muestra de siete."""
+    return metrica in MULTIPLOS and valor is not None and valor < 0
+
 
 def evaluate_filters(metrics: dict, filters: dict[str, dict]) -> dict:
     """-> {passes: bool, estado, checks: [{metric, op, value, actual, passed, estado}]}
 
     El `estado` de la empresa es «pasa» si cumple todos los filtros; «no_pasa»
     si suspende alguno con su dato, aunque le falte otro (ya no puede pasar), y
-    «sin_comprobar» si no suspende ninguno pero falta el dato de alguno."""
+    «sin_comprobar» si no suspende ninguno pero falta el dato de alguno. Un
+    múltiplo negativo frente a un máximo queda sin comprobar, con su `motivo`."""
     checks = []
     for metric, spec in filters.items():
         op = spec.get("op")
@@ -38,14 +51,18 @@ def evaluate_filters(metrics: dict, filters: dict[str, dict]) -> dict:
         threshold = float(spec["value"])
         # Un NaN tampoco es un dato: compararlo da False y saldría como suspenso.
         actual = datos.numero(metrics.get(metric))
+        motivo = None
         if actual is None:
             estado = SIN_DATO  # sin dato no hay veredicto, ni a favor ni en contra
+        elif op == "lte" and multiplo_sin_lectura(metric, actual):
+            estado = SIN_DATO
+            motivo = "sale negativo (pérdidas o patrimonio negativo): no es que sea bajo, es que no se puede comparar"
         elif op == "gte":
             estado = PASA if actual >= threshold else NO_PASA
         else:
             estado = PASA if actual <= threshold else NO_PASA
         checks.append({"metric": metric, "op": op, "value": threshold, "actual": actual,
-                       "passed": estado == PASA, "estado": estado})
+                       "passed": estado == PASA, "estado": estado, **({"motivo": motivo} if motivo else {})})
     estados = {c["estado"] for c in checks}
     estado = NO_PASA if NO_PASA in estados else SIN_COMPROBAR if SIN_DATO in estados else PASA
     return {"passes": estado == PASA, "estado": estado, "checks": checks}

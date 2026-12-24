@@ -6,7 +6,30 @@ para no inventar un valor de cartera que no se conoce.
 """
 
 from __future__ import annotations
+
+import math
+
 from app.formato import fmt_pct
+
+# Lo que se aparta un precio pagado del cierre de ese día sin dejar de ser de ese día.
+MARGEN_DEL_DIA = 0.2
+
+
+def tecleado_sin_ajustar(precio: float, cierre: float | None, factor: float) -> bool | None:
+    """¿El precio que alguien escribió es el de aquel día SIN ajustar por un
+    desdoblamiento posterior? `cierre`: el de ese día en la escala de hoy; `factor`:
+    lo que se ha multiplicado cada acción desde entonces.
+
+    True, es el de entonces (900 con un cierre de 90 y un 10×1); False, ya está
+    ajustado (90); None, no casa con ninguno de los dos, o no hay cierre. El margen
+    encoge con el factor (un tercio de la distancia entre las dos lecturas): con un
+    dividendo en acciones del 5 % no se decide por ruido."""
+    if not cierre or cierre <= 0 or precio <= 0 or factor <= 0 or factor == 1.0:
+        return None
+    margen = min(MARGEN_DEL_DIA, abs(math.log(factor)) / 3)
+    if abs(math.log(precio / (cierre * factor))) <= margen:
+        return True
+    return False if abs(math.log(precio / cierre)) <= margen else None
 
 
 def position_metrics(position: dict, price: float | None) -> dict:

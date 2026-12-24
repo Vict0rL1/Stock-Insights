@@ -19,8 +19,14 @@ Hace falta Python 3.11 o posterior y Node 22. Una sola terminal, un solo comando
 
 La primera vez crea el entorno de Python, instala las dependencias y genera `.env` a partir de
 la plantilla (un par de minutos); después arranca en segundos. Abre http://localhost:5173.
-`Ctrl+C` apaga los dos procesos. Los registros quedan en `/tmp/bolsa-backend.log` y
-`/tmp/bolsa-frontend.log`, y la documentación interactiva de la API en http://localhost:8000/docs.
+`Ctrl+C`, o cerrar la terminal, apaga los dos procesos. Los registros quedan en
+`/tmp/bolsa-backend.log` y `/tmp/bolsa-frontend.log`, y la documentación interactiva de la API en
+http://localhost:8000/docs.
+
+Tras actualizar el código, reinstala solo las dependencias que hayan cambiado, de Python y de Node
+(sin conexión, las de Node se quedan como estaban y avisa). Si el puerto 8000 o el 5173 están
+ocupados, cierra el programa que escuche en ellos y dice cuál es. Espera al backend hasta 90 s; si
+no arranca, enseña el final de su registro y no lo deja a medias.
 
 ### Las claves
 
@@ -31,7 +37,7 @@ que está fuera de git; las instrucciones de cada una están dentro:
 | Clave | Qué añade |
 |---|---|
 | `EDGAR_USER_AGENT` | Tu nombre y tu correo, que es lo que pide la SEC. Sin ella no hay cuentas, ni valoración, ni una lista del día completa. **La primera que hay que poner.** |
-| `FINNHUB_API_KEY` | Noticias, calendario de resultados (sin él la app no sabe quién presenta esta semana), empresas comparables y cotizaciones en directo. |
+| `FINNHUB_API_KEY` | Noticias, calendario de resultados (sin él la app no sabe quién presenta esta semana, y lo advierte al recomendar una compra), empresas comparables y cotizaciones en directo. |
 | `FRED_API_KEY` | Curva de tipos y datos macro, y los tipos de cambio oficiales. |
 | `TWELVEDATA_API_KEY` | Otra fuente del histórico de precios. |
 | `ANTHROPIC_API_KEY` | La IA (de pago, solo cuando la pides). Ver `docs/IA.md`. |
@@ -60,6 +66,9 @@ cierre:
 ```cron
 30 22 * * 1-5  cd /ruta/al/repo/backend && .venv/bin/python scripts/evaluar_instantaneas.py >> ~/.instantaneas.log 2>&1
 ```
+
+La hora es la de tu máquina, y conviene que caiga tras el cierre de Nueva York. Si corre antes no
+pasa nada: la barra de ese día se deja para la pasada siguiente.
 
 ### Solo atiende a esta máquina
 
@@ -103,7 +112,7 @@ No negociables; el código y los tests los hacen cumplir.
 | Documento | De qué trata |
 |---|---|
 | `docs/MOTOR.md` | La lista del día, las reglas, el tamaño, el screener y los backtests |
-| `docs/CARTERA.md` | Tesis, recorrido, concentración y estrés |
+| `docs/CARTERA.md` | Tesis, anotar compras y ventas, recorrido, concentración y estrés |
 | `docs/PORTFOLIO_RISK.md` | Contribución al riesgo y coste de oportunidad |
 | `docs/VALORACION.md` | El informe completo, el DCF, el DCF inverso y los comparables |
 | `docs/OPCIONES.md` | Qué miden las señales de opciones y qué no |
@@ -112,7 +121,7 @@ No negociables; el código y los tests los hacen cumplir.
 | `docs/AVISOS.md` | La vigilancia con la app cerrada |
 | `docs/DECISION_REPLAY.md` | Instantáneas, «Qué cambió» y reconstrucción de una decisión |
 | `docs/EXPECTATION_TRACKING.md` | Lo que se esperaba frente a lo que salió |
-| `docs/PLAN_NAVEGACION.md` · `docs/INTERFAZ.md` | El menú y las pantallas · los colores y los gráficos |
+| `docs/PLAN_NAVEGACION.md` · `docs/INTERFAZ.md` | El menú y las pantallas · colores, gráficos, formularios y errores |
 | `docs/GLOSARIO.md` | Un término por concepto (lo comprueba un test) |
 | `docs/HISTORIAL.md` | Qué se hizo y por qué; lo citan los comentarios del código |
 

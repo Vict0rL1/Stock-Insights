@@ -24,6 +24,7 @@ export function ListaDeSeguimiento({ alCambiar }: { alCambiar?: () => void }) {
   }
   const [symbol, setSymbol] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [guardando, setGuardando] = useState(false)
 
   const quitar = async (id: number) => {
     setError(null)
@@ -38,6 +39,8 @@ export function ListaDeSeguimiento({ alCambiar }: { alCambiar?: () => void }) {
 
   const add = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (guardando) return
+    setGuardando(true)
     setError(null)
     try {
       await api.addToWatchlist({ symbol: symbol.trim().toUpperCase(), notes: null })
@@ -45,6 +48,8 @@ export function ListaDeSeguimiento({ alCambiar }: { alCambiar?: () => void }) {
       load()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error')
+    } finally {
+      setGuardando(false)
     }
   }
 
@@ -53,7 +58,7 @@ export function ListaDeSeguimiento({ alCambiar }: { alCambiar?: () => void }) {
       <div>
         <h2 className="text-sm font-semibold text-slate-800">Lista de seguimiento</h2>
         <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
-          Empresas que sigues sin tenerlas, con su precio de hoy.
+          Empresas que sigues sin tenerlas, con su último precio.
         </p>
       </div>
       <form aria-label="Añadir a la lista de seguimiento" onSubmit={add} className="flex flex-wrap gap-2">
@@ -63,8 +68,11 @@ export function ListaDeSeguimiento({ alCambiar }: { alCambiar?: () => void }) {
           placeholder="Añadir ticker"
           className="w-48 rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-sky-500 focus:outline-none"
         />
-        <button className="rounded-lg bg-slate-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-slate-700">
-          Añadir
+        <button
+          disabled={guardando}
+          className="rounded-lg bg-slate-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50"
+        >
+          {guardando ? 'Añadiendo…' : 'Añadir'}
         </button>
         {error && <span className="self-center text-sm text-red-600">{error}</span>}
       </form>

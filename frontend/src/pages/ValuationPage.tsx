@@ -13,10 +13,11 @@ import type {
 import { leerNumero, textoDeCampo } from '../lib/entrada'
 import { etiqueta } from '../lib/etiquetas'
 import { fmtCompacto, fmtNum, fmtPct, fmtPrecio, fmtValorRedondo } from '../lib/formato'
+import { leerRechazo } from '../lib/validacion'
 import { Ventana } from '../components/Ventana'
 import { MarcoTabla } from '../components/MarcoTabla'
 import { DeudaParcial } from '../components/ticker/DeudaParcial'
-import { BarraRango, textoRango } from '../components/valoracion/ResumenDcf'
+import { AvisoFinanciera, BarraRango, textoRango } from '../components/valoracion/ResumenDcf'
 import { PARAM_SIMBOLO } from '../components/valoracion/ruta'
 
 const ESCENARIOS = ['bajista', 'base', 'alcista'] as const
@@ -30,12 +31,13 @@ const TONO: Record<NombreEscenario, string> = {
 
 const pct = (v: number | null | undefined, d = 1) => fmtPct(v, d)
 
-function RangoGlobalPanel({ g }: { g: RangoGlobal }) {
+function RangoGlobalPanel({ g, avisoFinanciera }: { g: RangoGlobal; avisoFinanciera?: string }) {
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4">
       <h2 className="text-sm font-semibold text-slate-800">
         Rango de valor, del escenario más pesimista al más optimista
       </h2>
+      <AvisoFinanciera texto={avisoFinanciera} />
       <div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <span className="text-2xl font-semibold tabular-nums text-slate-900">
           {textoRango(g.bajo, g.alto)}
@@ -319,7 +321,11 @@ function InversoPanel({ inv }: { inv: DcfInverso }) {
                 {pct(p.discount_rate, 0)}
               </span>
               {p.crecimiento_implicito === null ? (
-                <span className="text-xs text-amber-800">fuera de rango</span>
+                // Por qué lado se sale: «fuera de rango» no decía si el precio pide más
+                // de lo que mide el cálculo o descuenta un desplome (24 dic).
+                <span className="text-xs text-amber-800" title={p.motivo ?? undefined}>
+                  {p.texto ?? 'fuera de rango'}
+                </span>
               ) : (
                 <>
                   <div className="relative h-2 flex-1 rounded-full bg-slate-100">
@@ -381,7 +387,12 @@ export function ComparablesPanel({ c }: { c: Comparables }) {
             <span className="text-lg font-semibold tabular-nums text-slate-900">
               {/* Con los dos decimales con que se sirven: con uno, 22,44 fuera de
                   15,02–22,36 se leía «15,0 – 22,4 · cotiza a 22,4 (fuera)» (revisión 11). */}
-              {c.etiqueta_multiplo} {fmtNum(c.intervalo.bajo)} – {fmtNum(c.intervalo.alto)}
+              {/* Un extremo bajo en cero es que la muestra no pone límite por abajo
+                  (salía «P/E -0,34 – 34,66»; 24 dic), no un suelo. */}
+              {c.etiqueta_multiplo}{' '}
+              {c.intervalo.bajo > 0
+                ? `${fmtNum(c.intervalo.bajo)} – ${fmtNum(c.intervalo.alto)}`
+                : `hasta ${fmtNum(c.intervalo.alto)}`}
             </span>
             <span className="text-sm text-slate-500">
               cotiza a{' '}
@@ -503,37 +514,16 @@ export function leerEntradas(textos: TextosEntrada): { valores: EntradasPropias;
  *  backend usó en una valoración en que no mandaste las tuyas. */
 type EntradasDelFiling = { symbol: string; valores: Partial<Record<CampoEntrada, number | null>> }
 
-/** Cómo se nombra cada campo que el backend valida, y los que van en porcentaje. */
-const NOMBRE_DE_CAMPO: Record<string, string> = {
-  growth_rate: 'el crecimiento del FCF',
-  discount_rate: 'el WACC',
-  terminal_growth: 'la perpetuidad',
-  years: 'los años de proyección',
-  base_fcf: 'el FCF de partida',
-  net_debt: 'la deuda neta',
-  shares_outstanding: 'las acciones en circulación',
-}
-const EN_PORCENTAJE = new Set(['growth_rate', 'discount_rate', 'terminal_growth'])
-const LIMITE: Record<string, string> = { ge: 'como mínimo', le: 'como máximo', gt: 'más de', lt: 'menos de' }
-
 /** Un 422 de validación del módulo, en español y con las unidades de pantalla:
  *  «el cálculo admite como mínimo -50 % en el crecimiento del FCF del escenario
  *  bajista (hay -75 %)». El mensaje de Pydantic decía «Input should be greater
- *  than or equal to -0.5», en inglés y en tanto por uno (revisión 14, H3). */
+ *  than or equal to -0.5», en inglés y en tanto por uno (revisión 14, H3). El
+ *  campo, sus límites y sus unidades los lee `lib/validacion.ts`, como en el
+ *  resto de los formularios. */
 export function textoDeValidacion(errores: ErrorDeValidacion[]): string {
   const partes = errores.flatMap((e) => {
-    const campo = String(e.loc[e.loc.length - 1])
-    const nombre = NOMBRE_DE_CAMPO[campo]
-    if (!nombre) return []
-    const cifra = (v: unknown) =>
-      typeof v !== 'number' ? null : EN_PORCENTAJE.has(campo) ? fmtPct(v, 1, { ceros: false }) : fmtNum(v, 2, { ceros: false })
-    const escenario = e.loc[1] === 'escenarios' && typeof e.loc[2] === 'string' ? ` del escenario ${etiqueta(e.loc[2])}` : ''
-    const hay = cifra(e.input)
-    const limite = Object.entries(e.ctx ?? {}).flatMap(([k, v]) => {
-      const c = cifra(v)
-      return Object.hasOwn(LIMITE, k) && c !== null ? [`${LIMITE[k]} ${c}`] : []
-    })
-    return [`${limite.length ? limite.join(' y ') : 'otro valor'} en ${nombre}${escenario}${hay ? ` (hay ${hay})` : ''}`]
+    const { nombre, limite, hay } = leerRechazo(e)
+    return nombre ? [`${limite ?? 'otro valor'} en ${nombre}${hay ? ` (hay ${hay})` : ''}`] : []
   })
   const que = partes.length ? `el cálculo admite ${partes.join('; ')}` : 'lo enviado no es válido'
   return `No se puede calcular: ${que}. Corrige lo escrito y vuelve a calcular.`
@@ -611,6 +601,11 @@ export function ValuationPage() {
   const [seQueda, setSeQueda] = useState(false)
   // La empresa de lo que se ve; `correr` no depende del estado (`useCallback`).
   const vista = useRef<string | null>(null)
+  // La última valoración pedida. Con dos empresas seguidas, la respuesta lenta de
+  // la primera llegaba después y pisaba a la segunda: el rango de una bajo el
+  // nombre de la otra (24 dic). Una que ya no es la última no toca
+  // nada: ni lo que se ve, ni el error, ni el «Calculando…» de la vigente.
+  const ultima = useRef(0)
   // Cada valoración monta los escenarios de nuevo: lo escrito a medias en un
   // campo no se queda encima de los supuestos que acaban de llegar.
   const [version, setVersion] = useState(0)
@@ -618,12 +613,14 @@ export function ValuationPage() {
 
   const correr = useCallback(
     async (s: string, escenarios?: Record<string, SupuestosEscenario>, entradas: EntradasPropias = {}) => {
+      const turno = ++ultima.current
       setBusy(true)
       setError(null)
       setFaltaDato(false)
       setSeQueda(false)
       try {
         const d = await api.valorar(s, { ...(escenarios ? { escenarios } : {}), ...entradas })
+        if (turno !== ultima.current) return
         setData(d)
         setSymbol(s)
         vista.current = s
@@ -647,6 +644,7 @@ export function ValuationPage() {
         )
         setVersion((v) => v + 1)
       } catch (e) {
+        if (turno !== ultima.current) return
         // Un 422 de validación es lo escrito, que no cabe en lo que admite el
         // cálculo (un crecimiento por debajo del −50 %): se dice en español y la
         // valoración de antes se queda, con lo escrito en sus campos. Antes
@@ -683,7 +681,7 @@ export function ValuationPage() {
           }))
         }
       } finally {
-        setBusy(false)
+        if (turno === ultima.current) setBusy(false)
       }
     },
     [],
@@ -786,9 +784,13 @@ export function ValuationPage() {
         />
       </section>
 
+      {/* De qué empresa es lo que se ve: ningún panel lo decía, y mientras se
+          calcula otra la caja ya dice la nueva (24 dic). */}
+      {data && <h2 className="text-base font-semibold text-slate-800">Valoración de {symbol}</h2>}
+
       {data && (
         <>
-          {data.rango_global && <RangoGlobalPanel g={data.rango_global} />}
+          {data.rango_global && <RangoGlobalPanel g={data.rango_global} avisoFinanciera={data.aviso_financiera} />}
           <SensibilidadPanel s={data.sensibilidad} />
           <Escenarios
             key={version}

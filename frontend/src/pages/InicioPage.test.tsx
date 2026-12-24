@@ -103,6 +103,8 @@ describe('atencionesDeInicio', () => {
       alerta({ id: 1, symbol: 'AAA', triggered: true }),
       alerta({ id: 2, symbol: 'BBB', triggered: null, estado: 'sin_precio' }),
       alerta({ id: 3, symbol: 'CCC', triggered: true, active: false }),
+      // Gastada en octubre y hoy sin precio: ya no va a saltar, así que tampoco «no se sabe».
+      alerta({ id: 4, symbol: 'DDD', triggered: null, estado: 'sin_precio', triggered_at: '2026-10-06T15:00:00+00:00' }),
     ])
     expect(lista.map((a) => [a.tono, a.de, a.titulo])).toEqual([
       ['rojo', 'alerta', 'Saltó tu alerta de AAA'],

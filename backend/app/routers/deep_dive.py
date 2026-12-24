@@ -7,6 +7,8 @@ puedas leer el informe entero sin gastar nada en Claude.
 
 from __future__ import annotations
 
+from app import desdoblamientos
+from app.analisis_empresa import barras_de_hoy
 from app.formato import fmt_compacto, fmt_fecha, fmt_frente, fmt_num, fmt_pct, fmt_precio
 from app.llm.signal_llm import FRONTERAS_ETIQUETA
 
@@ -16,11 +18,13 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.analysis.deep_dive import VENTANA_RESULTADOS_DIAS, assemble, frente
-from app.analysis.health import ALTMAN_RIESGO, ALTMAN_SEGURA
+from app.analysis.health import ALTMAN_RIESGO, ALTMAN_SEGURA, es_financiera
+from app.analysis.valuation import aviso_de_financiera
 from app.analysis.factors import build_raw_factors, composite_score, family_scores, zscores
 from app.analysis.fundamentals import derive_ratio_series, nota_deuda_parcial
 from app.analysis.signal import build_signal
-from app.analysis.valuation_history import valuation_vs_history
+from app.analysis.valuation import base_de_acciones
+from app.analysis.valuation_history import sin_base_de_acciones, valuation_vs_history
 from app.datos import numero as datos_numero
 from app.cache.cache import MarketDataService
 from app.db.engine import get_session
@@ -29,7 +33,7 @@ from app.deps import get_llm, get_service
 from app.llm.base import LLMProvider, LLMUnavailableError
 from app.providers.base import DataNotFoundError
 from app.providers.router import AllProvidersFailedError
-from app.simbolos import SimboloRuta, validar_simbolo
+from app.simbolos import SimboloRuta, misma_empresa, validar_simbolo
 
 router = APIRouter(prefix="/api/deep-dive", tags=["deep-dive"])
 
@@ -154,22 +158,37 @@ def deep_dive(
                 "registradas en la SEC (no aplica a cotizadas extranjeras sin ADR)."
             ),
         )
-    periods = financials["periods"]
-    financials = {**financials, "ratios": derive_ratio_series(periods)}
-
-    profile = _safe(service, "profile", symbol=symbol) or {"symbol": symbol}
+    # El BPA y las acciones, en la escala del precio; sin saber los desdoblamientos,
+    # fuera: ni el crecimiento del BPA ni la historia de múltiplos se pueden medir.
+    financials = desdoblamientos.cuentas_de_hoy(service, symbol, financials)
+    # Sin rellenar para `base`: con el relleno, un perfil que no llegó parecía uno sin capitalización.
+    perfil = _safe(service, "profile", symbol=symbol)
+    profile = perfil or {"symbol": symbol}
     quote = _safe(service, "quote", symbol=symbol)
+    base = base_de_acciones(financials, quote, perfil)
+    para_el_dcf = financials["periods"]
+    periods = desdoblamientos.para_comparar(financials)
+    financials = {**financials, "periods": periods, "ratios": derive_ratio_series(periods)}
     history = _safe(service, "price_history", symbol=symbol, interval="1day", outputsize=5000)
     filings_payload, filings_caidos = _consultar(service, "filings", symbol=symbol)
     filings_payload = filings_payload or {}
 
+    # El histórico vive horas en la caché y las cuentas van ya en la escala de hoy: con un
+    # desdoblamiento entre medias, los múltiplos de cada año saldrían multiplicados.
+    barras, _ = barras_de_hoy(service, symbol, history, (history or {}).get("bars", []), (quote or {}).get("price"))
     valuation = valuation_vs_history(
         periods,
         filings_payload.get("filings", []),
-        (history or {}).get("bars", []),
+        barras,
         (quote or {}).get("price"),
         years=history_years,
+        fuente_precios=(history or {}).get("source"),
     )
+    sin_escala = base["motivo"] or periods[-1].get("sin_escala")
+    if sin_escala:
+        valuation = sin_base_de_acciones(valuation, sin_escala)
+    hay_multiplos = any(m.get("available") for m in valuation["multiples"].values())
+    valuation["caveats"] += [n for n in (desdoblamientos.nota(periods), hay_multiplos and base["aviso"]) if n]
 
     # Riesgo de mercado desde el histórico ya descargado (coste cero).
     risk = None
@@ -203,7 +222,7 @@ def deep_dive(
     )
     # None, no []: «no se pudo consultar» no es «no hay ninguno».
     earnings = None if calendario_caido else [
-        e for e in (calendar or {}).get("events", []) if e.get("symbol") == symbol
+        e for e in (calendar or {}).get("events", []) if misma_empresa(e.get("symbol"), symbol)
     ]
 
     report = assemble(
@@ -216,14 +235,22 @@ def deep_dive(
         signal=signal,
         earnings=earnings,
         filings=None if filings_caidos else filings_payload.get("filings", []),
-        events=[],
-        dcf=_dcf_defaults(periods, quote, financials.get("source", "edgar"), financials.get("moneda")),
+        dcf=_dcf_defaults(para_el_dcf, quote, financials.get("source", "edgar"), financials.get("moneda"),
+                          base["motivo"]),
     )
     report["generated_at"] = datetime.now(timezone.utc).isoformat()
+    # El mismo aviso que el módulo Valoración junto al rango de un banco.
+    aviso = aviso_de_financiera(periods, es_financiera(profile.get("sector"), profile.get("industry")))
+    if aviso and report["dcf"]["disponible"]:
+        report["dcf"]["aviso_financiera"] = aviso
+    de_las_acciones = " ".join(n for n in (desdoblamientos.nota(para_el_dcf[-1:]), base["aviso"]) if n)
+    if de_las_acciones and report["dcf"]["disponible"]:
+        report["dcf"]["aviso_acciones"] = de_las_acciones
     return report
 
 
-def _dcf_defaults(periods: list[dict], quote: dict | None, source: str, moneda: str | None) -> dict:
+def _dcf_defaults(periods: list[dict], quote: dict | None, source: str, moneda: str | None,
+                  otra_accion: str | None = None) -> dict:
     """El DCF del módulo Valoración con los datos del informe, para no obligar a
     ir a otra pestaña a verlo.
 
@@ -246,6 +273,9 @@ def _dcf_defaults(periods: list[dict], quote: dict | None, source: str, moneda: 
     # ni por qué, mientras la pestaña Valoración de la misma ficha enseñaba tres
     # rangos con el mismo filing (revisión 15, H7).
     motivo = _sin_dcf_precargado(fcf, acciones, c["net_debt"], c["fiscal_year"])
+    if motivo is None and otra_accion:
+        motivo = (f"El informe no precarga el DCF: {otra_accion}. El análisis completo deja escribir las acciones "
+                  "en la escala del precio.")
     if motivo:
         return {"disponible": False, "motivo": motivo}
     # Sin deuda neta, cada escenario sale «no disponible» con el motivo: nunca
@@ -368,7 +398,8 @@ def _narrative_prompt(symbol: str, report: dict) -> str:
             val_lines.append(
                 f"- {label}: actual {fmt_num(entry.get('current'))}, mediana histórica "
                 f"{fmt_num(entry.get('median'))}, rango {fmt_num(entry.get('min'))}–{fmt_num(entry.get('max'))} "
-                f"(percentil {pct(entry.get('percentile'))}, {entry.get('n')} observaciones)"
+                f"(percentil {pct(entry.get('percentile'))}, {entry.get('n')} observaciones "
+                f"desde el {fmt_fecha(entry.get('desde'))})"
             )
 
     risks = "\n".join(
@@ -441,7 +472,7 @@ Bruto {pct(margins.get('current', {}).get('gross_margin'))} | Operativo {frente(
 Tendencia del margen operativo: {margins.get('trends', {}).get('operating_margin') or 'sin determinar'}
 
 DEUDA
-Deuda neta: {fmt_compacto(debt.get('net_debt'))} | Deuda/capital: {frente('debt_to_equity', debt.get('debt_to_equity'))}
+Deuda neta: {fmt_compacto(debt.get('net_debt'))} | Deuda/capital: {debt.get('deuda_capital_motivo') or frente('debt_to_equity', debt.get('debt_to_equity'))}
 Cobertura de intereses: {frente('interest_coverage', debt.get('interest_coverage'))}
 {linea_altman}
 Piotroski F: {_piotroski(debt.get('piotroski_f'))}
@@ -452,7 +483,7 @@ Conversión beneficio→caja: {frente('fcf_conversion', cash.get('current', {}).
 Intensidad de capex: {pct(cash.get('current', {}).get('capex_intensity'))}
 Tendencia del FCF: {cash.get('fcf_trend') or 'sin determinar'}
 
-VALORACIÓN FRENTE A SU PROPIA HISTORIA ({valuation.get('years_covered')} años)
+VALORACIÓN FRENTE A SU PROPIA HISTORIA
 {chr(10).join(val_lines) or '- Sin histórico suficiente'}
 Lectura: {valuation.get('reading')}
 

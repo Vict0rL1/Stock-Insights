@@ -1,7 +1,7 @@
-# La interfaz: color y gráficos
+# La interfaz: color, gráficos y formularios
 
-Por qué los colores se llaman como se llaman y qué se aprendió dibujando los gráficos. El menú
-y las pantallas, en `PLAN_NAVEGACION.md`.
+Por qué los colores se llaman como se llaman, qué se aprendió dibujando los gráficos y cómo se
+dice que algo se ha rechazado o ha fallado. El menú y las pantallas, en `PLAN_NAVEGACION.md`.
 
 ## Tema oscuro por inversión de paleta
 
@@ -20,7 +20,7 @@ sobre oscuro serían manchas.
 
 ## RSI y MACD dibujados, no solo transportados
 
-la lista de pendientes: «los datos ya viajan en el API, solo falta dibujarlos». Era literal:
+Decía la lista de pendientes: «los datos ya viajan en el API, solo falta dibujarlos». Era literal:
 la serie completa del RSI y las tres del MACD llegaban en cada respuesta de
 histórico y **solo se usaba el último valor del RSI**, como número suelto en la
 cabecera. Un 50 no dice nada; un 50 que viene bajando desde 80 dice bastante.
@@ -39,6 +39,18 @@ Dos decisiones que los hacen legibles en vez de decorativos:
   salen las bandas: las marcas automáticas caían en 75 y 25, debajo de ellas.
 - **El histograma del MACD va en verde o rojo según el signo**, porque el signo
   ES la señal y un solo color la escondería.
+
+**El rango es lo que se enseña, no con lo que se calcula.** `/api/stocks/{s}/history` pide
+siempre 600 barras diarias o 730 semanales, calcula las medias, el RSI y el MACD, y recorta
+después. Con solo las barras del rango, el RSI de Bitcoin era 44,3 en 1Y y 21,4 (sobreventa) en
+1M el mismo día, y la media de 200 no existía por debajo del año. El recorte es por fecha,
+contando hacia atrás desde la última barra (`indicators.primera_barra`): contando 252 barras, el
+«1Y» de una cripto, que cotiza todos los días, eran ocho meses. «YTD» arranca en el último cierre
+del año anterior, que es su base, con el año de Nueva York.
+
+**En 5Y y 10Y cada vela es una semana, y las medias también**: la leyenda dice «SMA 200 semanas»
+y el pie, que la media de 200 sesiones con que la app mide la tendencia está en los rangos de un
+año o menos.
 
 ### Lo que costó cuatro intentos, medido en vez de adivinado
 
@@ -101,3 +113,19 @@ rojo.
    asimétrico (−40 a +50) el cero real cae bastante a la izquierda. El corte de
    color marca el cero exacto y la etiqueta decía otra cosa: un eje mal rotulado
    desmiente al propio dibujo. Ahora se posiciona donde cae.
+
+## Formularios y errores: con qué palabras se dice que no
+
+**Un rechazo de validación se escribe en español y nombra el campo.** 0 acciones daba «Input
+should be greater than 0»; ahora, «Número de acciones: tiene que ser más de 0 (hay 0)». Lo traduce
+`frontend/src/lib/validacion.ts`, uno solo para todos los formularios y para Valoración: un campo
+nuevo que escriba una persona necesita su nombre en `NOMBRE_DE_CAMPO` y, si se teclea en %, estar en
+`EN_PORCENTAJE`. El mensaje que ya escribió el backend en español pasa tal cual.
+
+**Mientras se guarda no se puede enviar otra vez.** Guardar puede tardar (el histórico, el perfil
+de la empresa) y dos clics a 150 ms anotaban dos lotes. El botón se desactiva y dice lo que hace
+(«Anotando…»); en la compra y la venta se bloquean también los campos, para que lo que se guarda
+sea lo que se ve.
+
+**Un bloque que falla al pintarse no se lleva el menú.** `ErrorBoundary` rodea la página dentro de
+`Layout`, y otra vez toda la app como última red; al cambiar de dirección vuelve a intentarlo.

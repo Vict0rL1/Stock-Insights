@@ -6,7 +6,7 @@
  * el 75 y el 25). jsdom no tiene canvas: se comprueba lo que se le pide a la
  * librería.
  */
-import { render } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { History } from '../api/types'
 import { PriceChart } from './PriceChart'
@@ -87,6 +87,16 @@ describe('PriceChart: la página es de la página', () => {
 
   it('los bordes fijos: sin hueco a la derecha y la primera fecha entera', () => {
     expect(opcionesDelGrafico().timeScale).toMatchObject({ fixLeftEdge: true, fixRightEdge: true })
+  })
+})
+
+describe('PriceChart: la leyenda', () => {
+  it('con barras semanales, las medias son de semanas', () => {
+    render(<PriceChart history={{ ...HISTORICO, interval: '1week', range: '5Y' }} />)
+    expect(screen.getByText('SMA 200 semanas')).toBeInTheDocument()
+    cleanup()
+    render(<PriceChart history={{ ...HISTORICO, interval: '1day' }} />)
+    expect(screen.getByText('SMA 200')).toBeInTheDocument()
   })
 })
 

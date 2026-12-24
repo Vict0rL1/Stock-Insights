@@ -26,7 +26,7 @@ from fastapi.testclient import TestClient
 from app.analysis.decision import _stop_pct, decide, stop_en_rejilla, stop_guardado, vol_diaria_pct
 from app.analysis.markets import DEFAULT_MARKET, parametros_lista_diaria
 from app.cache.cache import CacheStore
-from app.contexto_cartera import estado_del_stop, posiciones_para_decidir, stops_de_la_cartera
+from app.contexto_cartera import estado_del_stop, posiciones_para_decidir
 from app.datos import redondear_precio
 from app.db.engine import get_session
 from app.db.models import CashBalance, Instrument, Position

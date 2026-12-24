@@ -29,7 +29,6 @@ class Settings(BaseSettings):
 
     finnhub_api_key: str = ""
     twelvedata_api_key: str = ""
-    alphavantage_api_key: str = ""
     fred_api_key: str = ""
     anthropic_api_key: str = ""
     # El modelo de Claude (ítem 1.11). Sonnet 5.5 basta para extraer con forma
@@ -107,8 +106,14 @@ CACHE_TTL_SECONDS: dict[str, int] = {
     "etf_data": 7 * 24 * 3600,   # composición de ETFs: 7 días
     # Cadena de opciones: 1 h. La IV se mueve durante la sesión, pero cada
     # consulta son seis peticiones HTTP a Yahoo y refrescarla por minuto no
-    # cambiaría ninguna lectura de las que hace este panel.
+    # cambiaría ninguna lectura de las que hace este panel. La del mercado cerrado,
+    # sin horquillas, no se guarda (`validacion._cadena_opciones`).
     "options_chain": 3600,
+    # «Yahoo no da horquillas de este símbolo», para no volver a pedir la cadena en cada
+    # visita. Hasta cuándo vale lo dice la propia fila (la próxima apertura, o unos
+    # minutos en sesión: `routers/options.py`); esto solo tiene que cubrir el cierre más
+    # largo, del viernes por la tarde al lunes a las 9:30.
+    "opciones_sin_horquillas": 3 * 24 * 3600,
     "bulk_momentum": 6 * 3600,   # momentum de un universo entero: 6 h
     "daily_picks": 6 * 3600,     # lista diaria ya puntuada: 6 h
 }
@@ -120,7 +125,6 @@ CACHE_TTL_SECONDS: dict[str, int] = {
 PROVIDER_RATE_LIMITS: dict[str, tuple[tuple[int, int], ...]] = {
     "finnhub": ((60, 60),),                       # 60 llamadas / minuto
     "twelvedata": ((8, 60), (800, 24 * 3600)),    # 8/min y 800 créditos/día
-    "alphavantage": ((25, 24 * 3600),),           # 25/día — no se usa por defecto
     "fred": ((120, 60),),                         # generoso; límite nominal
     "edgar": ((300, 60),),                        # SEC pide <=10 req/s; margen amplio
     "yfinance": ((60, 60),),                      # no oficial: autolimitación prudente

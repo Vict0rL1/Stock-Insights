@@ -112,9 +112,26 @@ def unidad_de(clave: str | None) -> str:
 
 # Ventana de noticias que se mira. Más atrás sería repetir avisos ya vistos.
 DIAS_NOTICIAS = 14
-# Un titular tiene que traer la palabra entera, no como parte de otra: buscar
-# «cae» dentro de «cadena» convertiría el vigilante en un generador de ruido.
+# Una palabra casa al principio de otra, nunca en medio: «recall» no está en
+# «precalling».
 _NO_PALABRA = r"(?:^|[^0-9a-záéíóúüñ])"
+# Hasta estas letras, además entera. Con «SEC» solo por el principio, «second
+# quarter» y «sector» cruzaban el punto, y la posición se quedaba en «Revisar» para
+# siempre; igual «AI» con «airlines» y «ban» con «bank» (24 dic). Las más largas
+# siguen casando por la raíz, que es como se escriben («investiga» → «investigará»,
+# «bankrupt» → «bankruptcy»): exigirlas enteras apagaría avisos buenos.
+LETRAS_DE_UNA_CORTA = 4
+
+
+def _patron(palabra: str) -> str:
+    """La expresión con que se busca `palabra` (ya normalizada) en un titular."""
+    patron = _NO_PALABRA + re.escape(palabra)
+    if len(palabra) > LETRAS_DE_UNA_CORTA:
+        return patron
+    # Entera, con sus formas corrientes: plural («demos», «losses») y pasado o gerundio
+    # del inglés («fine» → «fined», «hack» → «hacked», «ban» → «banned»).
+    verbo = rf"{re.escape(palabra[-1])}?(?:ed|ing)" + ("|d" if palabra.endswith("e") else "")
+    return patron + rf"(?:s|es|{verbo})?(?![0-9a-záéíóúüñ])"
 
 
 def copia_vieja(antiguedad_segundos, ahora: datetime) -> str:
@@ -154,7 +171,8 @@ def lecturas_de_unidad(config: dict) -> dict | None:
     return {"guardado": umbral, "escrito": escrito}
 
 
-def _comprobar_umbral(valor: float | None, config: dict, etiqueta: str) -> dict | None:
+def _comprobar_umbral(valor: float | None, config: dict, etiqueta: str,
+                      sin_lectura: str | None = None) -> dict | None:
     op = config.get("op")
     umbral = config.get("umbral")
     if op not in OPERADORES or umbral is None:
@@ -167,6 +185,19 @@ def _comprobar_umbral(valor: float | None, config: dict, etiqueta: str) -> dict 
     # Las dos lecturas viajan aunque falte el dato: confirmar la unidad no
     # depende de que este ejercicio se pueda medir.
     con_lecturas = {"lecturas": dudosa} if dudosa else {}
+    if valor is None and sin_lectura:
+        # Con el patrimonio negativo el ratio cambia de signo: ABBV pasó de 20,19 a
+        # −20,64, el punto «> 3» decía «todavía no lo cruza» y la tesis volvía sola
+        # a «intacta» justo al empeorar (revisión del 24 dic).
+        return {
+            "salta": False,
+            "medible": False,
+            "motivo": (
+                f"{etiqueta} no tiene lectura en el último ejercicio ({sin_lectura}). Eso no es estar a "
+                "salvo del umbral: el disparador queda sin comprobar en vez de darse por bueno."
+            ),
+            **con_lecturas,
+        }
     if valor is None:
         return {
             "salta": False,
@@ -241,7 +272,8 @@ def evaluar_metrica(config: dict, ratios: list[dict]) -> dict:
     if not ratios:
         return {"salta": False, "medible": False,
                 "motivo": "Sin estados financieros con los que comprobarlo."}
-    resultado = _comprobar_umbral(ratios[-1].get(clave), config, etiqueta)
+    sin_lectura = (ratios[-1].get("sin_lectura") or {}).get(clave)
+    resultado = _comprobar_umbral(ratios[-1].get(clave), config, etiqueta, sin_lectura)
     resultado["ejercicio"] = ratios[-1].get("fiscal_year")
     if clave == "roic":
         # El ROIC sale con un impuesto supuesto, no con el de la empresa: un punto
@@ -250,8 +282,13 @@ def evaluar_metrica(config: dict, ratios: list[dict]) -> dict:
         resultado["aviso"] = " ".join(a for a in (resultado.get("aviso"), aviso_roic()) if a)
     # La tendencia acompaña al veredicto: cruzar el umbral bajando de tres años
     # de caídas no es lo mismo que cruzarlo tras un año malo aislado.
-    serie = [r.get(clave) for r in ratios[-4:] if r.get(clave) is not None]
-    if len(serie) >= 3:
+    ventana = ratios[-4:]
+    serie = [r.get(clave) for r in ventana if r.get(clave) is not None]
+    # Con un ejercicio sin lectura en la ventana no hay tendencia, como en
+    # `deep_dive.debt_section`: los años que quedan se saltan justo el peor. Con un
+    # patrimonio de 18.000, 9.000, −1.790 y 20.000 M la deuda/capital salía 3,0, 6,0 y
+    # 2,7, «bajando», sin decir que en medio hubo un año en negativo.
+    if len(serie) >= 3 and not any((r.get("sin_lectura") or {}).get(clave) for r in ventana):
         umbral = datos.numero(config.get("umbral"))
         resultado["serie"] = [_de_su_lado(v, umbral) for v in serie]
         resultado["tendencia"] = (
@@ -331,7 +368,7 @@ def evaluar_noticia(
         texto = _normalizar(f"{n.get('headline') or ''} {n.get('summary') or ''}")
         casadas = [
             p for p in palabras
-            if re.search(_NO_PALABRA + re.escape(_normalizar(p)), texto)
+            if re.search(_patron(_normalizar(p).strip()), texto)
         ]
         if casadas:
             coincidencias.append(
@@ -388,7 +425,9 @@ def evaluar_noticia(
         "aviso": (
             "Esto BUSCA PALABRAS, no entiende. Da falsos positivos (la palabra "
             "puede referirse a otra empresa del titular) y se pierde lo que venga "
-            "dicho de otra forma («revisión voluntaria» no contiene «recall»). Es "
+            "dicho de otra forma («revisión voluntaria» no contiene «recall»). Una "
+            f"palabra de hasta {LETRAS_DE_UNA_CORTA} letras se busca entera; una más larga, también al "
+            "principio de otra («investiga» encuentra «investigará»). Es "
             "una red de arrastre gruesa, no vigilancia."
         ),
     }
@@ -450,6 +489,13 @@ def estado_de_la_tesis(vigilancia: dict) -> str:
     return "intacta"
 
 
+# El patrimonio negativo no es «falta un dato»: el dato está y no tiene lectura, y el
+# resumen lo negaba justo encima del punto que lo explicaba (revisión del 24 dic).
+POR_QUE_SIN_COMPROBAR = (
+    "falta un dato, el ratio no tiene lectura o el punto hay que rehacerlo; cada uno dice por qué"
+)
+
+
 def _resumen(saltan: int, sin_medir: int, total: int) -> str:
     if total == 0:
         return (
@@ -471,7 +517,7 @@ def _resumen(saltan: int, sin_medir: int, total: int) -> str:
         partes.append(
             ("El único punto de invalidación no se pudo comprobar" if total == 1
              else f"Los {total} puntos de invalidación no se pudieron comprobar")
-            + " (falta un dato o el punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien."
+            + f" ({POR_QUE_SIN_COMPROBAR}) — que no es lo mismo que estar bien."
         )
         return " ".join(partes)
     elif sin_medir:
@@ -483,8 +529,8 @@ def _resumen(saltan: int, sin_medir: int, total: int) -> str:
                       else f"Ninguno de los {total} puntos de invalidación se ha cruzado.")
     if sin_medir:
         partes.append(
-            f"{sin_medir} {plural(sin_medir, 'no se pudo comprobar', 'no se pudieron comprobar')} (falta un dato o el "
-            "punto hay que rehacerlo; cada uno dice por qué) — que no es lo mismo que estar bien."
+            f"{sin_medir} {plural(sin_medir, 'no se pudo comprobar', 'no se pudieron comprobar')} "
+            f"({POR_QUE_SIN_COMPROBAR}) — que no es lo mismo que estar bien."
         )
     return " ".join(partes)
 

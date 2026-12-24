@@ -8,7 +8,7 @@
      "latest_revenue": null,
      "market_cap": null,
      "name": null,
-     "note": "El desglose por segmento y la concentración de clientes no salen de companyfacts de EDGAR: para eso hay que leer el 10-K (enlace en la pestaña Filings).",
+     "note": "El desglose por segmento y la concentración de clientes no salen de companyfacts de EDGAR: para eso hay que leer el 10-K (enlace en Novedades › Filings).",
      "revenue_by_year": [
       {
        "revenue": null,
@@ -168,7 +168,12 @@
      "acceleration": null,
      "eps_cagr": null,
      "fcf_cagr": null,
-     "reading": "Sin histórico suficiente para medir el crecimiento.",
+     "motivos": [
+      "el último ejercicio (2025) no trae ingresos",
+      "el último ejercicio (2025) no trae BPA",
+      "el último ejercicio (2025) no trae flujo de caja libre"
+     ],
+     "reading": "No se puede medir el crecimiento de los ingresos: el último ejercicio (2025) no trae ingresos.",
      "revenue_cagr": null,
      "revenue_cagr_3y": null,
      "ventana_nominal": 5,
@@ -272,7 +277,7 @@
       }
      },
      "reading": "Sin histórico suficiente para situar la valoración actual.",
-     "years_covered": 10
+     "years_covered": null
     },
     "verdict": {
      "alcance": "Lectura del ejercicio anual 2025 y de la valoración frente a su propia historia; la fuente no trae trimestres, así que no se sabe si hay alguno publicado después. El DCF precargado de más abajo no entra en ella: es un rango con supuestos, no un dato.",
@@ -926,6 +931,11 @@
       "crecimiento_5a": {
        "eps_cagr": null,
        "fcf_cagr": null,
+       "motivos": [
+        "el último ejercicio (2025) no trae ingresos",
+        "el último ejercicio (2025) no trae BPA",
+        "el último ejercicio (2025) no trae flujo de caja libre"
+       ],
        "revenue_cagr": null,
        "years": 0
       },
@@ -1962,6 +1972,11 @@
       "crecimiento_5a": {
        "eps_cagr": null,
        "fcf_cagr": null,
+       "motivos": [
+        "el último ejercicio (2025) no trae ingresos",
+        "el último ejercicio (2025) no trae BPA",
+        "el último ejercicio (2025) no trae flujo de caja libre"
+       ],
        "revenue_cagr": null,
        "years": 0
       },
@@ -3637,6 +3652,11 @@
       "crecimiento_5a": {
        "eps_cagr": null,
        "fcf_cagr": null,
+       "motivos": [
+        "el último ejercicio (2025) no trae ingresos",
+        "el último ejercicio (2025) no trae BPA",
+        "el último ejercicio (2025) no trae flujo de caja libre"
+       ],
        "revenue_cagr": null,
        "years": 0
       },
@@ -4046,6 +4066,11 @@
     "growth": {
      "eps_cagr": null,
      "fcf_cagr": null,
+     "motivos": [
+      "el último ejercicio (2025) no trae ingresos",
+      "el último ejercicio (2025) no trae BPA",
+      "el último ejercicio (2025) no trae flujo de caja libre"
+     ],
      "revenue_cagr": null,
      "years": 0
     },

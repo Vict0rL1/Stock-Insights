@@ -9,12 +9,13 @@ idénticas del mismo día.
 from __future__ import annotations
 
 import math
-from datetime import date, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from app.avisos import dia_et
 from app.db.engine import get_session
 from app.db.models import OptionsSnapshot
 from app.deps import get_service
@@ -22,7 +23,15 @@ from app.main import app
 from app.providers.base import DataNotFoundError, iso_utc
 from tests.test_scan import FakeCache
 
-HOY = date.today()
+# El día en Nueva York, como la ruta: con el de la máquina (UTC), estos tests
+# fallarían entre las 0:00 y las 5:00.
+HOY = dia_et(datetime.now(timezone.utc))
+VENCIMIENTOS = [(HOY + timedelta(days=d)).isoformat() for d in (14, 45, 120)]
+
+
+def _desglose(oi=1000, volumen=200):
+    """Lo guardado de un día: los tres vencimientos que cotizan, con ese recuento cada uno."""
+    return {v: {"oi": oi, "volumen": volumen} for v in VENCIMIENTOS}
 
 
 def _bs(spot, strike, iv, años, r=0.04, tipo="call"):
@@ -37,11 +46,11 @@ def _bs(spot, strike, iv, años, r=0.04, tipo="call"):
     return strike * math.exp(-r * años) * n(-d2) - spot * n(-d1)
 
 
-def _contratos(spot=100.0, dias=(14, 45, 120), iv_base=(0.42, 0.34, 0.32)):
+def _contratos(spot=100.0, dias=(14, 45, 120), iv_base=(0.42, 0.34, 0.32), hoy=HOY):
     """Cadena con la MISMA forma que devuelve el proveedor: fechas en texto."""
     out = []
     for d, iv_atm in zip(dias, iv_base):
-        venc = HOY + timedelta(days=d)
+        venc = hoy + timedelta(days=d)
         for p in [0.7, 0.8, 0.85, 0.9, 0.95, 1.0, 1.05, 1.1, 1.15, 1.2, 1.3]:
             k = round(spot * p, 2)
             iv = max(0.05, iv_atm + 0.25 * (1 - p))
@@ -59,17 +68,17 @@ def _contratos(spot=100.0, dias=(14, 45, 120), iv_base=(0.42, 0.34, 0.32)):
                         "ask": round(precio * 1.02, 2),
                         "volumen": 200,
                         "oi": 1000,
-                        "ultimo_cruce": HOY.isoformat(),
+                        "ultimo_cruce": hoy.isoformat(),
                     }
                 )
     return out
 
 
-def _barras(dias=500, semilla=3):
+def _barras(dias=500, semilla=3, hoy=HOY):
     import random
 
     rng = random.Random(semilla)
-    barras, p, d = [], 100.0, HOY - timedelta(days=int(dias * 1.45))
+    barras, p, d = [], 100.0, hoy - timedelta(days=int(dias * 1.45))
     while len(barras) < dias:
         if d.weekday() < 5:
             p *= math.exp(rng.gauss(0.0003, 0.0126))
@@ -101,9 +110,8 @@ class FakeService:
                 "symbol": kwargs["symbol"],
                 "spot": 100.0,
                 "contratos": _contratos(),
-                "expiraciones": [
-                    (HOY + timedelta(days=d)).isoformat() for d in (14, 45, 120)
-                ],
+                "expiraciones": VENCIMIENTOS,
+                "expiraciones_listadas": VENCIMIENTOS,
                 "expiraciones_totales": 18,
             }
         if tipo == "earnings_calendar":
@@ -205,7 +213,7 @@ def test_con_base_suficiente_aparecen_los_percentiles(client, session_factory):
                     symbol="AAPL",
                     fecha=(HOY - timedelta(days=i + 1)).isoformat(),
                     prima=0.01 + i * 0.002,
-                    volumen_total=3000 + i * 50,
+                    por_vencimiento=_desglose(volumen=3000 + i * 50),
                 )
             )
         s.commit()
@@ -288,8 +296,7 @@ def test_la_segunda_consulta_del_dia_no_se_compara_consigo_misma(client, session
                 OptionsSnapshot(
                     symbol="AAPL",
                     fecha=(HOY - timedelta(days=i + 1)).isoformat(),
-                    oi_total=50_000 + i * 100,
-                    volumen_total=30_000 + i * 50,
+                    por_vencimiento=_desglose(oi=50_000 + i * 100, volumen=30_000 + i * 50),
                     prima=0.03 + i * 0.001,
                 )
             )
@@ -313,8 +320,7 @@ def test_el_open_interest_se_percentiliza_igual_que_el_volumen(client, session_f
                 OptionsSnapshot(
                     symbol="AAPL",
                     fecha=(HOY - timedelta(days=i + 1)).isoformat(),
-                    oi_total=50_000 + (i % 5) * 800,
-                    volumen_total=30_000 + (i % 4) * 600,
+                    por_vencimiento=_desglose(oi=50_000 + (i % 5) * 800, volumen=30_000 + (i % 4) * 600),
                 )
             )
         s.commit()

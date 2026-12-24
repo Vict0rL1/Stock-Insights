@@ -122,7 +122,9 @@ class ServicioFalso:
         if tipo == "price_history_long":
             if symbol not in self.historias:
                 raise DataNotFoundError("sin histórico")
-            return {"bars": list(self.historias[symbol]), "source": "yfinance", "as_of": self.ahora.isoformat()}
+            # Con los dos cierres, como el proveedor: si el escenario no dice otro, el mismo.
+            return {"bars": [{"close_sin_dividendos": b.get("close"), **b} for b in self.historias[symbol]],
+                    "source": "yfinance", "as_of": self.ahora.isoformat()}
         if tipo == "financials":
             if symbol not in self.financials:
                 raise DataNotFoundError(f"edgar: {symbol} no está registrado")

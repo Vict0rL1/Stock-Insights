@@ -354,8 +354,10 @@ def test_el_coste_se_ve_antes_de_enviar_sin_llamar_al_modelo(session_factory):
     d = r.json()
     assert llm.llamadas == [] and llm.conteos == 1
     assert d["coste"]["tokens_entrada"] == 1234
-    # 1.234 de entrada a 2 USD/M y 1.000 de salida supuestos a 10 USD/M.
-    assert d["coste"]["usd_estimado"] == pytest.approx(0.0125, abs=1e-4)
+    # 1.234 de entrada a 2 USD/M y 3.000 de salida supuestos a 10 USD/M: lo que el
+    # modelo piensa se cobra como salida, y con 1.000 solo se contaba el texto.
+    assert d["coste"]["usd_estimado"] == pytest.approx(0.0325, abs=1e-4)
+    assert "asumiendo ~3.000 tokens de salida" in d["coste"]["nota"]
     assert "Sin contar tu pregunta" in d["coste"]["nota"]
     assert d["max_caracteres"] == MAX_PREGUNTA
     assert [x["clave"] for x in d["datos_usados"]] == ["cartera", "criterios_etf"]
@@ -655,6 +657,32 @@ def test_un_precio_viejo_en_la_cartera_no_cambia_la_huella_cada_minuto(session_f
         s.query(Position).one().stop = 95.0
         s.commit()
     assert preguntar(10)["cached"] is False and len(llm.llamadas) == 3
+
+
+def test_volver_a_pedir_el_mismo_precio_no_cobra_otra_pregunta(session_factory, monkeypatch):
+    """De noche la cotización se vuelve a pedir cada minuto y es la misma, del mismo
+    cruce. Cuándo se pidió decide si vale para un lote recién anotado, pero no es otro
+    dato: con ella en la huella, cada minuto la misma pregunta volvía a pagar."""
+    from app import contexto_cartera
+
+    reloj = [AHORA]
+
+    class Reloj(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return reloj[0]
+
+    monkeypatch.setattr(contexto_cartera, "datetime", Reloj)
+    service, llm = _servicio_real(session_factory, reloj), LLMFalso()
+    _posicion(session_factory, "STOP", stop=90.0)
+    c = _cliente(session_factory, service, llm)
+    cruce = AHORA - timedelta(hours=3)
+    for minutos, repetida in ((0, False), (2, True), (4, True)):
+        reloj[0] = AHORA + timedelta(minutes=minutos)
+        _cotizacion_vieja(service, "STOP", 104.0, cruce)  # pedida ahora; el precio, de hace tres horas
+        r = c.post("/api/ia/preguntar", json={"pregunta": "¿Cómo va lo mío?"}).json()
+        assert r["cached"] is repetida
+    assert len(llm.llamadas) == 1
 
 
 def test_una_lista_incompleta_por_un_fallo_de_las_fuentes_lo_dice_a_la_ia(session_factory):

@@ -41,6 +41,24 @@ function servir(rutas: Rutas) {
 const valoracionDe = (e: Escenario) => e.rutas[`/api/valuation/${e.symbol}`].json as Valoracion
 
 describe('la pestaña Valoración de la ficha', () => {
+  it('el rango de un banco lleva su aviso encima (24 dic)', async () => {
+    const AVISO = 'Es una financiera (banco, aseguradora o de crédito): su flujo de caja operativo mueve préstamos…'
+    const acme = structuredClone(empresaCompleta) as unknown as Escenario
+    Object.assign(valoracionDe(acme), { aviso_financiera: AVISO })
+    servir(acme.rutas)
+    render(<MemoryRouter><ValuationSection symbol="ACME" /></MemoryRouter>)
+    expect(await screen.findByText(AVISO)).toBeInTheDocument()
+  })
+
+  it('dice junto al rango si no se pudo comprobar que la acción sea la de las cuentas (un ADR, 24 dic)', async () => {
+    const AVISO = 'No se pudo comprobar que la acción que cotiza sea la misma que la de las cuentas (en un ADR no lo es): …'
+    const acme = structuredClone(empresaCompleta) as unknown as Escenario
+    Object.assign(valoracionDe(acme), { aviso_acciones: AVISO })
+    servir(acme.rutas)
+    render(<MemoryRouter><ValuationSection symbol="ACME" /></MemoryRouter>)
+    expect(await screen.findByText(AVISO)).toBeInTheDocument()
+  })
+
   it('es un resumen del módulo: un rango por escenario, sin precio objetivo, y el enlace al análisis completo', async () => {
     const acme = empresaCompleta as Escenario
     const pedidas = servir(acme.rutas)

@@ -16,10 +16,13 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.dialects.sqlite import insert
 
+from app import punto_en_el_tiempo as pit
 from app.config import CACHE_TTL_SECONDS
 from app.datos import Estado
 from app.db.models import ApiCache
-from app.providers.router import AllProvidersFailedError
+from app.providers.base import DataNotFoundError
+from app.formato import ZONA_MERCADO, fmt_fecha
+from app.providers.router import SIN_CUOTA, AllProvidersFailedError
 from app.registro import log
 
 # Cuánto después de caducar se puede rescatar un dato si todas las fuentes
@@ -28,8 +31,8 @@ from app.registro import log
 FACTOR_RESCATE = 30
 TECHO_RESCATE_SEGUNDOS = 7 * 24 * 3600
 
-# Los datos cuyo fallo total (todas las fuentes, sin copia que rescatar) se
-# recuerda durante su propio TTL, igual que un acierto. Con las fuentes caídas,
+# Los datos cuyo fallo total (todas las fuentes) se recuerda, y cuántos segundos;
+# None, su propio TTL, igual que un acierto. Con las fuentes caídas,
 # cada cotización fallida costaba tres intentos por fuente y 3 s de espera por
 # fuente; el repaso de stops de Hoy pide una por posición en cada petición y la
 # pantalla encadena hasta cinco: con tres posiciones, 27 llamadas y 27 s por
@@ -37,7 +40,20 @@ TECHO_RESCATE_SEGUNDOS = 7 * 24 * 3600
 # las demás peticiones lo sirven sin llamar a nadie. Lo que haya llegado
 # mientras a la caché (otra pantalla que sí la consiguió) se sirve antes de
 # mirar el fallo recordado.
-RECORDAR_FALLO = frozenset({"quote"})
+# Los desdoblamientos se piden por cada símbolo del diario, de la cartera y de la
+# ficha: con Yahoo caído, diez símbolos eran 30 intentos y 30 s de espera en CADA
+# carga (24 dic). Un cuarto de hora, no su TTL: un día entero sin saber si una
+# acción se ha desdoblado es demasiado.
+RECORDAR_FALLO: dict[str, int | None] = {"quote": None, "splits": 15 * 60}
+
+# Los datos cuya copia, además de caducar, deja de valer al abrir la sesión. Los
+# desdoblamientos viven 24 h, y la copia de ayer por la tarde no trae el de esta
+# mañana mientras el precio ya viene en la escala nueva: el diario decía «−89,64 %» y
+# el registro de aciertos, «fallido», hasta que caducaba (24 dic). Al abrir y no antes:
+# hasta entonces la cotización puede seguir siendo la de ayer, y dividir lo guardado por
+# el desdoblamiento de hoy daría el error contrario. Si no se consigue una nueva, se
+# sigue sirviendo la de ayer, marcada como vieja.
+CADUCA_AL_ABRIR = frozenset({"splits"})
 
 
 def params_hash(params: dict) -> str:
@@ -112,7 +128,9 @@ class CacheStore:
 
     def margen_de_rescate(self, data_type: str) -> float:
         ttl = self.ttls.get(data_type, 300)
-        return min(ttl * FACTOR_RESCATE, TECHO_RESCATE_SEGUNDOS)
+        # Al menos otro TTL entero: lo que vive siete días (el histórico largo, la
+        # composición de un ETF) caducaba y dejaba de poder rescatarse a la vez.
+        return min(ttl * FACTOR_RESCATE, max(TECHO_RESCATE_SEGUNDOS, 2 * ttl))
 
     def limpiar(self, ahora: datetime | None = None) -> int:
         """Borra lo caducado que ya ni siquiera sirve como rescate.
@@ -178,6 +196,31 @@ class CacheStore:
             session.commit()
 
 
+def con_estado(data_type: str, payload: dict, estado: Estado = Estado.VALIDO) -> dict:
+    """Un dato de la caché con su estado: el que diga quien lo lee (`valido` si está
+    vigente), salvo una cotización que ya era vieja cuando se pidió.
+
+    También para quien lee la caché sin pasar por el servicio (la pregunta a la IA, la
+    vigilancia con `--solo-cache`).
+
+    De una empresa comprada o excluida, Yahoo contesta con su último cruce. El 24
+    dic, con Kenvue (KVUE) en cartera, la app decía «Mantener. Llevas un +13,59 %»
+    y el stop «por encima», con un precio del 30 de octubre dado por el de ahora.
+    `ya_no_cotiza` lo separa del precio viejo de siempre: aquí no ha fallado ninguna
+    fuente ni va a llegar uno más nuevo, y quien lo escribe no puede decir ni una cosa
+    ni la otra."""
+    payload["estado"] = estado.value
+    publicado, obtenido = pit.marca(payload.get("as_of")), pit.marca(payload.get("fetched_at"))
+    if data_type == "quote" and pit.sin_cotizar(payload.get("as_of"), payload.get("fetched_at")):
+        payload["estado"] = Estado.VIEJO.value
+        if publicado[1] and obtenido[1]:
+            payload["antiguedad_segundos"] = int((obtenido[0] - publicado[0]).total_seconds())
+        payload["ya_no_cotiza"] = True
+        payload["aviso"] = (f"Su último precio es del {fmt_fecha(payload['as_of'], zona=ZONA_MERCADO)}: "
+                            "no ha vuelto a cotizar desde entonces.")
+    return payload
+
+
 class MarketDataService:
     """Fachada que usan los endpoints: caché primero, router de fuentes después."""
 
@@ -195,28 +238,50 @@ class MarketDataService:
         # Los kwargs con "_" son directivas para el router (p. ej. _order),
         # no parámetros del dato: quedan fuera de la clave de caché.
         cache_params = {k: v for k, v in kwargs.items() if not k.startswith("_")}
+        # `_descargado_desde` (un instante): la copia guardada antes no vale, aunque
+        # no haya caducado: la guardó una versión anterior y le falta algo, o vive 7 días
+        # (el histórico largo) y quien mide cómo salió una decisión necesita el cierre de
+        # hoy. No se borra: si las fuentes fallan se rescata, marcada `viejo`. Borrarla
+        # antes de saber si Yahoo contesta dejaba la lista sin un precio tras actualizar
+        # (revisión del 24 dic).
+        desde = kwargs.pop("_descargado_desde", None)
+        if data_type in CADUCA_AL_ABRIR:
+            apertura = pit.ultima_apertura(self.cache._now())
+            desde = apertura if desde is None else max(desde, apertura)
         clave = (data_type, params_hash(cache_params))
-        cached = self.cache.get(data_type, cache_params)
+        cached = self._copia(data_type, cache_params, desde)
         if cached is None:
             with self._cerrojo_maestro:
                 cerrojo = self._cerrojos.setdefault(clave, threading.Lock())
             with cerrojo:
-                return self._descargar(data_type, cache_params, clave, kwargs)
-        cached["estado"] = Estado.VALIDO.value
-        return cached
+                return self._descargar(data_type, cache_params, clave, kwargs, desde)
+        return con_estado(data_type, cached)
 
-    def _descargar(self, data_type: str, cache_params: dict, clave_fallo: tuple[str, str], kwargs: dict) -> dict:
-        cached = self.cache.get(data_type, cache_params)
+    def _copia(self, data_type: str, params: dict, desde: datetime | None) -> dict | None:
+        copia = self.cache.get(data_type, params)
+        if copia is not None and desde is not None and datetime.fromisoformat(copia["fetched_at"]) < desde:
+            return None
+        return copia
+
+    def _descargar(self, data_type: str, cache_params: dict, clave_fallo: tuple[str, str], kwargs: dict,
+                   desde: datetime | None = None) -> dict:
+        cached = self._copia(data_type, cache_params, desde)
         if cached is not None:  # lo trajo otro mientras se esperaba
-            cached["estado"] = Estado.VALIDO.value
-            return cached
+            return con_estado(data_type, cached)
         recordado = self._fallos.get(clave_fallo)
         if recordado is not None:
             cuando, motivos = recordado
-            if (self.cache._now() - cuando).total_seconds() < self.cache.ttls.get(data_type, 0):
+            segundos = RECORDAR_FALLO.get(data_type)
+            if segundos is None:
+                segundos = self.cache.ttls.get(data_type, 0)
+            if (self.cache._now() - cuando).total_seconds() < segundos:
                 # El mismo fallo, sin volver a llamar (`RECORDAR_FALLO`): sigue
-                # siendo un fallo, nunca un dato.
-                raise AllProvidersFailedError(data_type, motivos)
+                # siendo un fallo, nunca un dato; con copia vieja, la copia marcada.
+                fallo = AllProvidersFailedError(data_type, motivos)
+                rescate = self.rescatar(data_type, cache_params, fallo)
+                if rescate is None:
+                    raise fallo
+                return rescate
             self._fallos.pop(clave_fallo, None)
         try:
             payload = self.router.fetch(data_type, **kwargs)
@@ -226,21 +291,16 @@ class MarketDataService:
             # que no se hace es servirlo como si fuera de ahora, ni inventarlo.
             # `DataNotFoundError` no entra aquí a propósito: «no existe» es una
             # respuesta, y taparla con caché vieja la contradiría.
-            rescate = self.cache.get_vencido(data_type, cache_params)
+            # Se recuerda también con copia que rescatar: con la de ayer en la mano,
+            # Yahoo caído seguía costando los tres intentos en cada carga.
+            # Quedarse sin cuota no: el tope de cada minuto se recupera solo y preguntar no
+            # cuesta nada (el limitador ni llama). Recordado, un minuto sin cuota dejaba la
+            # ficha un cuarto de hora sin PER.
+            if data_type in RECORDAR_FALLO and any(m != SIN_CUOTA for m in exc.reasons.values()):
+                self._fallos[clave_fallo] = (self.cache._now(), dict(exc.reasons))
+            rescate = self.rescatar(data_type, cache_params, exc)
             if rescate is None:
-                if data_type in RECORDAR_FALLO:
-                    self._fallos[clave_fallo] = (self.cache._now(), dict(exc.reasons))
                 raise
-            minutos = rescate["antiguedad_segundos"] // 60
-            log("cache").warning(
-                "rescate de dato viejo: %s %s (hace %d min) porque %s",
-                data_type, cache_params, minutos, exc,
-            )
-            rescate["estado"] = Estado.VIEJO.value
-            rescate["aviso"] = (
-                f"Dato viejo: todas las fuentes han fallado y se sirve la última "
-                f"copia, de hace {minutos} min. Motivo del fallo: {exc}"
-            )
             return rescate
         # Solo llega aquí un payload que pasó `validacion.validar` dentro del
         # router: lo inválido nunca se cachea.
@@ -248,5 +308,68 @@ class MarketDataService:
         result = dict(payload)
         result["cached"] = False
         result["fetched_at"] = self.cache._now().isoformat()
-        result["estado"] = Estado.VALIDO.value
-        return result
+        return con_estado(data_type, result)
+
+    def rescatar(self, data_type: str, cache_params: dict, motivo) -> dict | None:
+        """La última copia, caducada y dentro de su margen, MARCADA como vieja; o None."""
+        rescate = self.cache.get_vencido(data_type, cache_params)
+        if rescate is None:
+            return None
+        minutos = rescate["antiguedad_segundos"] // 60
+        log("cache").warning(
+            "rescate de dato viejo: %s %s (hace %d min) porque %s",
+            data_type, cache_params, minutos, motivo,
+        )
+        rescate["aviso"] = (
+            f"Dato viejo: todas las fuentes han fallado y se sirve la última "
+            f"copia, de hace {minutos} min. Motivo del fallo: {motivo}"
+        )
+        # Con lo suyo si ya no cotizaba: la copia es de hace unos minutos; el precio
+        # que lleva dentro, no.
+        return con_estado(data_type, rescate, Estado.VIEJO)
+
+
+class Pasada:
+    """Muchas peticiones seguidas del mismo tipo (las cuentas de un mercado, los
+    plazos de la curva), sin insistir a una fuente que no responde.
+
+    Con EDGAR caído, cada empresa costaba tres intentos y 3 s de espera: el
+    Multifactor gastaba su presupuesto entero, 180 s, en las mismas 60 cada vez que
+    se relanzaba, y la curva tardaba 27 s en no enseñar nada (revisión del 24 dic).
+    Tras `tope` fallos SEGUIDOS se deja de preguntar en lo que queda de pasada: cada
+    dato sale de su copia guardada, marcada como vieja, o repite el fallo. No
+    recuerda nada para la siguiente, que vuelve a preguntar.
+    """
+
+    def __init__(self, service, tope: int):
+        self.service = service
+        self.tope = tope
+        self._seguidos = 0
+        self._fallo: AllProvidersFailedError | None = None
+
+    @property
+    def caida(self) -> bool:
+        return self._seguidos >= self.tope
+
+    def get(self, data_type: str, **kwargs) -> dict:
+        # Lo vigente de la caché no pregunta a nadie: lo sirve `service.get`, y no es viejo.
+        if self.caida and self.service.cache.get(data_type, kwargs) is None:
+            copia = self.service.rescatar(data_type, kwargs, self._fallo or "la fuente no responde")
+            if copia is not None:
+                return copia
+            if self._fallo is not None:
+                raise self._fallo
+        try:
+            payload = self.service.get(data_type, **kwargs)
+        except DataNotFoundError:
+            self._seguidos = 0  # contestó
+            raise
+        except AllProvidersFailedError as exc:
+            self._seguidos += 1
+            self._fallo = exc
+            raise
+        if payload.get("estado") == Estado.VIEJO.value:
+            self._seguidos += 1
+        elif not payload.get("cached"):
+            self._seguidos = 0
+        return payload

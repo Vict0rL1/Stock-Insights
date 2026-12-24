@@ -62,3 +62,11 @@ def test_dos_procesos_guardando_lo_mismo_no_chocan(tmp_path):
     with ThreadPoolExecutor(6) as ex:
         list(ex.map(guardar, range(6)))
     assert caches[0].get("quote", {"symbol": "AAPL"})["price"] in range(6)
+
+
+def test_lo_que_vive_una_semana_tambien_se_puede_rescatar(tmp_path):
+    """El histórico largo caducaba a los siete días, que era también el techo del rescate."""
+    cache = CacheStore(_fabrica(tmp_path))
+    for tipo in ("price_history_long", "etf_data", "quote", "fundamentals"):
+        assert cache.margen_de_rescate(tipo) > cache.ttls[tipo]
+    assert cache.margen_de_rescate("quote") == 30 * 60

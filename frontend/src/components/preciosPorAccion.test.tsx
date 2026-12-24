@@ -17,7 +17,7 @@ afterEach(() => vi.unstubAllGlobals())
 describe('precios por acción de céntimos', () => {
   it('el máximo y el mínimo de 52 semanas', () => {
     const datos: Fundamentals = { ...FUENTE, symbol: 'CENT', period: 'ttm', metrics: { week52_high: 0.0048, week52_low: 0.0021 } }
-    const carga = { estado: 'listo' as const, datos, error: null, reintentar: () => {}, refrescar: () => {}, refrescando: false }
+    const carga = { estado: 'listo' as const, datos, error: null, reintentar: () => {}, refrescar: () => {}, refrescando: false, revalidar: () => {}, pidiendo: false }
     render(<FundamentalsGrid carga={carga} symbol="CENT" />)
     expect(screen.getByText('0,0048')).toBeInTheDocument()
     expect(screen.getByText('0,0021')).toBeInTheDocument()

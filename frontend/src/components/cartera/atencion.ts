@@ -135,7 +135,8 @@ export function porQueSoloSuStop(a: AvisoDePosicion, lista: RepasoDeCartera['lis
     return `la lista va a medias y aún no la ha puntuado${deCuantas}`
   }
   if (a.senal?.decision?.action === 'sin_datos') return 'la lista no tiene datos para decidir sobre ella'
-  if (a.stop?.en_lista) return 'la lista se calculó antes de que la abrieras'
+  // El backend decide con la cartera de ahora: solo si una respuesta llegara a medias.
+  if (a.stop?.en_lista) return 'la lista ha llegado sin decidir sobre ella'
   return 'no está en la lista del día'
 }
 

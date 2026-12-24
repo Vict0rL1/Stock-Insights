@@ -62,6 +62,18 @@ def _cadena(spot, ivs, skew=0.25, strikes_pct=None, volumen=200, oi=1000):
     return out
 
 
+def _lecturas(oi=None, volumen=None, venc=V45):
+    """Las lecturas guardadas, de la más antigua a la última, todas con el mismo
+    vencimiento: lo que cambia de una a otra es el recuento, no el calendario."""
+    n = len(oi or volumen)
+    oi, volumen = oi or [1000] * n, volumen or [100] * n
+    return {"lecturas": [
+        {"fecha": (HOY - timedelta(days=n - i)).isoformat(),
+         "por_vencimiento": {venc.isoformat(): {"oi": oi[i], "volumen": volumen[i]}}}
+        for i in range(n)
+    ]}
+
+
 def _limpia(cadena):
     limpios, _ = op.limpiar([c for l in cadena.values() for c in l], HOY)
     por_v: dict[date, list[dict]] = {}
@@ -328,8 +340,8 @@ def test_la_comparacion_no_emite_recomendacion():
 def test_volumen_mayor_que_open_interest_marca_posicion_nueva():
     """Es la única señal de «inusual» que el dato gratuito da sin histórico."""
     contratos = [
-        {"tipo": "call", "strike": 110, "iv": 0.3, "medio": 2, "volumen": 5000, "oi": 300},
-        {"tipo": "put", "strike": 90, "iv": 0.3, "medio": 2, "volumen": 100, "oi": 4000},
+        {"tipo": "call", "strike": 110, "vencimiento": V45, "iv": 0.3, "medio": 2, "volumen": 5000, "oi": 300},
+        {"tipo": "put", "strike": 90, "vencimiento": V45, "iv": 0.3, "medio": 2, "volumen": 100, "oi": 4000},
     ]
     r = op.actividad(contratos, None)
     assert [n["strike"] for n in r["posiciones_nuevas"]] == [110]
@@ -338,8 +350,8 @@ def test_volumen_mayor_que_open_interest_marca_posicion_nueva():
 
 
 def test_sin_base_no_se_dice_que_el_volumen_es_inusual():
-    contratos = [{"tipo": "call", "strike": 100, "iv": 0.3, "medio": 2, "volumen": 9999, "oi": 10}]
-    r = op.actividad(contratos, {"volumen": [100, 120]})
+    contratos = [{"tipo": "call", "strike": 100, "vencimiento": V45, "iv": 0.3, "medio": 2, "volumen": 9999, "oi": 10}]
+    r = op.actividad(contratos, _lecturas(volumen=[100, 120]))
     assert r["inusual"] is None
     assert "necesita una media" in r["nota_base"]
 
@@ -347,8 +359,8 @@ def test_sin_base_no_se_dice_que_el_volumen_es_inusual():
 def test_una_base_sin_dispersion_no_se_lee_como_normalidad():
     """Con desviación cero la z salía 0,0 y el panel decía «dentro de lo normal»
     con el volumen al doble de la media."""
-    contratos = [{"tipo": "call", "strike": 100, "iv": 0.3, "medio": 2, "volumen": 8000, "oi": 100}]
-    r = op.actividad(contratos, {"volumen": [4000] * 12})
+    contratos = [{"tipo": "call", "strike": 100, "vencimiento": V45, "iv": 0.3, "medio": 2, "volumen": 8000, "oi": 100}]
+    r = op.actividad(contratos, _lecturas(volumen=[4000] * 12))
     assert r["inusual"]["z"] is None
     assert "no varían entre sí" in r["nota_base"]
     assert "dentro de lo normal" not in r["nota_base"].lower()
@@ -357,8 +369,8 @@ def test_una_base_sin_dispersion_no_se_lee_como_normalidad():
 def test_la_nota_de_volumen_no_se_come_las_comas_de_la_prosa():
     """El separador de miles se aplicaba con replace(',', '.') a la frase entera:
     «Es un salto grande, y merece» salía «Es un salto grande. y merece»."""
-    contratos = [{"tipo": "call", "strike": 100, "iv": 0.3, "medio": 2, "volumen": 9000, "oi": 100}]
-    base = {"volumen": [3000, 3200, 2800, 3100, 2900, 3300, 2700, 3050, 2950, 3150, 3000, 2850]}
+    contratos = [{"tipo": "call", "strike": 100, "vencimiento": V45, "iv": 0.3, "medio": 2, "volumen": 9000, "oi": 100}]
+    base = _lecturas(volumen=[3000, 3200, 2800, 3100, 2900, 3300, 2700, 3050, 2950, 3150, 3000, 2850])
     r = op.actividad(contratos, base)
     assert r["inusual"]["z"] > 2
     assert "salto grande, y merece" in r["nota_base"]
@@ -420,13 +432,13 @@ def test_el_open_interest_tambien_se_compara_con_su_media():
     """Se pedían las dos cosas y solo se percentilizaba el volumen; el OI se
     guardaba y no se comparaba con nada."""
     contratos = [
-        {"tipo": "call", "strike": 100, "iv": 0.3, "medio": 2, "volumen": 500, "oi": 90000},
-        {"tipo": "put", "strike": 95, "iv": 0.3, "medio": 2, "volumen": 400, "oi": 30000},
+        {"tipo": "call", "strike": 100, "vencimiento": V45, "iv": 0.3, "medio": 2, "volumen": 500, "oi": 90000},
+        {"tipo": "put", "strike": 95, "vencimiento": V45, "iv": 0.3, "medio": 2, "volumen": 400, "oi": 30000},
     ]
-    base = {
-        "volumen": [900] * 6 + [850, 950, 800, 1000, 870, 930],
-        "oi": [50000, 52000, 48000, 51000, 49000, 53000, 47000, 50500, 49500, 51500, 48500, 52500],
-    }
+    base = _lecturas(
+        volumen=[900] * 6 + [850, 950, 800, 1000, 870, 930],
+        oi=[50000, 52000, 48000, 51000, 49000, 53000, 47000, 50500, 49500, 51500, 48500, 52500],
+    )
     r = op.actividad(contratos, base)
 
     assert r["open_interest"]["disponible"] is True
@@ -438,27 +450,27 @@ def test_el_open_interest_tambien_se_compara_con_su_media():
 def test_volumen_y_open_interest_se_juzgan_por_separado():
     """Pueden decir cosas opuestas, y ahí está la gracia: mucho volumen con el
     OI plano es trasiego intradía, no posicionamiento."""
-    contratos = [{"tipo": "call", "strike": 100, "iv": 0.3, "medio": 2, "volumen": 9000, "oi": 50000}]
-    base = {
-        "volumen": [900, 850, 950, 800, 1000, 870, 930, 910, 880, 920, 940, 860],
-        "oi": [50000, 50100, 49900, 50050, 49950, 50200, 49800, 50000, 50100, 49900, 50000, 50050],
-    }
+    contratos = [{"tipo": "call", "strike": 100, "vencimiento": V45, "iv": 0.3, "medio": 2, "volumen": 9000, "oi": 50000}]
+    base = _lecturas(
+        volumen=[900, 850, 950, 800, 1000, 870, 930, 910, 880, 920, 940, 860],
+        oi=[50000, 50100, 49900, 50050, 49950, 50200, 49800, 50000, 50100, 49900, 50000, 50050],
+    )
     r = op.actividad(contratos, base)
     assert r["volumen"]["detalle"]["z"] > 2            # volumen disparado
     assert abs(r["open_interest"]["detalle"]["z"]) < 2  # OI donde estaba
 
 
 def test_sin_base_de_open_interest_se_dice_en_vez_de_comparar():
-    contratos = [{"tipo": "call", "strike": 100, "iv": 0.3, "medio": 2, "volumen": 500, "oi": 9000}]
-    r = op.actividad(contratos, {"oi": [1000, 1100]})
+    contratos = [{"tipo": "call", "strike": 100, "vencimiento": V45, "iv": 0.3, "medio": 2, "volumen": 500, "oi": 9000}]
+    r = op.actividad(contratos, _lecturas(oi=[1000, 1100]))
     assert r["open_interest"]["disponible"] is False
     assert "necesita una media" in r["open_interest"]["nota"]
 
 
 def test_la_variacion_de_open_interest_compara_con_la_lectura_anterior():
     """El volumen se cruza en las dos direcciones; el OI es lo que quedó."""
-    contratos = [{"tipo": "call", "strike": 100, "iv": 0.3, "medio": 2, "volumen": 500, "oi": 60000}]
-    r = op.actividad(contratos, {"oi": [40000, 45000, 50000]})
+    contratos = [{"tipo": "call", "strike": 100, "vencimiento": V45, "iv": 0.3, "medio": 2, "volumen": 500, "oi": 60000}]
+    r = op.actividad(contratos, _lecturas(oi=[40000, 45000, 50000]))
     v = r["variacion_oi"]
     assert v["disponible"] is True
     assert v["anterior"] == 50000
@@ -467,14 +479,14 @@ def test_la_variacion_de_open_interest_compara_con_la_lectura_anterior():
 
 
 def test_un_open_interest_que_baja_se_lee_como_cierre_de_posiciones():
-    contratos = [{"tipo": "call", "strike": 100, "iv": 0.3, "medio": 2, "volumen": 500, "oi": 30000}]
-    v = op.actividad(contratos, {"oi": [50000, 50000, 50000]})["variacion_oi"]
+    contratos = [{"tipo": "call", "strike": 100, "vencimiento": V45, "iv": 0.3, "medio": 2, "volumen": 500, "oi": 30000}]
+    v = op.actividad(contratos, _lecturas(oi=[50000, 50000, 50000]))["variacion_oi"]
     assert v["cambio_pct"] < 0
     assert "cerrando posiciones" in v["nota"]
 
 
 def test_sin_lectura_anterior_no_hay_variacion_que_medir():
-    contratos = [{"tipo": "call", "strike": 100, "iv": 0.3, "medio": 2, "volumen": 500, "oi": 30000}]
+    contratos = [{"tipo": "call", "strike": 100, "vencimiento": V45, "iv": 0.3, "medio": 2, "volumen": 500, "oi": 30000}]
     v = op.actividad(contratos, None)["variacion_oi"]
     assert v["disponible"] is False
     assert "primera consulta" in v["nota"].lower()
@@ -483,8 +495,8 @@ def test_sin_lectura_anterior_no_hay_variacion_que_medir():
 def test_la_guarda_de_dispersion_cero_vale_para_las_dos_medidas():
     """Estaba duplicada la aritmética; al unificarla, arreglarla en una sola
     parte tiene que arreglarla en ambas."""
-    contratos = [{"tipo": "call", "strike": 100, "iv": 0.3, "medio": 2, "volumen": 8000, "oi": 8000}]
-    r = op.actividad(contratos, {"volumen": [4000] * 12, "oi": [4000] * 12})
+    contratos = [{"tipo": "call", "strike": 100, "vencimiento": V45, "iv": 0.3, "medio": 2, "volumen": 8000, "oi": 8000}]
+    r = op.actividad(contratos, _lecturas(volumen=[4000] * 12, oi=[4000] * 12))
     assert r["volumen"]["detalle"]["z"] is None
     assert r["open_interest"]["detalle"]["z"] is None
     for bloque in ("volumen", "open_interest"):

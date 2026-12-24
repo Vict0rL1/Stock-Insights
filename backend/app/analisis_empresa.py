@@ -34,11 +34,12 @@ import pandas as pd
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import datos
+from app import datos, desdoblamientos
 from app import punto_en_el_tiempo as pit
 from app.analysis import calidad_beneficios, confianza, thesis_watch
-from app.analysis.decision import decide
+from app.analysis.decision import clase_del_simbolo, decide
 from app.analysis.fundamentals import (
+    SALTO_DE_ACCIONES,
     deuda_total,
     derive_ratio_series,
     free_cash_flow,
@@ -49,12 +50,15 @@ from app.analysis.fundamentals import (
 )
 from app.analysis.reverse_dcf import curva_de_crecimiento_implicito
 from app.analysis.signal import FAVORABLE_MIN, UNFAVORABLE_MAX
-from app.db.models import Instrument, Position, Thesis, ThesisTrigger
+from app.analysis.valuation import PERFIL_DE_OTRA_FECHA, SIN_PERFIL, base_de_acciones
+from app.db.models import Instrument, Thesis, ThesisTrigger
 from app.etiquetas import etiqueta
 from app.formato import fmt_pct, plural
+from app.instrumentos import buscar_instrumento
 from app.providers.base import DataNotFoundError
 from app.providers.router import TODAS_FALLARON, AllProvidersFailedError
 from app.registro import log
+from app.simbolos import con_guion
 
 # Versión de la FORMA del documento. Cambia si cambian sus claves; dos
 # análisis con esquemas distintos no se comparan como si fueran lo mismo.
@@ -133,6 +137,32 @@ def _crecimiento(nuevo: dict, viejo: dict) -> float | None:
 # --- Secciones ----------------------------------------------------------------
 
 
+def barras_de_hoy(service, symbol: str, historia: dict | None, barras: list[dict],
+                   cotizacion: float | None) -> tuple[list[dict], bool]:
+    """(las barras en la escala de acciones de hoy, si no se sabe que lo estén).
+
+    El histórico vive 6 horas y la cotización un minuto: abierta la ficha a las 8:00 de
+    Nueva York y otra vez tras abrir un 10×1, el precio era 90, su media de 200 sesiones
+    830, y la app sugería «Reducir» lo que Inicio decía mantener (revisión de las
+    costuras, 24 dic). Sin poder comprobarlo, solo se duda si la cotización y el último
+    cierre se separan como en un desdoblamiento."""
+    from app.contexto_cartera import desdoblamientos_desde
+
+    bajado = (historia or {}).get("fetched_at") or (historia or {}).get("as_of")
+    if not barras or not bajado:
+        return barras, False
+    consulta = desdoblamientos_desde(service, symbol, bajado)
+    factor = desdoblamientos.factor_desde(consulta.splits, bajado)
+    if factor != 1.0:
+        barras = [{**b, **{c: desdoblamientos.por_accion(datos.numero(b[c]), factor)
+                           for c in ("open", "high", "low", "close", "close_sin_dividendos") if b.get(c) is not None}}
+                  for b in barras]
+    if consulta.al_dia or cotizacion is None:
+        return barras, False
+    salto = cotizacion / float(barras[-1]["close"])
+    return barras, not 1 / SALTO_DE_ACCIONES < salto < SALTO_DE_ACCIONES
+
+
 def seccion_mercado(service, symbol: str, ahora: datetime) -> tuple[dict, dict]:
     """(sección de mercado, bloque de precio para el motor)."""
     from app.providers.yfinance_provider import _price_summary
@@ -144,6 +174,7 @@ def seccion_mercado(service, symbol: str, ahora: datetime) -> tuple[dict, dict]:
     # y la del mismo día solo si se descargó antes (su cierre llega por la tarde).
     obtenida = (historia or {}).get("as_of")
     barras = [b for b in barras if pit.barra_disponible(b.get("ts"), ahora, obtenida)]
+    barras, dudoso = barras_de_hoy(service, symbol, historia, barras, datos.precio((quote or {}).get("price")))
     resumen = _price_summary(pd.Series([float(b["close"]) for b in barras], dtype="float64")) if barras else None
 
     if quote is not None and pit.descargado_a_tiempo(quote.get("as_of"), ahora) is False:
@@ -166,6 +197,10 @@ def seccion_mercado(service, symbol: str, ahora: datetime) -> tuple[dict, dict]:
         except ValueError:
             antiguedad = None
 
+    # El último cruce de algo que ya no se negocia: sale de la cotización o, sin ella,
+    # del último cierre, y en los dos casos no es que fallara una fuente.
+    ya_no_cotiza = estado == VIEJO and pit.sin_cotizar(publicado, ahora)
+
     seccion = {
         "estado": estado,
         "precio": {
@@ -177,6 +212,7 @@ def seccion_mercado(service, symbol: str, ahora: datetime) -> tuple[dict, dict]:
             "estado": estado,
             "antiguedad_segundos": antiguedad,
             "motivo": None if precio is not None else (fallo_q or "sin cotización"),
+            **({"ya_no_cotiza": True} if ya_no_cotiza else {}),
         },
         "historico": {
             "fuente": (historia or {}).get("source"),
@@ -187,21 +223,23 @@ def seccion_mercado(service, symbol: str, ahora: datetime) -> tuple[dict, dict]:
             "motivo": None if barras else (fallo_h or "sin histórico"),
         },
         # Servida redondeada, como cualquier nivel; el motor decide con la entera.
-        "sma200": datos.redondear_precio((resumen or {}).get("sma200")),
+        "sma200": None if dudoso else datos.redondear_precio((resumen or {}).get("sma200")),
         "vol_diaria_pct": (resumen or {}).get("daily_vol_pct"),
         "drawdown_pct": (resumen or {}).get("drawdown_pct"),
         "cambio_pct": (quote or {}).get("change_pct"),
     }
     bloque = {
         "last": precio,
-        "sma200": (resumen or {}).get("sma200"),
-        "above_sma200": (resumen or {}).get("above_sma200"),
+        # En otra escala que el precio, quizá: la tendencia no se sabe, que no es «perdida».
+        "sma200": None if dudoso else (resumen or {}).get("sma200"),
+        "above_sma200": None if dudoso else (resumen or {}).get("above_sma200"),
         "daily_vol_pct": seccion["vol_diaria_pct"],
         "drawdown_pct": seccion["drawdown_pct"],
         "estado": estado,
         "antiguedad_segundos": antiguedad,
         "source": fuente,
         "as_of": publicado,
+        **({"ya_no_cotiza": True} if ya_no_cotiza else {}),
     }
     return seccion, bloque
 
@@ -272,6 +310,9 @@ def seccion_fundamentales(financials: dict | None, fallo: str | None, ahora: dat
         m["deuda_neta"]["nota"] = nota_deuda_parcial(deuda["falta"])
 
     trimestre = _ultimo_trimestre(trimestres, obtenido)
+    cuentas = {**(financials or {}), "periods": periodos}
+    comparables = desdoblamientos.para_comparar(cuentas)
+    sin_comprobar = cuentas.get("desdoblamientos_sin_comprobar")
     return {
         "estado": VALIDO,
         "excluidos_por_fecha": excluidos,
@@ -284,8 +325,15 @@ def seccion_fundamentales(financials: dict | None, fallo: str | None, ahora: dat
         "partidas_descartadas": (financials or {}).get("partidas_descartadas"),
         "metricas": m,
         "trimestre": trimestre,
-        "crecimiento_5a": growth_summary(periodos),
+        "crecimiento_5a": growth_summary(comparables),
+        # El BPA congelado no es el del filing que cita, o no se sabe si debería serlo: se
+        # dice. Sin la marca, un día con Yahoo caído congelaba para siempre un BPA de 161
+        # junto a un precio de 150, igual que si no hubiera habido desdoblamiento.
+        **({"desdoblamientos_sin_comprobar": True} if sin_comprobar else {}),
+        **({"nota_escala": n} if (n := desdoblamientos.nota(periodos[-1:], sin_comprobar)) else {}),
         "_periodos": periodos,  # para otras secciones; no se congela
+        "_comparables": comparables,
+        "_cuentas": cuentas,
         "_trimestres": trimestres,
     }
 
@@ -318,21 +366,25 @@ def _ultimo_trimestre(trimestres: list[dict], obtenido: str | None) -> dict | No
     }
 
 
-def seccion_valoracion(fund: dict, precio: float | None) -> dict:
-    """Múltiplos y DCF inverso a precio de ahora. Sin precio objetivo."""
+def seccion_valoracion(fund: dict, precio: float | None, base: dict | None = None) -> dict:
+    """Múltiplos y DCF inverso a precio de ahora. Sin precio objetivo.
+
+    `base` (`valuation.base_de_acciones`): si la acción que cotiza es la de las cuentas."""
     if fund.get("estado") != VALIDO:
         return {"estado": DESCONOCIDO, "motivo": "sin estados financieros"}
     m = fund["metricas"]
     eps = m["eps_diluted"]
+    otra_accion, aviso = (base or {}).get("motivo"), (base or {}).get("aviso")
     precio_d = {"valor": precio, "fuente": "cotización"}
-    pe = precio / eps["valor"] if precio and eps.get("valor") and eps["valor"] > 0 else None
-    acciones = (fund["_periodos"][-1] or {}).get("shares_outstanding")
+    pe = precio / eps["valor"] if precio and not otra_accion and eps.get("valor") and eps["valor"] > 0 else None
+    acciones = None if otra_accion else (fund["_periodos"][-1] or {}).get("shares_outstanding")
     market_cap = precio * acciones if precio and acciones else None
     fcf = m["fcf"]["valor"]
     seccion = {
         "estado": VALIDO,
-        "pe": _metrica(pe, "veces", "precio / BPA diluido del último ejercicio",
-                       {"precio": precio_d, "bpa": eps}),
+        "pe": {**_metrica(pe, "veces", "precio / BPA diluido del último ejercicio",
+                          {"precio": precio_d, "bpa": eps}),
+               **({"motivo": otra_accion} if otra_accion else {}), **({"nota": aviso} if aviso and pe is not None else {})},
         "fcf_yield": _metrica(fcf / market_cap if fcf is not None and market_cap else None, "fracción",
                               "FCF / (precio × acciones en circulación)",
                               {"fcf": m["fcf"], "precio": precio_d}),
@@ -341,7 +393,8 @@ def seccion_valoracion(fund: dict, precio: float | None) -> dict:
     supuestos = {"descuento": DESCUENTO_BASE, "terminal": TERMINAL_BASE, "anos": ANOS_DCF}
     if not market_cap or fcf is None or fcf <= 0 or neta is None:
         motivo = (
-            "sin precio o sin acciones" if not market_cap
+            otra_accion if otra_accion
+            else "sin precio o sin acciones" if not market_cap
             else "FCF no positivo o desconocido" if fcf is None or fcf <= 0
             else "deuda neta desconocida"
         )
@@ -379,6 +432,19 @@ def seccion_valoracion(fund: dict, precio: float | None) -> dict:
             " Deuda PARCIAL: si existe la que falta, el crecimiento que exige el precio es mayor que este."
         )
     return seccion
+
+
+def _base_de_acciones(service, symbol: str, fund: dict, mercado: dict, ahora: datetime) -> dict | None:
+    """¿Cotiza la misma acción que la de las cuentas? Con el perfil de hoy, que en una
+    reconstrucción del pasado no dice nada de entonces: queda sin comprobar."""
+    if fund.get("estado") != VALIDO:
+        return None
+    perfil, _ = _traer(service, "profile", symbol=symbol)
+    sin_perfil = SIN_PERFIL
+    if perfil is not None and pit.descargado_a_tiempo(perfil.get("as_of"), ahora) is False:
+        perfil, sin_perfil = None, PERFIL_DE_OTRA_FECHA
+    precio = mercado["precio"]
+    return base_de_acciones(fund["_cuentas"], {"price": precio["valor"], "currency": precio["moneda"]}, perfil, sin_perfil)
 
 
 def tesis_vigente(session: Session, instrument_id: int, ahora: datetime) -> Thesis | None:
@@ -446,7 +512,7 @@ def seccion_tesis(
         ],
         {
             "ratios": derive_ratio_series(periodos) if periodos else [],
-            "crecimiento": growth_summary(periodos) if periodos else {},
+            "crecimiento": growth_summary(fund.get("_comparables", periodos)) if periodos else {},
             "noticias": noticias,
             "noticias_incompletas": noticias_incompletas,
             "noticias_obtenidas_en": noticias_obtenidas_en,
@@ -610,16 +676,26 @@ def _posicion(session: Session, instrument: Instrument | None, ahora: datetime, 
     return posiciones_para_decidir(session, ahora, service).get(instrument.symbol)
 
 
-def _resultados_proximos(service, symbol: str, ahora: datetime) -> str | None:
+def _resultados_proximos(service, symbol: str, ahora: datetime) -> tuple[str | None, str | None]:
+    """(fecha, por qué no se sabe). Las dos None: se consultó y no presenta.
+
+    El motivo se tiraba: con Finnhub caído o sin su clave —es la única fuente— una
+    empresa que publicaba pasado mañana pasaba de «vigilar» a «comprar», y la
+    confianza daba por bueno «sin resultados en los próximos 7 días» (24 dic)."""
+    if clase_del_simbolo(symbol) == "cripto":
+        return None, None  # no presenta cuentas: no hay nada que consultar
     hoy = ahora.date()
-    payload, _ = _traer(
+    payload, fallo = _traer(
         service, "earnings_calendar",
         start=hoy.isoformat(), end=(hoy + timedelta(days=DIAS_RESULTADOS)).isoformat(),
     )
+    if payload is None:
+        return None, fallo or "el calendario de resultados no respondió"
     return next(
-        (e.get("date") for e in (payload or {}).get("events") or [] if e.get("symbol") == symbol),
+        (e.get("date") for e in payload.get("events") or []
+         if e.get("symbol") and con_guion(e["symbol"]) == con_guion(symbol)),
         None,
-    )
+    ), None
 
 
 def contexto(session: Session, service, ahora: datetime) -> dict | None:
@@ -749,12 +825,22 @@ def analizar(
 
     ahora = ahora or datetime.now(timezone.utc)
     symbol = symbol.strip().upper()
-    instrument = session.execute(select(Instrument).where(Instrument.symbol == symbol)).scalar_one_or_none()
+    instrument = buscar_instrumento(session, symbol)
+    if instrument is not None:
+        # Como está anotada: su posición, su repaso y sus instantáneas van con ese símbolo.
+        symbol = instrument.symbol
 
     mercado, bloque_precio = seccion_mercado(service, symbol, ahora)
     financials, fallo_f = _traer(service, "financials", symbol=symbol)
-    fund = seccion_fundamentales(financials, fallo_f, ahora)
-    valoracion = seccion_valoracion(fund, mercado["precio"]["valor"])
+    escala = desdoblamientos.consultar(service, symbol) if financials else desdoblamientos.Consulta()
+    splits = escala.splits
+    fund = seccion_fundamentales(
+        desdoblamientos.ajustar_cuentas(financials, splits, al_dia=escala.al_dia), fallo_f, ahora)
+    base = _base_de_acciones(service, symbol, fund, mercado, ahora)
+    if fund.get("desdoblamientos_sin_comprobar") and base["estado"] == "cuadra":
+        # La marca se queda: de los ejercicios anteriores sigue sin saberse (`cambios`).
+        fund["nota_escala"] = desdoblamientos.CUADRA_SIN_CONSULTAR
+    valoracion = seccion_valoracion(fund, mercado["precio"]["valor"], base)
     noticias, noticias_tesis = seccion_noticias(service, symbol, ahora)
     tesis = seccion_tesis(
         session, instrument, fund,
@@ -764,7 +850,7 @@ def analizar(
     )
     senal = seccion_senal(service, symbol, con_pares, ahora)
     posicion = _posicion(session, instrument, ahora, service)
-    resultados_en = _resultados_proximos(service, symbol, ahora)
+    resultados_en, sin_calendario = _resultados_proximos(service, symbol, ahora)
 
     clase = "cripto" if symbol.endswith("-USD") else "accion"
     reglas = _stored_rule_backtest(session, hasta=ahora, clase=clase)
@@ -777,6 +863,7 @@ def analizar(
         reglas=reglas,
         clase=clase,
         resultados_en=resultados_en,
+        sin_calendario=sin_calendario is not None,
     )
 
     analisis = {
@@ -793,9 +880,14 @@ def analizar(
         "senal": senal,
         "posicion": posicion,
         "resultados_proximos": resultados_en,
+        # Solo si no se sabe: con ella, `resultados_proximos` None no es «no presenta».
+        **({"calendario_sin_consultar": sin_calendario} if sin_calendario else {}),
         "decision": decision,
         "generado_por": "app",  # determinista: ninguna línea de esto sale de un LLM
     }
+    if splits:
+        # Para comparar con un análisis de antes de un desdoblamiento (`cambios`).
+        analisis["desdoblamientos"] = splits
     ctx = contexto(session, service, ahora)
     serie_usd = serie_en_dolares(service, symbol, mercado["precio"].get("moneda"), ctx, ahora) if ctx else None
     analisis["riesgo"] = seccion_riesgo(session, service, symbol, mercado, decision, ahora, ctx, serie_usd)
@@ -869,7 +961,7 @@ def datos_desconocidos(a: dict) -> list[dict]:
         faltan.append({"dato": "precio", "seccion": "mercado", "motivo": a["mercado"]["precio"]["motivo"]})
     elif a["mercado"]["precio"]["estado"] == VIEJO:
         faltan.append({"dato": "precio actual", "seccion": "mercado",
-                       "motivo": "solo hay un precio viejo (las fuentes fallaron)"})
+                       "motivo": f"solo hay un precio viejo ({confianza.por_que_es_viejo(a['mercado']['precio'])})"})
     if a["mercado"]["sma200"] is None:
         faltan.append({"dato": "media de 200 sesiones", "seccion": "mercado",
                        "motivo": a["mercado"]["historico"]["motivo"] or "histórico insuficiente"})

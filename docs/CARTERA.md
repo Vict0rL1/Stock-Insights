@@ -1,7 +1,7 @@
 # La cartera y las tesis
 
-Qué cuenta la app de lo que tienes: el seguimiento de las tesis, el recorrido, la
-concentración y el estrés. El riesgo por posición y el coste de oportunidad, en
+Qué cuenta la app de lo que tienes: el seguimiento de las tesis, cómo se anota una compra,
+el recorrido, la concentración y el estrés. El riesgo por posición y el coste de oportunidad, en
 `PORTFOLIO_RISK.md`.
 
 ## Seguimiento de tesis: la app se acuerda de mirar
@@ -25,14 +25,17 @@ dejaría fuera la mitad de las razones por las que uno cambia de opinión.
 | Tipo | Fuente | Solidez |
 |---|---|---|
 | **`metrica`** | Un ratio del último ejercicio (EDGAR) | Sólido: sale de lo que la empresa presentó a la SEC |
-| **`crecimiento`** | Un CAGR contra un umbral | Igual de sólido, más lento en reaccionar |
+| **`crecimiento`** | Un CAGR, hasta cinco años atrás, que acaba en el último ejercicio publicado | Igual de sólido, más lento en reaccionar |
 | **`noticia`** | Palabras clave en titulares | **Busca palabras, no entiende** |
 
 El tercero se declara en cada resultado, en la API y en pantalla: dará falsos
 positivos (la palabra puede referirse a otra empresa del titular) y se perderá lo
 que venga dicho de otra forma — «revisión voluntaria del producto» no contiene
 «recall». Es una red de arrastre gruesa, no vigilancia, y la diferencia con un
-umbral de margen es enorme y no se ve.
+umbral de margen es enorme y no se ve. Una palabra de hasta cuatro letras
+(`thesis_watch.LETRAS_DE_UNA_CORTA`) se busca entera, con su plural y sus formas
+inglesas en -ed e -ing: «SEC» saltaba con «second quarter» y con «sector». Una más
+larga, también al principio de otra: «investiga» encuentra «investigará».
 
 **Solo se vigilan métricas del NEGOCIO.** No hay múltiplos en el catálogo:
 vigilar el P/E sería vigilar la cotización, y para eso están las alertas de
@@ -95,6 +98,17 @@ una semana tranquila. Queda sin comprobar con su motivo propio («La fuente de n
 respondió, pero sin ningún titular de los últimos 14 días…»), distinto del de la
 descarga fallida.
 
+**Un ratio sin lectura tampoco es «no cruzado».** Con el patrimonio negativo, el ROE y la
+deuda/capital cambian de signo: ABBV pasó de 20,19 veces a −20,64, el punto «> 3» decía que
+no se había cruzado y la tesis volvía sola a «intacta» justo al empeorar. Un punto de
+cualquiera de los dos con patrimonio cero o negativo, o de ROIC con el capital invertido no
+positivo, queda sin comprobar con ese motivo (`sin_lectura` en los ratios de
+`fundamentals.py`). Y si alguno de los cuatro últimos ejercicios no tiene lectura, el punto va
+sin `serie` ni `tendencia`: los años que quedan se saltan justo el peor. Lo mismo un
+crecimiento cuyo último ejercicio no trae la partida: queda sin comprobar, en vez de medirse
+hasta el último año que la tuviera. El del BPA lleva todos los ejercicios a la misma escala,
+y si no se pudo consultar si la acción se ha desdoblado, tampoco se mide.
+
 **Los 14 días son los que acaban en el momento del análisis**, no en el reloj de la
 máquina (decisión de Victor, 30 nov). `thesis_watch.evaluar_noticia` ya no tiene
 `datetime.now`: recibe `ahora` y la hora de la descarga, y cada titular pasa por
@@ -121,7 +135,15 @@ que salió mal. La instantánea congela lo que la app tenía delante.
 El diario enseña el precio de entonces y el de ahora juntos, a propósito: releer
 el razonamiento con el resultado delante es incómodo y por eso sirve. Lo que **no**
 se hace es puntuar el razonamiento por el resultado — una decisión correcta puede
-salir mal y una temeraria puede salir bien.
+salir mal y una temeraria puede salir bien. Tras un desdoblamiento, el precio de
+entonces se enseña en la escala de hoy y se dice (`aviso_escala`): sin eso, el 10×1 de
+NFLX era una caída del 90 %. Si no se pudo comprobar si lo hubo, también se dice. El
+precio congelado no se toca: sigue en `contexto.precio`.
+
+**La tesis enlazada tiene que ser de la misma empresa** (422 si no): sus puntos se
+comprueban con las cuentas de la decisión, y con la de otra quedaban congelados cruces
+que no eran suyos en un registro que no se corrige. «BRK.B» y «BRK-B» son la misma; GOOG y
+GOOGL, no.
 
 También se cuenta lo que no cuadra, aunque incomode: decisiones sin tesis
 enlazada, y compras hechas con puntos de invalidación ya saltando (que puede estar
@@ -152,6 +174,66 @@ alguien la va a buscar. Lo que no se hizo fue rellenar el hueco del 200 en la
 paleta: `border-amber-200` se usa en catorce sitios como borde visible de las
 cajas de aviso, y oscurecerlo habría roto los catorce para arreglar dos.
 
+## Anotar una compra, una venta, y borrar la que fue un error
+
+**La compra lleva su fecha** (`opened_at`; vacía, ahora). Todo lo que se mide desde que
+compraste sale de ella: el coste en dólares, con el tipo de cambio de ese día; el límite de
+pérdida, con la volatilidad que se conocía entonces; y el recorrido. Cuando el formulario
+no la pedía, 100 acciones canadienses de hace 250 días ganaban 276 USD en vez de perder 614.
+Una fecha futura es un 422, y una anterior a 1970 también: tecleando «26», el campo entrega
+el año 0026 y lo da por bueno.
+
+**Escribe lo que dice el extracto, aunque sea de antes de un desdoblamiento.** Cinco NVDA a 900
+de mayo de 2024 se guardan como 50 a 90, y `aviso_desdoblamiento` lo cuenta. Hay brokers que ya
+enseñan la compra ajustada, así que no se supone: se compara con el precio de aquel día, y si no
+casa con ninguna de las dos escalas se guarda como la escribiste y se dice.
+
+**La misma compra dos veces pide confirmación.** Misma empresa, cantidad y precio, abiertas casi
+a la vez: 409 con `codigo: posicion_duplicada`, y la pantalla ofrece «Anotarla igualmente»
+(`confirmar_duplicado`). Vale también con las dos peticiones a la vez.
+
+**La venta puede ser de una parte y de otro día** (`POST /api/portfolio/positions/{id}/close` con
+`exit_price` y, si hace falta, `quantity` y `closed_at`). Una parcial parte el lote: lo vendido
+queda en una fila cerrada y el resto sigue abierto con su coste, su stop y sus fechas; `restante`
+dice cuántas quedan. Vender no se bloquea por no poder comprobar un desdoblamiento: se guarda, se
+dice, y su stop deja de mandar vender. Las cerradas se enseñan en la escala de hoy mientras se
+guarde la lista de desdoblamientos de esa acción; después, como se anotaron, que es el mismo
+dinero.
+
+**Límite.** Una venta con fecha pasada no guarda cuándo se anotó: una reconstrucción entre esas
+dos fechas la da ya por vendida.
+
+**«Borrar (anotada por error)»**, en las abiertas y en las cerradas
+(`DELETE /api/portfolio/positions/{id}`), quita el lote como si no se hubiera anotado:
+también del realizado y del recorrido. No es una venta: un lote de 100 cerrado a 104 por
+error dejaba para siempre una ganancia que nunca existió. Si la compra era buena y lo que
+estaba mal era la venta, hay que volver a anotar la compra.
+
+**Fijar un stop en o por encima del último precio pregunta antes**, y si se insiste el
+servidor lo rechaza (409) cuando la cotización vale. 736 por 73,6 con la acción a 93,59 deja la
+fila perforada desde el primer momento, y un stop fijado no se baja
+(`PORTFOLIO_RISK.md`, «El stop guardado, como se lee»).
+
+### Todo se lee en la escala de acciones de hoy
+
+El precio viene reescrito con cada desdoblamiento y lo que anotaste, no: diez NVDA a 397,70 son
+hoy cien a 39,77, y salían con un −64,6 %, «perforado» y «vende». Se ajusta AL LEER y la fila no se
+toca: `contexto_cartera.leer_lotes` para las posiciones, `vigilancia.condicion_de_hoy` para las
+alertas y `contexto_cartera.senal_de_hoy` para el precio de una lista guardada. Vale desde las 9:30
+de Nueva York del día del desdoblamiento, y cuenta desde que se ANOTÓ el lote (`registrado_en`).
+
+- **Una escisión no es un desdoblamiento.** Yahoo las apunta en la misma columna. El coste y el
+  stop sí se dividen (el precio bajó), pero las acciones son las mismas: son dos factores,
+  `factor_desde` y `factor_de_acciones_desde`. Con uno solo, cien Corteva eran 666,5 y al vender las
+  cien quedaban 566,5. La fila pide comprobar las acciones: en un canje sí cambian, y no se sabe a
+  cuántas.
+- **No poder comprobarlo se dice.** Con Yahoo caído, un lote anotado antes de la última apertura
+  lleva `desdoblamientos_sin_comprobar`: «por encima» pasa a «sin comprobar», un perforado sigue
+  avisando con la duda al lado (Inicio, Mi cartera, Explorar, el correo y la pregunta a la IA), y
+  fijar un stop es un 503. Tras dos fallos seguidos no se vuelve a preguntar en 15 minutos.
+- **Un lote que no dice cuándo se anotó** (de antes de la columna y con un día tecleado) se lee con
+  el stop más alto de los posibles y se marca `escala_dudosa`.
+
 ## El recorrido de la cartera, no solo el P&L de hoy
 
 El portafolio decía cuánto vale HOY y cuánto llevas ganado HOY. Faltaba lo único
@@ -171,7 +253,8 @@ presentando **tu propia decisión de vender** como un golpe del mercado, que es
 justo lo contrario de lo que sirve para saber si aguantarías otra vez.
 
 El arreglo es un **índice encadenado**: cada día se encadena el retorno
-calculado solo sobre las posiciones abiertas ese día **y el anterior**. Una que
+calculado solo sobre las posiciones abiertas ese día **y el anterior**, cada lote
+con el peso de lo que valía el día anterior. Una que
 entra o sale no aporta retorno el día del movimiento. El índice no se entera de
 compras ni de ventas, así que su drawdown es lo que de verdad hizo el mercado.
 
@@ -180,10 +263,12 @@ compras ni de ventas, así que su drawdown es lo que de verdad hizo el mercado.
 | Peor caída vivida | −11,8 % (la venta) | **−5,1 %** (mercado) |
 | Fechas | alrededor de la venta | un episodio real |
 
+(Medido entonces, con la primera versión del índice.)
+
 Con eso aparece gratis un número que no existía: el **rendimiento sin contar
 aportes ni ventas**, que es el único comparable con un índice.
 
-### Tres decisiones más que deciden si la curva miente
+### Cinco decisiones más que deciden si la curva miente
 
 1. **Es el valor de las posiciones ABIERTAS, no el de tu cuenta.** La app no
    lleva la cuenta del efectivo (el que anotas es una foto, no un saldo que se
@@ -197,6 +282,12 @@ aportes ni ventas**, que es el único comparable con un índice.
    curva se recorta a 260 puntos para caber en el payload —forzando el mínimo y
    el máximo dentro, como en la curva de crisis— pero los números de al lado no
    dependen de cuántos puntos quepan en el dibujo.
+4. **Lo invertido va al cambio del día de cada compra.** Con el de cada día, 100 RY.TO
+   oscilaban entre 8.494 y 10.364 USD sin comprar ni vender.
+5. **El valor no lleva dividendos y el rendimiento sí.** Yahoo resta de todo el histórico
+   los dividendos posteriores: 1.000 KO compradas a 57,61 «valían» 52.972 el mismo día. El
+   valor usa el cierre de cada día; el rendimiento y la peor caída los cuentan como
+   reinvertidos. Las dos cosas se dicen bajo el gráfico.
 
 ## Del análisis por acción al análisis de cartera
 
@@ -206,7 +297,7 @@ empresa?» y «¿qué le pasa a mi dinero si el mercado se gira?» se contestan 
 datos distintos, y la segunda no se deduce de ocho respuestas a la primera.
 
 El motor está en `backend/app/analysis/portfolio_risk.py`, lo sirve
-`GET /api/portfolio/riesgo` y se ve en **Cartera**.
+`GET /api/portfolio/riesgo` y se ve en **Mi cartera › Riesgo**.
 
 ### Concentración real: cuántas apuestas hay detrás de N tickers
 
@@ -237,6 +328,13 @@ tu posición en AAPL: es esa más el ~7 % de Apple que lleva dentro el fondo. Es
 la forma más común de estar más concentrado de lo que uno cree, y no aparece
 en ninguna tabla de posiciones.
 
+**Los fondos que un ETF lleva dentro se abren un nivel** (`etfs.composicion_abierta`): VFV.TO es
+100 % VOO, y sin abrirlo no compartía nada con SPY. El que además tienes tú cuenta como doble vía.
+**Una canadiense se reconoce con el ticker de Nueva York y con el de Toronto**, solo las del mercado
+Canadá de la app: BMO y BMO.TO son la misma; IAG.TO es iA Financial, no IAMGOLD, y T.TO es Telus.
+Lo que no se pudo leer de un fondo se nombra con su peso: un «ninguna posición se solapa» sin decir
+que falta el 40 % de la cartera no vale.
+
 El límite se declara en pantalla: la fuente gratuita solo da los ~10 mayores
 holdings de cada fondo, así que se informa **qué fracción del fondo cubre esa
 lectura** (para un S&P 500, en torno al 28 %). Lo que encuentra es real; lo que
@@ -264,6 +362,11 @@ la correlación de siempre.
 Fechas fijas y públicas (pico a valle del S&P 500), escritas en el código y no
 calculadas sobre la propia cartera, que es como se eligen ventanas que quedan
 bonitas.
+
+Una posición cuenta en una crisis solo si su histórico la cubre **entera**, con diez
+días de margen en cada extremo (`MARGEN_EXTREMOS_DIAS`). Bastaban veinte sesiones
+sueltas, y con una acción de Visa, que salió a bolsa en marzo de 2008, la caída de toda la
+cartera se medía desde entonces: −45 % en vez de −55 %, y decía que la cubría entera.
 
 Si de siete posiciones solo seis existían en 2008, el resultado **no es «tu
 cartera en 2008»**: es «las seis que existían, reponderadas». Se calcula igual
@@ -328,7 +431,14 @@ razones concretas:
   tipo nuevo solo lo sirve yfinance.
 - **Los precios de 2008 no cambian nunca.** TTL de 7 días, contra las 6 horas
   del histórico corto: refrescar veinte años cada seis horas sería descargar dos
-  décadas para enterarse del cierre de ayer.
+  décadas para enterarse del cierre de ayer. Esa copia vale para el estrés y para
+  Opciones; medir cómo salió una decisión (`docs/DECISION_REPLAY.md`) pide una nueva si
+  la que hay no llega al último cierre.
+
+De los dos cierres de cada barra (`docs/DATOS.md`), el estrés y Opciones miden con
+`close`, el rendimiento total. Contra un precio o un stop guardados se compara
+`close_sin_dividendos`: con el otro, MO «tocaba» un stop de 42,31 sin haber bajado de
+43,42. La respuesta trae además sus `splits`, porque su escala es la de esa descarga.
 
 La primera carga de la pantalla **no descarga nada** (`descargar=false`): dice
 qué posiciones no tienen histórico y ofrece un botón. La volatilidad anualizada

@@ -14,6 +14,7 @@ import pytest
 from app.config import Settings
 from app.llm.anthropic_provider import AnthropicProvider
 from app.llm.base import LLMUnavailableError
+from app.llm.earnings_llm import Comparacion
 from app.routers.earnings import _coste_estimado
 
 
@@ -50,7 +51,7 @@ def test_un_modelo_que_el_api_no_conoce_se_dice_con_su_nombre(metodo, monkeypatc
         if metodo == "interpret":
             llm.interpret("sistema", "texto")
         else:
-            llm.extract("sistema", "texto", dict)
+            llm.extract("sistema", "texto", Comparacion)
     assert str(e.value) == "Modelo de Claude no válido: claude-que-no-existe. Revisa CLAUDE_MODEL en .env."
 
 

@@ -147,11 +147,12 @@ def test_una_segunda_pasada_no_vuelve_a_avisar(correr):
     compartidos: list[tuple[str, str]] = []
     correr([("AAPL", "lt", 150.0, True, None)], {"AAPL": 140.0}, avisos=compartidos)
     assert len(compartidos) == 1
-    # La misma base, la misma alerta ya sellada: nada nuevo que contar.
+    # La misma base, la misma alerta ya sellada: nada nuevo que contar. Las gastadas son
+    # dos: la de AAPL también, aunque en esta pasada no haya su precio.
     ya = datetime(2026, 1, 5, tzinfo=timezone.utc)
     salida, _, avisos, _, _ = correr([("MSFT", "lt", 150.0, True, ya)], {"MSFT": 140.0})
     assert salida["nuevas"] == []
-    assert salida["ya_saltadas"] == 1
+    assert salida["ya_saltadas"] == 2 and salida["no_evaluables"] == []
     assert avisos == []
 
 

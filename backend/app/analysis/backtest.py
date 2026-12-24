@@ -31,7 +31,14 @@ from app.analysis.factors import (
 # Familias validables con datos históricos disponibles. Sentimiento fuera.
 BACKTESTABLE_WEIGHTS = {"value": 1 / 3, "quality": 1 / 3, "momentum": 1 / 3}
 
-TRADING_DAYS_YEAR = 252
+# Con qué método se midió una tabla de calibración guardada. Se sube cuando cambia
+# cómo se mide; una guardada con otra versión no publica probabilidades.
+#   1  (implícita: las guardadas sin `version_metodo`) comparaba un precio dividido
+#      por los desdoblamientos posteriores con el BPA y las acciones de entonces.
+#      Y ese precio llevaba restados los dividendos de después.
+#   2  las cuentas, en la escala del precio (`desdoblamientos.ajustar_cuentas`), y los
+#      múltiplos, con el cierre sin restarle los dividendos (`cierre_para_multiplos`).
+VERSION_CALIBRACION = 2
 
 
 def _to_date(value) -> date | None:
@@ -126,11 +133,24 @@ def _closest_bar(history: list[tuple[date, dict]], target: date) -> dict | None:
     return candidates[-1] if candidates else None
 
 
+def cierre_para_multiplos(barra: dict) -> float:
+    """El precio con que se valoraba la empresa ese día: sin restarle los dividendos
+    que repartió después. Yahoo los resta de todo el histórico, y con ese cierre el
+    PER de Verizon de 2019 salía un 35 % más bajo de lo que fue (revisión del 24 dic).
+    Sin el dato (otra fuente, o una copia de antes), el cierre que haya."""
+    real = barra.get("close_sin_dividendos")
+    return barra["close"] if real is None else real
+
+
 def metrics_from_period(period: dict, price: float, shares: float | None) -> dict:
     """Métricas de valoración point-in-time a partir de un periodo anual.
 
     Los múltiplos se construyen con el precio de la fecha de rebalanceo y
     las cifras del último ejercicio publicado — no con el precio de hoy.
+
+    ROE y deuda/capital salen también con patrimonio negativo, con el signo cambiado:
+    las más endeudadas puntúan como las de «menos deuda». Quitarlos mueve la lista
+    del día, así que espera la decisión de Victor (TODO.md; revisión del 24 dic).
     """
     from app.analysis.fundamentals import free_cash_flow, total_debt
 
@@ -158,6 +178,11 @@ def metrics_from_period(period: dict, price: float, shares: float | None) -> dic
     }
 
 
+def dias_del_horizonte(months: int) -> int:
+    """A cuántos días de la señal se mide el resultado."""
+    return int(months * 30.44)
+
+
 def forward_return(bars: list[dict], start: date, months: int) -> float | None:
     """Retorno realizado desde `start` hasta `start + months`.
 
@@ -175,7 +200,7 @@ def forward_return(bars: list[dict], start: date, months: int) -> float | None:
     )
     if not history:
         return None
-    end_target = start + timedelta(days=int(months * 30.44))
+    end_target = start + timedelta(days=dias_del_horizonte(months))
     if history[-1][0] < end_target:
         return None  # el horizonte todavía no se ha cumplido
 
@@ -193,7 +218,9 @@ def run_walk_forward(
 ) -> dict:
     """Ejecuta el backtest transversal.
 
-    `universe`: {símbolo: {periods, filings, bars, shares}}.
+    `universe`: {símbolo: {periods, filings, bars}}. Los `periods`, en la escala del
+    precio (`desdoblamientos.ajustar_cuentas`): las barras vienen ya divididas. Lo
+    monta `datos_de_backtest.leer`.
 
     En cada fecha se puntúa a todas las empresas con datos disponibles EN ESE
     MOMENTO, y se mide si cada una superó a la **mediana del universo** en el
@@ -229,7 +256,7 @@ def run_walk_forward(
             if momentum is None:
                 skipped["sin_momentum"] += 1
             metrics = metrics_from_period(
-                period, price_bar["close"], period.get("shares_outstanding")
+                period, cierre_para_multiplos(price_bar), period.get("shares_outstanding")
             )
             snapshot[symbol] = {
                 "raw": build_raw_factors(metrics, momentum=momentum, sentiment=None),
