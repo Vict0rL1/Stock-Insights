@@ -29,9 +29,9 @@ import time
 from datetime import datetime, timedelta
 from typing import Callable
 
-from app import datos
+from app import datos, desdoblamientos
 from app.analysis import alertas
-from app.formato import ZONA_MERCADO, fmt_fecha, fmt_num
+from app.formato import ZONA_MERCADO, fmt_fecha, fmt_num, fmt_precio
 from app.providers.base import DataNotFoundError
 from app.providers.router import AllProvidersFailedError
 from app.registro import log
@@ -120,10 +120,48 @@ def obtener_precio(
     return None, ERROR, "sin respuesta tras reintentar"  # inalcanzable, por completitud
 
 
+def condicion_de_hoy(alerta, splits: list[dict] | None) -> dict:
+    """La condición de la alerta con su precio en la escala de hoy. «NVDA baja de 900»,
+    puesta antes del 10×1, es hoy «baja de 90»: sin ajustar, saltaba el mismo día sin
+    haberse movido nada (24 dic). La fila no se reescribe. Con `splits` a None (no se
+    pudieron consultar) va como se escribió, y no se da por no cumplida
+    (`con_los_desdoblamientos`)."""
+    condicion = dict(alerta.condition or {})
+    factor = desdoblamientos.factor_desde(splits, alerta.created_at)
+    if factor != 1.0 and datos.precio(condicion.get("price")) is not None:
+        condicion["price"] = desdoblamientos.por_accion(condicion["price"], factor)
+    return condicion
+
+
+def con_los_desdoblamientos(veredicto: dict, alerta, symbol: str, consulta: desdoblamientos.Consulta | None,
+                            condicion: dict) -> dict:
+    """El veredicto, diciendo en qué escala está el umbral y sin dar por bueno lo que no
+    se pudo comprobar. `consulta` a None: quien llama no preguntó.
+
+    Con Yahoo caído, «NVDA sube de 1.000» puesta antes del 10×1 (hoy, 100) decía «no se
+    cumple, NVDA a 140,81» como si se hubiera comprobado (24 dic). Un «se cumple» avisa
+    igual, y lo dice; un «no se cumple» queda sin comprobar, como con un precio viejo."""
+    if consulta is None or not veredicto.get("evaluable"):
+        return veredicto
+    if condicion != (alerta.condition or {}):
+        veredicto = {**veredicto, "motivo": (
+            f"{veredicto['motivo']} (pusiste {fmt_precio(alerta.condition['price'])}; {symbol} "
+            f"{desdoblamientos.describir(consulta.splits, alerta.created_at)})")}
+    if consulta.al_dia:
+        return veredicto
+    duda = f"no se pudo comprobar si {symbol} se ha desdoblado desde que la pusiste"
+    if veredicto["cumple"]:
+        return {**veredicto, "motivo": f"{veredicto['motivo']} ({duda})"}
+    return {**veredicto, "evaluable": False, "estado": alertas.SIN_PRECIO, "motivo": (
+        f"{duda}: su precio podría ir en otra escala que la cotización. {veredicto['motivo']}.")}
+
+
 def evaluar_y_registrar(
-    alerta, symbol: str, precio, fallo, detalle, ahora: datetime, *, sumar_errores: bool = True
+    alerta, symbol: str, precio, fallo, detalle, ahora: datetime,
+    consulta: desdoblamientos.Consulta | None = None, *, sumar_errores: bool = True,
 ) -> dict:
     """Juzga la alerta y escribe el resultado EN la fila. No hace commit.
+    `consulta`: los desdoblamientos desde que se puso (`contexto_cartera.desdoblamientos_desde`).
 
     `sumar_errores=False` (la app abierta) apunta el fallo sin contarlo como otra
     revisión seguida: `UMBRAL_ERRORES_AVISO` son tres PASADAS, 45 minutos. Con el
@@ -132,16 +170,18 @@ def evaluar_y_registrar(
     comprobarla», y ese aviso gastaba el enfriamiento de 24 h. Una evaluación buena
     sí pone el contador a cero, venga de donde venga."""
     ya_saltada = alerta.triggered_at is not None
+    condicion = condicion_de_hoy(alerta, consulta.splits if consulta else None)
     entrada = {
         "id": alerta.id,
         "symbol": symbol,
-        "condition": alerta.condition or {},
+        "condition": condicion,
         "active": alerta.active,
         "triggered_at": alerta.triggered_at,
     }
     veredicto = alertas.evaluar(
         entrada, precio, ahora, error=detalle if fallo == ERROR else None
     )
+    veredicto = con_los_desdoblamientos(veredicto, alerta, symbol, consulta, condicion)
     # Lo que se guarda en `last_error` se lee solo: «Última causa:» del correo, la
     # línea del resumen, la etiqueta de Mi cartera. El detalle de un precio viejo es
     # nada más que su antigüedad, y el resumen decía «- MSFT (alerta): de hace 11 min.».
@@ -202,7 +242,7 @@ def evaluar_y_registrar(
             "error": alerta.last_error}
 
 
-def rearmar(alerta, ahora: datetime) -> None:
+def rearmar(alerta, condicion: dict, ahora: datetime) -> None:
     """Vuelve a poner en guardia una alerta que ya saltó. No hace commit.
 
     Es el gesto a mano que pide `analysis/alertas.py` («una alerta salta UNA vez») y
@@ -211,7 +251,11 @@ def rearmar(alerta, ahora: datetime) -> None:
     rearma la misma fila, con todo lo que contaba de la vida anterior a cero: un
     atasco o un resultado de octubre no dicen nada de la alerta de hoy. También
     `created_at`, desde cuándo vigila: con la fecha de octubre, el resumen de una
-    rearmada a las 17:00 decía que hoy no la había mirado nadie."""
+    rearmada a las 17:00 decía que hoy no la había mirado nadie.
+
+    `condicion`, la que se acaba de pedir, en la escala de hoy: con la fecha de hoy y el
+    precio de antes de un desdoblamiento (900 en vez de 90), nada lo volvería a ajustar."""
+    alerta.condition = condicion
     alerta.triggered_at = None
     alerta.created_at = ahora
     alerta.error_notified_at = None

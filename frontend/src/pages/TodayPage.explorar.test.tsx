@@ -12,11 +12,12 @@
  *   que NO comprar», plegados.
  * - H11: textos que mandaban a una pestaña y a un menú que ya no existen.
  */
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import hoyCompleto from '../test/fixtures/hoy_completo.json'
 import type { DailyPrice, DailySignal, Shortlist, StopDePosicion, TodayResponse } from '../api/types'
+import { olvidarListasDiarias } from '../hooks/useListaDiaria'
 import { avisoDe } from '../lib/avisos'
 import { ideasDeCompra, ideasSinSitio, textoDeIdeas, TodayPage } from './TodayPage'
 
@@ -210,9 +211,10 @@ describe('la fecha del universo', () => {
     servir(conFecha('us_sp500'))
     expect(await screen.findByText(/universo actualizado el 6 ago 2026/, {}, { timeout: 3000 })).toBeInTheDocument()
     cleanup()
+    olvidarListasDiarias()
     servir(conFecha('cripto'))
     await screen.findAllByText(/puntuadas? de/, {}, { timeout: 3000 })
-    await waitFor(() => expect(screen.queryByText(/universo actualizado el/)).toBeNull())
+    expect(screen.queryByText(/universo actualizado el/)).toBeNull()
   })
 })
 

@@ -431,7 +431,7 @@ class YFinanceProvider(DataProvider):
         ajustado = "Adj Close" if "Adj Close" in df.columns else "Close"
         bars = [
             {"ts": ts.to_pydatetime().strftime("%Y-%m-%d"), "close": float(row[ajustado]),
-             "close_sin_dividendos": float(row["Close"])}
+             "close_sin_dividendos": _clean(float(row["Close"]))}
             for ts, row in df.iterrows()
         ]
         return {

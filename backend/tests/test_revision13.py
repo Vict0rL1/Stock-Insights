@@ -138,7 +138,7 @@ def test_la_ia_no_recibe_ningun_riesgo_si_la_deuda_no_se_pudo_comprobar():
     for p in periodos:
         for clave in ("long_term_debt", "short_term_debt", "interest_expense", "equity"):
             p.pop(clave, None)
-    informe = assemble("ACME", {}, {"periods": periodos}, {"cheapness_score": None}, None, None, None, [], [], [], None)
+    informe = assemble("ACME", {}, {"periods": periodos}, {"cheapness_score": None}, None, None, None, [], [], None)
     assert informe["risks"] == [] and "deuda/capital" in informe["riesgos_sin_comprobar"]
     riesgos = _seccion(_narrative_prompt("ACME", informe), "RIESGOS DETECTADOS")
     assert "Ninguno relevante detectado" not in riesgos
@@ -148,7 +148,7 @@ def test_la_ia_no_recibe_ningun_riesgo_si_la_deuda_no_se_pudo_comprobar():
 
 def test_con_todo_comprobado_y_sin_riesgos_se_dice_ninguno():
     informe = assemble("ACME", {}, {"periods": _periods(8)}, {"cheapness_score": 0.5}, None,
-                       {"max_drawdown": {"max_drawdown": -0.1}}, None, [], [], [], None)
+                       {"max_drawdown": {"max_drawdown": -0.1}}, None, [], [], None)
     assert informe["riesgos_sin_comprobar"] == [] and informe["risks"] == []
     assert _seccion(_narrative_prompt("ACME", informe), "RIESGOS DETECTADOS").endswith("- Ninguno relevante detectado")
 
@@ -408,24 +408,26 @@ class _Calendario:
         return {"events": self.eventos, "source": "finnhub", "as_of": "2026-11-23T10:00:00+00:00"}
 
 
-def _calendario(servicio) -> dict:
+def _calendario(servicio, session_factory) -> dict:
     app.dependency_overrides[get_service] = lambda: servicio
+    # El calendario mira también tus posiciones (`tuyos`).
+    app.dependency_overrides[get_session] = lambda: session_factory()
     try:
         return TestClient(app).get("/api/market/calendar").json()
     finally:
         app.dependency_overrides.clear()
 
 
-def test_el_calendario_caido_no_se_sirve_como_lista_vacia():
+def test_el_calendario_caido_no_se_sirve_como_lista_vacia(session_factory):
     """Respondía 200 con `events: []` y la pantalla, que solo leía `events`,
     pintaba «Ninguna empresa anuncia resultados»: un ERROR como «nada»."""
-    r = _calendario(_Calendario(falla=True))
+    r = _calendario(_Calendario(falla=True), session_factory)
     assert r["events"] is None and r["total"] is None
     # El motivo, para la pantalla: sin el código del tipo de dato.
     assert r["error"] == "Todas las fuentes fallaron para «calendario de resultados». Finnhub: límite de llamadas."
 
 
-def test_el_calendario_dice_cuantos_hay_antes_de_recortar():
+def test_el_calendario_dice_cuantos_hay_antes_de_recortar(session_factory):
     eventos = [{"symbol": f"S{i:03d}", "date": "2026-11-30"} for i in range(300)]
-    r = _calendario(_Calendario(eventos))
+    r = _calendario(_Calendario(eventos), session_factory)
     assert len(r["events"]) == 120 and r["total"] == 300 and r["error"] is None

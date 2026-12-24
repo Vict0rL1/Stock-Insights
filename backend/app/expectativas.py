@@ -459,7 +459,7 @@ def capturar(session: Session, service, evento: CatalystEvent, ahora: datetime |
     _comprobar_que_no_se_conoce(session, evento, fila, ahora, movida or aviso_fecha)
     registradas, ya, sin = [], 0, []
     escala = desdoblamientos.consultar(service, evento.symbol)
-    trimestres = _trimestres(service, evento.symbol, ahora, escala["splits"])
+    trimestres = _trimestres(service, evento.symbol, ahora, escala.splits)
 
     def anotar(x: dict, tipo: str):
         nonlocal ya
@@ -510,7 +510,7 @@ def capturar(session: Session, service, evento: CatalystEvent, ahora: datetime |
     fin, sin_objetivo = _objetivo(evento, trimestres)
     internas = ev.estimacion_interna(trimestres, fin) if fin else []
     previas = [x for x in _expectativas(session, evento.id) if x.fuente_tipo == "modelo_interno"]
-    if not escala["al_dia"] and any(x["metrica"] == "eps_diluted" for x in internas):
+    if not escala.al_dia and any(x["metrica"] == "eps_diluted" for x in internas):
         # Sale del BPA de hace un año: tras un 10×1 que no se sabe, diez veces mayor.
         internas = [x for x in internas if x["metrica"] != "eps_diluted"]
         sin.append(f"modelo interno: el {etiqueta('eps_diluted')} no se estima, {SIN_SABER_LA_ESCALA}")
@@ -631,7 +631,7 @@ def registrar_reales(session: Session, service, evento: CatalystEvent, ahora: da
     """Los resultados del trimestre desde EDGAR, cada uno con su documento."""
     ahora = ahora or datetime.now(timezone.utc)
     escala = desdoblamientos.consultar(service, evento.symbol)
-    trimestres = _trimestres(service, evento.symbol, ahora, escala["splits"])
+    trimestres = _trimestres(service, evento.symbol, ahora, escala.splits)
     q = _trimestre_del_evento(evento, trimestres)
     if q is None:
         return {"registrados": [], "motivo": (
@@ -661,12 +661,12 @@ def registrar_reales(session: Session, service, evento: CatalystEvent, ahora: da
     # una copia vieja, que puede ser de antes), el BPA no se guarda todavía: la fila es
     # inmutable, y un consenso de 4,90 frente a un 0,50 publicado tras un 10×1 se quedaba en
     # «−90 %, por debajo», también en la calibración. Sin fila, la próxima vez se guarda bien.
-    recientes = [s for s in escala["splits"] or [] if str(s.get("fecha")) > (ahora - timedelta(days=540)).date().isoformat()]
+    recientes = [s for s in escala.splits or [] if str(s.get("fecha")) > (ahora - timedelta(days=540)).date().isoformat()]
     registrados, pendiente = [], None
     for metrica, (valor, lin) in valores.items():
         if valor is None or (metrica, f"edgar {accn}") in ya:
             continue
-        if metrica == "eps_diluted" and not escala["al_dia"]:
+        if metrica == "eps_diluted" and not escala.al_dia:
             pendiente = (f"El {etiqueta(metrica)} no se ha registrado todavía, {SIN_SABER_LA_ESCALA} desde que se "
                          "anotaron las expectativas: vuelve a pulsar «Registrar resultados» dentro de un cuarto de hora.")
             continue

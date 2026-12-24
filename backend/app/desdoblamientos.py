@@ -18,14 +18,21 @@ MULTIPLICAN; el importe total no cambia. Un agrupamiento (1×10) es un factor 0,
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from app import datos
-from app.formato import fmt_fecha, fmt_num
+from app import punto_en_el_tiempo as pit
+from app.formato import ZONA_MERCADO, fmt_fecha, fmt_num
 
 # Un factor así de cerca de 1 es ruido de la fuente (un dividendo en acciones del
 # 0,1 %), no un desdoblamiento que haya que contar.
 MINIMO_CAMBIO = 0.01
+
+ET = ZoneInfo(ZONA_MERCADO)
+# Un desdoblamiento vale desde que abre la sesión de su día.
+APERTURA = pit.APERTURA_DE_SESION
 
 
 # Las proporciones de un desdoblamiento de verdad, aparte de las enteras (2, 3, 10, 25).
@@ -64,18 +71,31 @@ def lista(splits) -> list[tuple[date, float]]:
     return sorted(limpios)
 
 
+def abrio_despues(sesion: date, momento) -> bool:
+    """¿Abrió la sesión de ese día DESPUÉS de `momento`? Es lo que decide en qué escala
+    está una cifra: lo escrito antes de las 9:30 de Nueva York del día del
+    desdoblamiento va en la vieja.
+
+    Con hora se compara la hora. Con el día en UTC, diez NVDA anotadas a 1.200 el 9 jun
+    2024 a las 20:30 de Nueva York (ya 10 jun en UTC) se daban por escritas en la escala
+    nueva y salían «perforado» y −90 % para siempre. Una fecha sin hora («2024-06-10»)
+    está en la nueva: la sesión de ese día ya abre en ella."""
+    m = pit.marca(momento)
+    if m is None:
+        return False
+    valor, con_hora = m
+    return valor < datetime.combine(sesion, APERTURA, tzinfo=ET) if con_hora else valor < sesion
+
+
 def factor_desde(splits, momento) -> float:
     """Por cuánto se ha multiplicado una acción desde `momento`: 10,0 tras un 10×1.
 
-    El del mismo día no cuenta: una cifra fechada ese día (la sesión abre ya en la
-    escala nueva) está en la nueva. Sin `momento` no se puede saber: 1,0, que deja
-    la cifra como está; quien llama decide si eso merece un aviso."""
-    dia = _dia(momento)
-    if dia is None:
-        return 1.0
+    Cuentan los que abrieron después (`abrio_despues`). Sin `momento` no se puede
+    saber: 1,0, que deja la cifra como está; quien llama decide si eso merece un
+    aviso."""
     total = 1.0
     for cuando, factor in lista(splits):
-        if cuando > dia:
+        if abrio_despues(cuando, momento):
             total *= factor
     return total
 
@@ -94,10 +114,9 @@ def describir(splits, momento) -> str | None:
     """«se desdobló 10×1 el 10 jun 2024», para decirlo junto a la cifra ajustada.
     None si no hubo ninguno desde `momento`. De una escisión no se dice que se
     desdoblara: el precio cambió de escala y las acciones no."""
-    dia = _dia(momento)
     partes = []
     for cuando, factor in lista(splits):
-        if dia is None or cuando <= dia:
+        if not abrio_despues(cuando, momento):
             continue
         veces = fmt_num(factor if factor > 1 else 1 / factor, 2, ceros=False)
         if es_desdoblamiento(factor):
@@ -190,21 +209,44 @@ def nota(periodos: list[dict], sin_comprobar: bool | None = False) -> str | None
     return f"El BPA y las acciones de las cuentas van en la escala del precio de hoy: la acción {dicho}." if dicho else None
 
 
+# --- Hasta cuándo se sabe --------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Consulta:
+    """Los desdoblamientos de un símbolo y si la respuesta llega hasta hoy.
+
+    Con Yahoo caído se sirve la última copia, de hasta siete días, y su «ninguno» no
+    dice nada de lo que pasó después: leída como «comprobado», un 10×1 de ayer no se
+    avisaba y un stop de 85 se guardaba en la escala vieja, 8,50, que no se perfora
+    nunca (24 dic). `splits` a None: no se sabe nada, ni una copia. `hasta`: cuándo se
+    obtuvo la copia vieja, si lo es."""
+
+    splits: list[dict] | None = None
+    al_dia: bool = False
+    hasta: str | None = None
+
+
+def ultima_apertura(ahora: datetime) -> date:
+    """El día de la última sesión que ya ha abierto (`pit.ultima_apertura` da el instante)."""
+    return pit.ultima_apertura(ahora).astimezone(ET).date()
+
+
 def de_servicio(service, symbol: str) -> list[dict] | None:
     """Los desdoblamientos de un símbolo por el servicio de datos (caché de 24 h).
 
     None si no se pudieron consultar, que no es «no hubo ninguno» (`[]`). Quien
     juzga un stop con None sigue avisando: un control de riesgo no se calla porque
     falte este dato."""
-    return consultar(service, symbol)["splits"]
+    return consultar(service, symbol).splits
 
 
-def consultar(service, symbol: str) -> dict:
-    """`de_servicio`, y si lo que dice llega hasta hoy: {splits, al_dia, hasta}.
+def consultar(service, symbol: str) -> Consulta:
+    """`de_servicio`, y si lo que dice llega hasta hoy.
 
     Con Yahoo caído se sirve la copia de ayer. Para ajustar una cifra vale, y es mejor
     que nada; para escribir una fila que no se corrige, no: puede ser de antes del
-    desdoblamiento. `hasta`: cuándo se obtuvo esa copia vieja."""
+    desdoblamiento."""
     from app.datos import Estado
     from app.providers.base import DataNotFoundError
     from app.providers.router import AllProvidersFailedError
@@ -212,9 +254,9 @@ def consultar(service, symbol: str) -> dict:
     try:
         r = service.get("splits", symbol=symbol)
         viejo = r.get("estado") == Estado.VIEJO.value
-        return {"splits": list(r.get("splits") or []), "al_dia": not viejo,
-                "hasta": (r.get("fetched_at") or r.get("as_of")) if viejo else None}
+        return Consulta(list(r.get("splits") or []), not viejo,
+                        (r.get("fetched_at") or r.get("as_of")) if viejo else None)
     except DataNotFoundError:
-        return {"splits": [], "al_dia": True, "hasta": None}
+        return Consulta([], True)
     except (AllProvidersFailedError, KeyError, AttributeError):
-        return {"splits": None, "al_dia": False, "hasta": None}
+        return Consulta()

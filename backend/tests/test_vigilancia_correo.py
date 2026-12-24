@@ -487,13 +487,14 @@ def test_sin_posiciones_ni_alertas_el_resumen_es_corto_y_lo_dice(pasada, smtp):
 
 def test_el_resumen_pendiente_fuera_de_sesion_solo_descarga_lo_suyo(pasada, smtp):
     """El Mac despierta a las 19:00 ET: el resumen sale, con el stop repasado, y
-    la única descarga es la cotización de la posición (la alerta no se mira)."""
+    solo se descarga lo de la posición: su cotización y si se ha desdoblado desde que
+    se anotó (la alerta no se mira)."""
     _posicion(pasada.factory, "KO", 130.0, 116.0)
     _cotiza(pasada.servicio, "KO", 112.0)
     _alerta(pasada.factory, "MSFT", "lt", 500.0)
     _cotiza(pasada.servicio, "MSFT", 400.0)
     salida = pasada.correr(NOCHE)
-    assert pasada.servicio.llamadas == [("quote", {"symbol": "KO"})]
+    assert pasada.servicio.llamadas == [("splits", {"symbol": "KO"}), ("quote", {"symbol": "KO"})]
     assert salida["completa"] is False and salida["resumen_diario"]["enviado"] is True
     texto = _cuerpo(_resumenes(smtp)[0])
     assert "KO · STOP PERFORADO: cotiza a 112,00 USD, por debajo de tu límite de pérdida (stop) de " \

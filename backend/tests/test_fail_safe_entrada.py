@@ -33,14 +33,16 @@ def _crudo(c, ruta, cuerpo: str):
 
 
 class Servicio:
+    precio = 100.0
+
     def get(self, data_type, **kw):
         common = {"source": "fake", "as_of": iso_utc(), "cached": False}
         if data_type == "profile":
             return {**common, "symbol": kw["symbol"], "name": kw["symbol"],
                     "sector": "Tech", "currency": "USD"}
         if data_type == "quote":
-            return {**common, "symbol": kw["symbol"], "price": 100.0, "currency": "USD"}
-        if data_type in ("price_history", "price_history_long"):
+            return {**common, "symbol": kw["symbol"], "price": self.precio, "currency": "USD"}
+        if data_type in ("price_history", "price_history_long", "splits"):
             # Abrir una posición descarga el histórico una vez para medir su stop
             # (revisión 8), y con apertura atrasada también el largo (revisión 10);
             # aquí no lo hay, y el stop cae al punto medio de la clase.
@@ -158,7 +160,11 @@ def test_un_doble_clic_no_crea_dos_posiciones(api):
     assert c.post("/api/portfolio/positions", json=cuerpo).status_code == 200
     r = c.post("/api/portfolio/positions", json=cuerpo)
     assert r.status_code == 409
-    assert "duplicad" in r.json()["detail"].lower()
+    # La pantalla lo reconoce por el código; el texto lo lee una persona, que no tiene
+    # dónde poner `confirmar_duplicado: true` (24 dic).
+    assert r.json()["codigo"] == "posicion_duplicada"
+    assert "Ya tienes anotada esta compra de AAPL: 10 acciones a 100" in r.json()["detail"]
+    assert "confirmar" not in r.json()["detail"]
     with factory() as s:
         assert s.query(Position).count() == 1
 
@@ -299,10 +305,11 @@ def test_se_puede_fijar_el_stop_de_una_posicion_antigua(api):
         assert s.get(Position, pid).stop == 90.0
 
 
-def test_un_stop_tecleado_va_a_la_rejilla_hacia_arriba(api):
+def test_un_stop_tecleado_va_a_la_rejilla_hacia_arriba(api, monkeypatch):
     # Revisión 6: fuera de la rejilla, 51.000,109 se servía 51.000,10 y un cierre
     # por encima del stop escrito «lo perforaba». Hacia arriba: nunca más lejos.
     c, factory = api
+    monkeypatch.setattr(Servicio, "precio", 60500.0)
     r = c.post("/api/portfolio/positions",
                json={"symbol": "AAPL", "quantity": 1, "cost_basis": 60000.0, "stop": 51000.109})
     assert r.status_code == 200, r.text
@@ -316,7 +323,7 @@ def test_un_stop_se_puede_subir(api):
     c, factory = api
     pid = _posicion_sin_stop(factory)
     c.post(f"/api/portfolio/positions/{pid}/stop", json={"stop": 90.0})
-    assert c.post(f"/api/portfolio/positions/{pid}/stop", json={"stop": 105.0}).status_code == 200
+    assert c.post(f"/api/portfolio/positions/{pid}/stop", json={"stop": 95.0}).status_code == 200
 
 
 def test_un_stop_no_se_puede_bajar(api):

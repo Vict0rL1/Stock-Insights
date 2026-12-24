@@ -4032,6 +4032,7 @@
       },
       "cost_basis": 58.0,
       "currency": "USD",
+      "desdoblamiento": null,
       "id": 1,
       "invested": 17400.0,
       "invested_base": 17400.0,
@@ -4101,6 +4102,7 @@
       "asset_class": "accion",
       "cost_basis": 120.0,
       "currency": "CAD",
+      "desdoblamiento": null,
       "id": 2,
       "invested": 12000.0,
       "invested_base": null,
@@ -4352,7 +4354,7 @@
   },
   "/api/portfolio/historial?descargar=false": {
    "json": {
-    "aviso": "Es el valor de las posiciones ABIERTAS en USD, no el de tu cuenta: el efectivo que anotas no entra en la curva, ni el de cada venta tampoco. 1 posición queda fuera de la curva (SHOP.TO, sin histórico de tipo de cambio para CAD): la línea describe el resto.",
+    "aviso": "Es el valor de las posiciones ABIERTAS en USD, no el de tu cuenta: el efectivo que anotas no entra en la curva, ni el de cada venta tampoco. El rendimiento y la peor caída cuentan los dividendos, como si se reinvirtieran; la línea de valor y lo invertido, no. 1 posición queda fuera de la curva (SHOP.TO, sin histórico de tipo de cambio para CAD): la línea describe el resto.",
     "base": "USD",
     "cierres": [],
     "desde": "2026-02-24",

@@ -38,7 +38,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import punto_en_el_tiempo as pit
-from app import vigilancia
+from app import desdoblamientos, vigilancia
 from app.analysis import alertas as al
 from app.analysis.decision import stop_perforado
 from app.db.models import AvisoEnviado
@@ -59,7 +59,7 @@ ET = ZoneInfo(ZONA_MERCADO)
 
 # --- El horario -------------------------------------------------------------------
 
-APERTURA = time(9, 30)
+APERTURA = desdoblamientos.APERTURA  # la misma desde la que vale un desdoblamiento
 CIERRE = time(16, 0)
 # La pasada de las 16:15 todavía revisa: la cotización de las 16:00 es la del
 # cierre, y es la que decide si un stop terminó el día perforado.
@@ -169,8 +169,10 @@ def transicion_del_stop(previo: dict | None, fila: dict, ahora: datetime) -> tup
     anterior (`previo`: {stop, seguidas, atasco_avisado_en}) y la fila del repaso
     (`estado`, `stop`). Puro.
 
-    - `perforado`: aviso si estaba armado (`stop` vacío) o si el stop cambió desde
-      el aviso; se guarda el stop avisado. Deja de estar «sin comprobar».
+    - `perforado`: aviso si estaba armado (`stop` vacío) o si CAMBIASTE el stop desde
+      el aviso; se guarda el stop avisado. Deja de estar «sin comprobar». Un stop sin
+      fijar se recalcula solo (86,1 → 86,0 → 85,8 con cada sesión): eso no es
+      cambiarlo, y repetía «Stop perforado» cada día por la misma caída.
     - `por_encima`: se rearma todo.
     - `sin_comprobar`: una revisión seguida más; aviso al llegar al umbral y,
       pasado el enfriamiento, otra vez. NO rearma el de perforado: no saber si
@@ -182,9 +184,10 @@ def transicion_del_stop(previo: dict | None, fila: dict, ahora: datetime) -> tup
     avisos: list[str] = []
     estado = fila.get("estado")
     if estado == "perforado":
-        if nuevo["stop"] is None or nuevo["stop"] != fila.get("stop"):
+        if nuevo["stop"] is None or (nuevo["stop"] != fila.get("stop") and fila.get("stop_fijado_al_abrir", True)):
             avisos.append("perforado")
-        nuevo.update(stop=fila.get("stop"), seguidas=0, atasco_avisado_en=None)
+            nuevo["stop"] = fila.get("stop")
+        nuevo.update(seguidas=0, atasco_avisado_en=None)
     elif estado == "por_encima":
         nuevo.update(stop=None, seguidas=0, atasco_avisado_en=None)
     else:
@@ -220,6 +223,15 @@ def registrar_stops(session: Session, repaso: dict, abiertas: set[str], ahora: d
     for f in filas:
         vistos.add(f["symbol"])
         guardada = _fila_o_nueva(session, STOP, f["symbol"], ahora)
+        if (f.get("estado") == "por_encima" and f.get("stop_por_clase") and guardada.stop is not None
+                and f.get("precio") is not None and f["precio"] <= guardada.stop):
+            # Se avisó con el stop medido (92) y ahora no hay histórico con que medirlo:
+            # el que sale es el punto medio de su clase (83,50). Con KO quieta a 88, el
+            # correo del cierre decía «por encima de su stop» y el aviso se rearmaba
+            # (24 dic). En la propia fila: el resumen y la cuenta de la pasada la leen.
+            f.update(estado="sin_comprobar", motivo=(
+                f"sin histórico con que medir su stop: {fmt_precio(f['stop'], f.get('moneda'))} es solo el punto medio "
+                f"de su clase, y el último medido ({fmt_precio(guardada.stop, f.get('moneda'))}) sigue por encima del precio"))
         nuevo, avisos = transicion_del_stop(
             {"stop": guardada.stop, "seguidas": guardada.seguidas, "atasco_avisado_en": guardada.atasco_avisado_en},
             f, ahora)
@@ -390,6 +402,10 @@ def _descripcion_del_stop(f: dict) -> str:
     lotes = f.get("lotes") or 1
     if lotes > 1:
         que += f"; el más alto de sus {lotes} lotes"
+    if f.get("desdoblamientos_sin_comprobar") and f.get("estado") != "sin_comprobar":  # si no, ya lo dice el motivo
+        que += "; no se pudo comprobar si se ha desdoblado desde que la anotaste"
+    if f.get("escala_dudosa"):
+        que += f"; {f['escala_dudosa']}: es el más alto de los posibles"
     return que
 
 
@@ -550,6 +566,10 @@ def _linea_de_posicion(f: dict, cantidad: float | None, ahora: datetime) -> list
                     and p.get("fuente") == f.get("precio_fuente")), None)
     precio, stop = f.get("precio"), f.get("stop")
     stop_texto = f"stop {fmt_precio(stop, moneda)}" if stop is not None else "sin stop"
+    if stop is not None and (not f.get("stop_fijado_al_abrir", True) or f.get("desdoblamientos_sin_comprobar")
+                             or f.get("escala_dudosa")):
+        # Uno recalculado no se escribe como si lo hubieras fijado tú.
+        stop_texto += f", {_descripcion_del_stop(f)}"
     if precio is None:
         # Sin precio no hay ni distancia ni valor: se dice una vez, no tres guiones.
         return [cabeza, f"  Sin precio, así que tampoco distancia al stop ni valor · {stop_texto}."]
@@ -728,9 +748,10 @@ def _sin_vigilar(que: str, apuntes: dict | None, creada: datetime | None, dia: d
             "no se ha visto", True)
 
 
-def alertas_del_dia(filas, dia: date, registro: dict) -> dict:
+def alertas_del_dia(filas, dia: date, registro: dict, splits: dict[int, list] | None = None) -> dict:
     """Las alertas de `dia` (ET) para su resumen, de las filas (Alert, símbolo) y del
-    registro del día (`del_dia`).
+    registro del día (`del_dia`). `splits`: por id de alerta, para escribir su precio en
+    la escala de hoy.
 
     - `saltaron`: [{symbol, motivo, cuando}].
     - `sin_comprobar`: [{symbol, motivo, a_ratos}] de las que vigilan y no se sabe si
@@ -746,7 +767,7 @@ def alertas_del_dia(filas, dia: date, registro: dict) -> dict:
     apuntes = registro.get("alertas") or {}
     saltaron, sin_comprobar, vigiladas, ya_saltaron = [], [], 0, 0
     for alerta, symbol in filas:
-        que = _condicion(alerta.condition or {})
+        que = _condicion(vigilancia.condicion_de_hoy(alerta, (splits or {}).get(alerta.id)))
         saltada = al.como_utc(alerta.triggered_at)
         if saltada is not None:
             if dia_et(saltada) == dia:

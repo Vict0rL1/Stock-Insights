@@ -26,11 +26,14 @@ from tests.test_scan import FakeCache
 class FakeService:
     """Precios a la carta; `None` significa «no se pudo consultar»."""
 
-    def __init__(self, precios: dict[str, float | None]):
+    def __init__(self, precios: dict[str, float | None], splits: list[dict] | None = None):
         self.cache = FakeCache()
         self.precios = precios
+        self.splits = splits or []
 
     def get(self, data_type, **kw):
+        if data_type == "splits":  # una alerta de otro día: ¿se ha desdoblado desde entonces?
+            return {"symbol": kw["symbol"], "splits": self.splits, "as_of": iso_utc()}
         if data_type != "quote":
             raise AssertionError(f"tipo inesperado: {data_type}")
         sym = kw["symbol"]
@@ -205,6 +208,23 @@ def test_volver_a_crear_una_alerta_que_ya_salto_la_rearma(client, session_factor
     assert c.get("/api/portfolio/alerts").json()["alerts"][0]["triggered_at"] is None
     app.dependency_overrides[get_service] = lambda: FakeService({"KO": 100.0})
     assert c.get("/api/portfolio/alerts").json()["alerts"][0]["triggered_at"] is not None
+
+
+def test_rearmar_una_de_antes_de_un_desdoblamiento_la_deja_en_la_escala_de_hoy(client, session_factory):
+    """«NVDA baja de 900» saltó antes del 10×1. Pedir hoy «baja de 90» es la misma, y se
+    rearma con fecha de hoy: con el 900 en la fila, nada lo volvería a dividir y NVDA a
+    120 saltaba en el acto."""
+    antes = datetime(2024, 5, 1, 15, 0, tzinfo=timezone.utc)
+    c, _ = client([("NVDA", "lt", 900.0, True, antes)], {"NVDA": 120.0})
+    with session_factory() as s:
+        s.query(Alert).one().created_at = antes
+        s.commit()
+    app.dependency_overrides[get_service] = lambda: FakeService(
+        {"NVDA": 120.0}, splits=[{"fecha": "2024-06-10", "factor": 10.0}])
+    r = c.post("/api/portfolio/alerts", json={"symbol": "NVDA", "op": "lt", "price": 90.0}).json()
+    assert r["duplicada"] is True and r["rearmada"] is True
+    (a,) = c.get("/api/portfolio/alerts").json()["alerts"]
+    assert a["condition"] == {"op": "lt", "price": 90.0} and a["triggered_at"] is None
 
 
 def test_volver_a_crear_una_que_sigue_en_guardia_no_toca_nada(client, session_factory):

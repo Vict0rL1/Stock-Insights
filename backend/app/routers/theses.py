@@ -97,7 +97,7 @@ class _Hoy:
     def __init__(self, service: MarketDataService):
         self.service = service
         self._precios: dict[str, float | None] = {}
-        self._splits: dict[str, dict] = {}
+        self._splits: dict[str, desdoblamientos.Consulta] = {}
 
     def precio(self, symbol: str) -> float | None:
         if symbol not in self._precios:
@@ -112,7 +112,8 @@ class _Hoy:
             return dict(fila)
         if symbol not in self._splits:
             self._splits[symbol] = desdoblamientos.consultar(self.service, symbol)
-        return en_la_escala_de_hoy(fila, campos, creado, **self._splits[symbol])
+        c = self._splits[symbol]
+        return en_la_escala_de_hoy(fila, campos, creado, splits=c.splits, al_dia=c.al_dia, hasta=c.hasta)
 
 
 @router.post("")

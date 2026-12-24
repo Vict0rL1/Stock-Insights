@@ -11,7 +11,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 
 from app import descarga_masiva
-from app.analysis.etf import overlap_weight
+from app.analysis.etf import abrir_fondos, posibles_fondos, se_llama_fondo, solapamiento
 from app.analysis.etf_picks import recomendar
 from app.cache.cache import MarketDataService
 from app.datos import Estado
@@ -46,18 +46,6 @@ def _motivo_sin_publicar(a: dict, b: dict) -> str | None:
     )
 
 
-def _solapamientos(etfs: list[dict]) -> list[dict]:
-    """El de cada par, con el porqué cuando no se sabe."""
-    salida = []
-    for i, a in enumerate(etfs):
-        for b in etfs[i + 1 :]:
-            result = overlap_weight(a.get("top_holdings") or [], b.get("top_holdings") or [])
-            if result["overlap_weight"] is None:
-                result["motivo"] = _motivo_sin_publicar(a, b) or result["motivo"]
-            salida.append({"a": a["symbol"], "b": b["symbol"], **result})
-    return salida
-
-
 def _fetch_etf(service: MarketDataService, symbol: str) -> dict:
     try:
         etf = service.get("etf_data", symbol=symbol)
@@ -78,6 +66,43 @@ def _fetch_etf(service: MarketDataService, symbol: str) -> dict:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
+def composicion_abierta(service, etf: dict, *, descargar: bool = True) -> list[dict]:
+    """Los mayores holdings de un ETF con los fondos que lleva dentro abiertos un
+    nivel (`analysis.etf.abrir_fondos`). La composición se guarda siete días, así que
+    abrir VOO dentro de VFV.TO cuesta una llamada a la semana. Sin `descargar`, solo
+    con lo guardado."""
+    lista = etf.get("top_holdings") or []
+    nombres = {h["symbol"]: h for h in lista if h.get("symbol")}
+    cache = getattr(service, "cache", None)
+    dentro: dict[str, list[dict] | None] = {}
+    for symbol in posibles_fondos(lista):
+        try:
+            payload = (service.get("etf_data", symbol=symbol) if descargar
+                       else cache.get("etf_data", {"symbol": symbol}) if cache else None)
+        except DataNotFoundError:
+            continue  # una empresa
+        except AllProvidersFailedError:
+            payload = None
+        if payload is None and not se_llama_fondo(nombres[symbol]):
+            continue  # no se pudo mirar, y nada dice que sea un fondo
+        dentro[symbol] = (payload or {}).get("top_holdings") or None
+    return abrir_fondos(lista, dentro)
+
+
+def _solapamientos(service, etfs: list[dict]) -> list[dict]:
+    """Todos los pares, con el porqué cuando no se sabe. Los holdings que se enseñan de
+    cada uno siguen siendo los suyos."""
+    abiertos = [{**e, "abiertos": composicion_abierta(service, e)} for e in etfs] if len(etfs) > 1 else []
+    salida = []
+    for i, a in enumerate(abiertos):
+        for b in abiertos[i + 1:]:
+            r = solapamiento(a, b)
+            if r["overlap_weight"] is None:
+                r["motivo"] = _motivo_sin_publicar(a, b) or r["motivo"]
+            salida.append({"a": a["symbol"], "b": b["symbol"], **r})
+    return salida
+
+
 @router.get("/compare/side-by-side")
 def compare_etfs(
     symbols: ListaSimbolosQuery,
@@ -96,7 +121,7 @@ def compare_etfs(
         except HTTPException as exc:
             errors[symbol] = exc.detail
 
-    overlaps = _solapamientos(etfs)
+    overlaps = _solapamientos(service, etfs)
     # Los desconocidos van al final: no son «0 %», pero tampoco se pueden ordenar.
     overlaps.sort(
         key=lambda o: (o["overlap_weight"] is not None, o["overlap_weight"] or 0.0),
@@ -151,7 +176,7 @@ def recomendar_etfs(
     # descarga masiva para todos, sin llamadas por símbolo.
     precios = descarga_masiva.leer(service, [e["symbol"] for e in etfs])["precios"]
 
-    resultado = recomendar(etfs, precios, _solapamientos(etfs))
+    resultado = recomendar(etfs, precios, _solapamientos(service, etfs))
     return {
         **resultado,
         "errors": errors,

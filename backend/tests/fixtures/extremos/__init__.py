@@ -160,8 +160,10 @@ def _historia_larga(sv: ServicioFalso, symbol: str, base: float, ruido: float, s
         for i, b in enumerate(barras(hasta, n=520))
     ]
     sv.historias.setdefault(symbol, puntos[-260:])
-    sv.cache.set("price_history_long", {"symbol": symbol}, {"bars": puntos, "source": "yfinance",
-                                                             "as_of": AHORA.isoformat()})
+    # Con los dos cierres, como el proveedor; aquí nadie reparte dividendos.
+    sv.cache.set("price_history_long", {"symbol": symbol}, {
+        "bars": [{**p, "close_sin_dividendos": p["close"]} for p in puntos], "source": "yfinance",
+        "as_of": AHORA.isoformat()})
 
 
 def _instrumento(session, symbol: str, sector: str, moneda: str = "USD") -> Instrument:

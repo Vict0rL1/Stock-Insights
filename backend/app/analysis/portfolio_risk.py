@@ -27,9 +27,9 @@ from __future__ import annotations
 from datetime import date
 
 import numpy as np
-from app.etiquetas import nombre_de_sector
+from app.etiquetas import lista_en_texto, nombre_de_sector
 from app.formato import fmt_fecha, fmt_num, fmt_pct, plural
-from app.simbolos import con_guion
+from app.simbolos import clave_de_empresa
 
 # Ventanas de crisis, pico a valle del S&P 500. Fechas fijas y públicas: no se
 # eligen para que el resultado quede bonito, y por eso van escritas aquí y no
@@ -285,16 +285,23 @@ def look_through_etf(posiciones: list[dict], holdings: dict[str, list[dict]],
 
     Límite que hay que decir: la fuente gratuita solo da los ~10 mayores holdings
     de cada ETF, así que esto ve la punta del iceberg. Lo que encuentre es real;
-    lo que no salga puede existir igualmente.
+    lo que no salga puede existir igualmente. Y lo que no se pudo leer se nombra con
+    lo que pesa: «ninguna posición se solapa» con QQQ, el 40 % de la cartera, sin leer
+    se entendía como que no había solape (24 dic).
+
+    `holdings`: con los fondos que cada uno lleva dentro ya abiertos
+    (`etf.abrir_fondos`); un ETF sin composición publicada, vacío.
     """
     directa = {p["symbol"]: p["peso_pct"] for p in posiciones}
     # «BRK.B» en tu cartera y «BRK-B» en la composición que da Yahoo son la misma
     # empresa: comparados tal cual, Berkshire (entre los diez mayores del S&P 500)
-    # salía dos veces y nunca como duplicada.
-    como_lo_tienes = {con_guion(s): s for s in directa}
+    # salía dos veces y nunca como duplicada. Igual BMO (Nueva York) y BMO.TO. Una sola
+    # entrada por empresa, escrita como la tienes tú.
+    como_lo_tienes = {clave_de_empresa(s): s for s in directa}
     indirecta: dict[str, dict] = {}
     cobertura: dict[str, float] = {}
     etfs_vistos, etfs_sin_datos = [], []
+    cerrados: dict[str, list[str]] = {}
 
     for p in posiciones:
         lista = holdings.get(p["symbol"])
@@ -309,8 +316,17 @@ def look_through_etf(posiciones: list[dict], holdings: dict[str, list[dict]],
             sub = (h.get("symbol") or "").upper()
             if not peso or not sub:
                 continue
-            sub = como_lo_tienes.get(con_guion(sub), sub)
-            cubierto += peso
+            sub = como_lo_tienes.setdefault(clave_de_empresa(sub), sub)
+            if h.get("abierto"):
+                # Un fondo de dentro que ya va por lo que lleva: no suma cobertura, y solo
+                # cuenta si además lo tienes tú (VOO, con VFV.TO en cartera).
+                if sub not in directa:
+                    continue
+            elif h.get("sin_abrir"):
+                # Otro fondo que no se pudo abrir: se tiene, pero no se ha leído.
+                cerrados.setdefault(p["symbol"], []).append(sub)
+            else:
+                cubierto += peso
             entrada = indirecta.setdefault(sub, {"pct": 0.0, "via": []})
             entrada["pct"] += p["peso_pct"] * peso
             entrada["via"].append(
@@ -338,6 +354,19 @@ def look_through_etf(posiciones: list[dict], holdings: dict[str, list[dict]],
     combinada.sort(key=lambda x: -x["total_pct"])
 
     ocultas = [c for c in combinada if c["indirecta_pct"] > 0 and c["directa_pct"] > 0]
+
+    def con_peso(simbolos: list[str]) -> str:
+        return lista_en_texto([f"{s} ({fmt_pct(directa.get(s, 0.0), 0, en_puntos=True)} de la cartera)" for s in simbolos])
+
+    sin_saber = []
+    if etfs_vistos and sin_mirar:
+        sin_saber.append(f"No se pudo mirar qué {plural(len(sin_mirar), 'lleva', 'llevan')} dentro "
+                         f"{con_peso(sin_mirar)}: no se sabe si se {plural(len(sin_mirar), 'solapa', 'solapan')}.")
+    if etfs_sin_datos:
+        sin_saber.append(f"{con_peso(etfs_sin_datos)} no {plural(len(etfs_sin_datos), 'publica', 'publican')} su "
+                         f"composición: no se sabe si se {plural(len(etfs_sin_datos), 'solapa', 'solapan')}.")
+    sin_saber += [f"{etf} lleva dentro {lista_en_texto(fondos)}, que no se pudo abrir: esa parte no está leída."
+                  for etf, fondos in cerrados.items()]
     return {
         "disponible": bool(etfs_vistos),
         "exposicion": combinada,
@@ -357,13 +386,14 @@ def look_through_etf(posiciones: list[dict], holdings: dict[str, list[dict]],
             )
             + " La fuente gratuita solo da los ~10 mayores holdings de cada fondo, "
             "así que esto ve la punta: lo que encuentra es real, lo que no sale "
-            "puede existir igual."
+            "puede existir igual." + "".join(f" {frase}" for frase in sin_saber)
             if etfs_vistos
             else (
                 f"Falta por mirar si {', '.join(sin_mirar)} {plural(len(sin_mirar), 'es un fondo', 'son fondos')} y qué "
                 f"{plural(len(sin_mirar), 'lleva', 'llevan')} dentro: «Descargar histórico completo» lo pide."
                 if sin_mirar
-                else "Ninguna de tus posiciones es un ETF con composición publicada."
+                else " ".join(sin_saber)
+                or "Ninguna de tus posiciones es un ETF con composición publicada."
             )
         ),
     }

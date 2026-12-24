@@ -43,6 +43,7 @@ from app.llm.coste import coste_estimado, coste_real
 from app.llm.pregunta_llm import MAX_PREGUNTA, SYSTEM, ZONA_MERCADO, construir_prompt, limpiar_pregunta
 from app.llm.signal_llm import FRONTERAS_ETIQUETA
 from app.providers.base import DataNotFoundError
+from app.providers.router import AllProvidersFailedError
 from app.registro import log
 
 KIND = "pregunta_ia"
@@ -93,6 +94,9 @@ class SoloLoGuardado:
         copia = vencido(data_type, params) if vencido is not None else None
         if copia is not None:
             return con_estado(data_type, dict(copia), datos.Estado.VIEJO)
+        if data_type == "splits":
+            # Sin copia no es «no hubo ninguno», que es lo que diría «no encontrado».
+            raise AllProvidersFailedError(data_type, {})
         raise DataNotFoundError(f"{data_type}: sin copia guardada")
 
 
@@ -279,7 +283,7 @@ def _bloque_cartera(session: Session, solo: SoloLoGuardado, lista: dict | None, 
 
     titulo = "Tu cartera y el repaso de sus stops"
     try:
-        posiciones = posiciones_para_decidir(session)
+        posiciones = posiciones_para_decidir(session, service=solo)
         # Con el cierre VIEJO si la lista lo es (la misma regla que Hoy).
         senales = senales_para_el_stop(lista, estado_lista)
         repaso = stops_de_la_cartera(session, solo, senales) if posiciones else {"posiciones": []}
@@ -325,7 +329,10 @@ def _bloque_cartera(session: Session, solo: SoloLoGuardado, lista: dict | None, 
         # siguen dando otra huella.
         "huella": [
             {
-                "fila": {k: v for k, v in f.items() if k != "motivo"},
+                # Cuándo se pidió cada precio (`obtenido`) tampoco: cambia cada minuto
+                # aunque el precio y su fecha sean los mismos.
+                "fila": {**{k: v for k, v in f.items() if k != "motivo"},
+                         "precios": [{k: v for k, v in p.items() if k != "obtenido"} for p in f.get("precios") or []]},
                 "posicion": {k: (posiciones.get(f["symbol"]) or {}).get(k) for k in ("quantity", "cost_basis")},
                 "regla": {k: (decisiones.get(f["symbol"]) or {}).get(k) for k in ("owned", "label", "action")},
             }

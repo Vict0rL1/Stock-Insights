@@ -1336,11 +1336,17 @@ def decisiones_con_la_cartera_de_ahora(
     (decisión de Victor, 30 nov). El calendario de resultados (cacheado 12 h)
     solo se pide si alguna dejó de ser tuya: lo usa la decisión de compra.
 
+    El precio de las tuyas, en la escala de hoy, como tus lotes
+    (`contexto_cartera.senal_de_hoy`).
+
     Diccionarios nuevos: la lista guardada no se toca."""
+    from app.contexto_cartera import senal_de_hoy
+
+    senales = [senal_de_hoy(service, s) if s.get("symbol") in posiciones else s for s in senales]
     tocadas = {s.get("symbol") for s in senales
                if s.get("symbol") in posiciones or (s.get("decision") or {}).get("owned")}
     if not tocadas:
-        return list(senales)
+        return senales
     reglas = _stored_rule_backtest(session, clase=clase)
     resultados = _proximos_resultados(service) if tocadas - set(posiciones) else {}
     return [
@@ -1482,7 +1488,7 @@ def _today(
     # repaso (revisión 15, costuras H1).
     # Esto es lo que se congela; al servirla, `today()` lo recalcula con la
     # cartera de ese momento (`con_la_cartera_de_ahora`, M3).
-    from app.contexto_cartera import posiciones_para_decidir
+    from app.contexto_cartera import posiciones_para_decidir, senal_de_hoy
 
     posiciones = posiciones_para_decidir(session, service=service)
     # El efectivo anotado (migración 0008) entra en los pesos de lo que ya
@@ -1536,6 +1542,10 @@ def _today(
                 # costaría ~500 llamadas por información puramente cosmética.
                 signal["context"]["name"] = names.get(signal["symbol"])
                 signal["sector_rank"] = signal.pop("rank", None)
+                if signal["symbol"] in posiciones:
+                    # La descarga masiva vive seis horas: puede ser de antes de que
+                    # abriera la sesión de un desdoblamiento, y esto se congela.
+                    signal = senal_de_hoy(service, signal)
                 signal["decision"] = _decision_segura(
                     signal,
                     posiciones.get(signal["symbol"]),

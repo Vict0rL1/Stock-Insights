@@ -364,6 +364,7 @@ def dimensionar(
     candidatas: list[dict],
     *,
     retornos: dict[str, list[float]] | None = None,
+    correlaciones: dict[tuple[str, str], float] | None = None,
     cartera: list[dict] | None = None,
     objetivo_vol_pct: float = OBJETIVO_VOL_ANUAL_PCT,
     max_posicion_pct: float = MAX_POR_POSICION_PCT,
@@ -399,6 +400,10 @@ def dimensionar(
     este argumento los topes solo veían las ideas nuevas, con lo que un libro
     con un 20 % en tecnología seguía autorizando otro 25 % del mismo sector: el
     tope existía en el código y no existía en la cartera.
+
+    `correlaciones`: la matriz ya medida, {(a, b): correlación} con a < b, para quien
+    tiene las fechas de cada serie (`oportunidad.correlaciones_por_fecha`). `retornos`
+    las casa por posición: solo vale si todas acaban el mismo día y no les falta ninguno.
 
     Los pesos devueltos son lo que se AÑADE, no el peso final de la posición.
     """
@@ -533,7 +538,7 @@ def dimensionar(
     #    sobre candidatas Y posiciones abiertas: una idea nueva correlacionada
     #    con algo que ya tienes es la que más falta hace detectar, y mirando
     #    solo las candidatas entre sí era invisible.
-    corr = matriz_correlacion(retornos or {})
+    corr = matriz_correlacion(retornos or {}) if correlaciones is None else correlaciones
     clusters = agrupar_por_correlacion(sorted(set(pesos) | set(en_libro)), corr)
     grupos: dict[str, list[str]] = {}
     ocupado_cluster: dict[str, float] = {}

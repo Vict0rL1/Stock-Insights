@@ -396,7 +396,7 @@ def test_un_umbral_de_riesgo_sin_dato_no_cuenta_como_comprobado():
         for clave in ("long_term_debt", "short_term_debt", "interest_expense", "equity"):
             p.pop(clave)
     informe = assemble("ACME", {}, {"periods": periods}, {"cheapness_score": None},
-                       None, None, None, [], [], [], None)
+                       None, None, None, [], [], None)
     assert informe["risks"] == []
     assert informe["riesgos_sin_comprobar"] == [
         "deuda/capital", "cobertura de intereses", "tendencia del margen operativo",
@@ -412,7 +412,7 @@ def test_los_catalizadores_dicen_su_ventana_y_si_ya_pasaron():
 
     informe = assemble("ACME", {}, {"periods": []}, {}, None, None, None,
                        [{"date": "2026-10-06", "eps_estimate": 0.52}],
-                       [{"type": "10-Q", "filed_at": "2026-08-01", "url": "https://example.com/q"}], [], None)
+                       [{"type": "10-Q", "filed_at": "2026-08-01", "url": "https://example.com/q"}], None)
     assert informe["catalysts_note"] == (
         "Resultados previstos en los próximos 120 días (calendario) y los 3 últimos documentos presentados ante la SEC."
     )
@@ -557,9 +557,9 @@ def test_el_dcf_precargado_no_entra_en_la_postura():
 
     periods = _periods(6)
     sin = assemble("ACME", {}, {"periods": periods}, {"cheapness_score": 0.8}, {"price": 100.0}, None, None,
-                   [], [], [], None)
+                   [], [], None)
     con = assemble("ACME", {}, {"periods": periods}, {"cheapness_score": 0.8}, {"price": 100.0}, None, None,
-                   [], [], [], {"disponible": True, "rango_global": {"min": 10.0, "max": 20.0}})
+                   [], [], {"disponible": True, "rango_global": {"min": 10.0, "max": 20.0}})
     assert con["verdict"] == sin["verdict"]
     assert "El DCF precargado de más abajo no entra en ella" in con["verdict"]["alcance"]
 
@@ -574,12 +574,12 @@ def test_el_altman_z_no_se_aplica_a_una_financiera():
     for p in periods:  # un balance de banco: muchos activos, casi todo pasivo
         p["total_assets"], p["total_liabilities"] = p["revenue"] * 20, p["revenue"] * 19
     industrial = assemble("JPM", {"sector": "Technology", "market_cap": 1000.0}, {"periods": periods}, {},
-                          None, None, None, [], [], [], None)
+                          None, None, None, [], [], None)
     assert industrial["debt"]["altman_z"]["zone"] == "riesgo"
     assert "Altman Z en zona de riesgo" in industrial["verdict"]["negatives"]
 
     banco = assemble("JPM", {"sector": "Financial Services", "market_cap": 1000.0}, {"periods": periods}, {},
-                     None, None, None, [], [], [], None)
+                     None, None, None, [], [], None)
     z = banco["debt"]["altman_z"]
     assert z["aplica"] is False and z["score"] is None and z["zone"] is None
     assert z["motivo"].startswith("no aplica a financieras")

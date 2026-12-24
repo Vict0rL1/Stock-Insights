@@ -659,6 +659,32 @@ def test_un_precio_viejo_en_la_cartera_no_cambia_la_huella_cada_minuto(session_f
     assert preguntar(10)["cached"] is False and len(llm.llamadas) == 3
 
 
+def test_volver_a_pedir_el_mismo_precio_no_cobra_otra_pregunta(session_factory, monkeypatch):
+    """De noche la cotización se vuelve a pedir cada minuto y es la misma, del mismo
+    cruce. Cuándo se pidió decide si vale para un lote recién anotado, pero no es otro
+    dato: con ella en la huella, cada minuto la misma pregunta volvía a pagar."""
+    from app import contexto_cartera
+
+    reloj = [AHORA]
+
+    class Reloj(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return reloj[0]
+
+    monkeypatch.setattr(contexto_cartera, "datetime", Reloj)
+    service, llm = _servicio_real(session_factory, reloj), LLMFalso()
+    _posicion(session_factory, "STOP", stop=90.0)
+    c = _cliente(session_factory, service, llm)
+    cruce = AHORA - timedelta(hours=3)
+    for minutos, repetida in ((0, False), (2, True), (4, True)):
+        reloj[0] = AHORA + timedelta(minutes=minutos)
+        _cotizacion_vieja(service, "STOP", 104.0, cruce)  # pedida ahora; el precio, de hace tres horas
+        r = c.post("/api/ia/preguntar", json={"pregunta": "¿Cómo va lo mío?"}).json()
+        assert r["cached"] is repetida
+    assert len(llm.llamadas) == 1
+
+
 def test_una_lista_incompleta_por_un_fallo_de_las_fuentes_lo_dice_a_la_ia(session_factory):
     """Una lista también queda incompleta con empresas que las fuentes no
     pudieron dar (`fallidas`), y entonces «faltan 0 por puntuar» se leía como
