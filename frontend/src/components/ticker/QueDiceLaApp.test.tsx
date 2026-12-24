@@ -45,7 +45,7 @@ function pintar(datos: AnalisisEmpresaResponse) {
   render(
     <MemoryRouter>
       <QueDiceLaApp
-        carga={{ estado: 'listo', datos, error: null, reintentar: () => {}, refrescar: () => {}, refrescando: false }}
+        carga={{ estado: 'listo', datos, error: null, reintentar: () => {}, refrescar: () => {}, refrescando: false, revalidar: () => {}, pidiendo: false }}
         moneda="USD"
         alExplicar={() => {}}
       />

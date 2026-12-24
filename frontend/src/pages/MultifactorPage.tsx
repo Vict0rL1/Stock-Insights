@@ -10,7 +10,7 @@ import type {
 } from '../api/types'
 import { BloqueDatos } from '../components/EstadoDato'
 import { etiqueta, nombreDeSector } from '../lib/etiquetas'
-import { fmtNum, fmtPct } from '../lib/formato'
+import { fmtNum, fmtPct, plural } from '../lib/formato'
 import { useDato } from '../lib/useDato'
 import { MarcoTabla } from '../components/MarcoTabla'
 import { rutaEmpresa, rutaExplorar } from '../lib/rutas'
@@ -65,6 +65,9 @@ function fmtMetrica(clave: string, valor: number | null | undefined) {
   // en columnas contiguas de la misma tabla, con dos separadores decimales.
   return PORCENTAJE.has(clave) ? fmtPct(valor) : fmtNum(valor, 2)
 }
+
+/** Las filas que se enseñan, y de las que se pide la historia (tope del backend: 50). */
+const FILAS = 40
 
 /** Una celda de z-score con color. El cero es el centro, no un extremo. */
 function ZCell({ z }: { z: number | null }) {
@@ -140,7 +143,17 @@ function AvisosHistoricos({ avisos }: { avisos: AvisoHistorico[] }) {
  *  transversal, porque compara hacia los lados y no hacia atrás. */
 function HistoriaPropia({ fila, avisoRoic }: { fila: Pick<FilaMultifactor, 'historia'>; avisoRoic?: string }) {
   const h = fila.historia
-  if (!h || h.medidas === 0) {
+  // Sin pedir no es «sin histórico»: el backend solo sitúa las primeras con los
+  // pesos con que se ejecutó, y a VTRS, con ocho ejercicios, le decía que no los
+  // tenía (revisión del 24 dic).
+  if (!h) {
+    return (
+      <p className="text-xs text-slate-600">
+        Su historia no se ha mirado con estos pesos: pulsa «Recalcular» para situarla frente a sus propios ejercicios.
+      </p>
+    )
+  }
+  if (h.medidas === 0) {
     return (
       <div className="space-y-1.5">
         <p className="text-xs text-slate-400">
@@ -207,6 +220,26 @@ function HistoriaPropia({ fila, avisoRoic }: { fila: Pick<FilaMultifactor, 'hist
   )
 }
 
+/** Qué cubre el ranking. También con el mercado completo: que EDGAR no tenga una
+ *  empresa no le quita el «completo», y Canadá salía ordenada solo por el precio, con
+ *  «—» y «Cob. 35 %», sin una palabra de por qué (revisión del 24 dic). */
+function NotaDeCobertura({ data }: { data: MultifactorResult }) {
+  if (!data.nota_cobertura) return null
+  if (data.completo) return <p className="text-xs leading-relaxed text-slate-600">{data.nota_cobertura}</p>
+  // Incompleto sin nada pendiente es que falló algo o falta la clave: relanzarlo no lo completa.
+  const fallo = Boolean(data.fallidas?.length || data.cuentas_viejas?.length) || data.pendientes.length === 0
+  return (
+    <p
+      role={fallo ? 'alert' : undefined}
+      className={`rounded-lg border px-3 py-2 text-xs ${
+        fallo ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-sky-200 bg-sky-50 text-sky-900'
+      }`}
+    >
+      {data.nota_cobertura}
+    </p>
+  )
+}
+
 /** Una fila tal como se pinta, reordenada con los pesos de la pantalla. Sin
  *  ninguna familia con dato y con peso no tiene nota ni puesto: como `combinar`
  *  en el backend, que la deja sin puntuar. Antes puntuaba 0 y se ordenaba en
@@ -253,7 +286,7 @@ export function MultifactorPage({ incrustada = false }: { incrustada?: boolean }
     setBusy(true)
     setError(null)
     try {
-      setData(await api.runMultifactor({ market, weights: pesos, con_historia: 20 }))
+      setData(await api.runMultifactor({ market, weights: pesos, con_historia: FILAS }))
       setAbierta(null)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error')
@@ -294,6 +327,9 @@ export function MultifactorPage({ incrustada = false }: { incrustada?: boolean }
     const sinNota = filas.filter((f) => f.score === null).map((fila) => ({ ...fila, puesto: null }))
     return [...puntuadas, ...sinNota]
   }, [data, pesos])
+
+  const visibles = ranking.slice(0, FILAS)
+  const sinHistoria = visibles.filter((f) => f.historia === undefined).length
 
   const desincronizado = useMemo(() => {
     if (!data) return false
@@ -408,8 +444,12 @@ export function MultifactorPage({ incrustada = false }: { incrustada?: boolean }
           {error && <span className="text-sm text-red-600">{error}</span>}
           {data && desincronizado && (
             <span className="text-xs text-slate-500">
-              Reordenado en vivo con los pesos nuevos. Los z-scores no cambian —
-              solo su mezcla— así que no hace falta recalcular.
+              Reordenado en vivo con los pesos nuevos: los z-scores no cambian, solo su mezcla.{' '}
+              {/* Con otros pesos suben empresas cuya historia no se pidió, y sin ella
+                  no puede salir «N en mínimos propios», el aviso de que empeora. */}
+              {sinHistoria === 0
+                ? 'No hace falta recalcular.'
+                : `${sinHistoria} de las que se ven no ${plural(sinHistoria, 'trae', 'traen')} su historia: pulsa «Recalcular» para saber si están empeorando.`}
             </span>
           )}
         </div>
@@ -443,16 +483,22 @@ export function MultifactorPage({ incrustada = false }: { incrustada?: boolean }
             </section>
           )}
 
-          {!data.completo && (
-            <p className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
-              {data.nota_cobertura}
-            </p>
-          )}
+          <NotaDeCobertura data={data} />
           {data.aviso_sectores && (
             <p className="text-xs text-slate-500">{data.aviso_sectores}</p>
           )}
 
           {/* --- El ranking --- */}
+          {market !== data.market_key && (
+            <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              Esta tabla es de {data.market_name}. Pulsa «Recalcular» para ver el mercado que has elegido.
+            </p>
+          )}
+          <p className="text-sm text-slate-600">
+            {ranking.length > FILAS
+              ? `Las ${FILAS} primeras de ${fmtNum(ranking.length, 0)} empresas de ${data.market_name}`
+              : `${fmtNum(ranking.length, 0)} ${plural(ranking.length, 'empresa', 'empresas')} de ${data.market_name}`}
+          </p>
           <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
             <MarcoTabla etiqueta="Ranking multifactor">
               <table className="w-full min-w-[820px] text-sm">
@@ -471,7 +517,7 @@ export function MultifactorPage({ incrustada = false }: { incrustada?: boolean }
                   </tr>
                 </thead>
                 <tbody>
-                  {ranking.slice(0, 40).map((fila) => (
+                  {visibles.map((fila) => (
                     <FilaTabla
                       key={fila.symbol}
                       fila={fila}
@@ -533,6 +579,14 @@ function FilaTabla({
               title="Métricas en la peor parte de su propio rango histórico"
             >
               {deteriorando} en mínimos propios
+            </span>
+          )}
+          {fila.historia === undefined && (
+            <span
+              className="ml-2 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600"
+              title="No se ha mirado si sus métricas están empeorando: pulsa «Recalcular» con estos pesos."
+            >
+              historia sin mirar
             </span>
           )}
           {fila.score === null && (

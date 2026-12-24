@@ -32,7 +32,7 @@ from app.deps import get_llm, get_service
 from app.llm.base import LLMProvider, LLMUnavailableError
 from app.providers.base import DataNotFoundError
 from app.providers.router import AllProvidersFailedError
-from app.simbolos import SimboloRuta, validar_simbolo
+from app.simbolos import SimboloRuta, misma_empresa, validar_simbolo
 
 router = APIRouter(prefix="/api/deep-dive", tags=["deep-dive"])
 
@@ -218,7 +218,7 @@ def deep_dive(
     )
     # None, no []: «no se pudo consultar» no es «no hay ninguno».
     earnings = None if calendario_caido else [
-        e for e in (calendar or {}).get("events", []) if e.get("symbol") == symbol
+        e for e in (calendar or {}).get("events", []) if misma_empresa(e.get("symbol"), symbol)
     ]
 
     report = assemble(

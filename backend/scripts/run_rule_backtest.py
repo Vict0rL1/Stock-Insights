@@ -125,7 +125,7 @@ def main() -> int:
     p.add_argument(
         "--no-guardar",
         action="store_true",
-        help="solo imprimir; no alimentar la vista Hoy con el resultado",
+        help="solo imprimir; no alimentar las ideas de Explorar con el resultado",
     )
     args = p.parse_args()
 
@@ -299,7 +299,7 @@ def main() -> int:
                 )
             )
             session.commit()
-        print("\nGuardado. Recarga la vista «Hoy»: cada idea dirá ahora si sus")
+        print("\nGuardado. Recarga Explorar: cada idea dirá ahora si sus")
         print("reglas están validadas o refutadas, en vez de «sin validar».")
     return 0
 

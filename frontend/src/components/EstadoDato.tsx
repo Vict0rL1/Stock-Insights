@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { Sourced } from '../api/types'
+import { volverAComprobar } from '../lib/alVolver'
 import { etiqueta } from '../lib/etiquetas'
 import { fmtAntiguedad, fmtFecha, ZONA_MERCADO } from '../lib/formato'
 import { Ausencia, type CargaConReintento } from '../lib/useDato'
@@ -101,6 +102,20 @@ export function ErrorDeCarga({ que, error, reintentar }: { que: string; error: s
         </button>
       )}
     </div>
+  )
+}
+
+/** «Volver a comprobar»: junto a una comprobación que ya tiene su edad («hace 3 h»). */
+export function VolverAComprobar({ ocupado }: { ocupado: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={volverAComprobar}
+      disabled={ocupado}
+      className="inline-flex min-h-11 items-center text-sm font-medium text-sky-700 hover:underline disabled:opacity-50 sm:min-h-0"
+    >
+      {ocupado ? 'Comprobando…' : 'Volver a comprobar'}
+    </button>
   )
 }
 

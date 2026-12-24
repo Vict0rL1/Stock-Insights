@@ -44,7 +44,7 @@ from app.deps import get_service
 from app.formato import ZONA_MERCADO, fmt_fecha, plural
 from app.providers.base import DataNotFoundError
 from app.providers.router import AllProvidersFailedError
-from app.simbolos import SimboloRuta, validar_simbolo
+from app.simbolos import SimboloRuta, misma_empresa, validar_simbolo
 
 router = APIRouter(prefix="/api/options", tags=["options"])
 
@@ -112,7 +112,7 @@ def _fechas_de_resultados(
 
     fechas = []
     for ev in payload.get("events") or []:
-        if (ev.get("symbol") or "").upper() != symbol:
+        if not misma_empresa(ev.get("symbol"), symbol):
             continue
         try:
             f = date.fromisoformat(str(ev.get("date"))[:10])

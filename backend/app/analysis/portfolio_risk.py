@@ -479,8 +479,8 @@ def caracteristicas_ponderadas(posiciones: list[dict], referencia: dict | None =
             "series de factores que las fuentes gratuitas no dan."
             if referencia
             else "Medias ponderadas de la cartera. SIN referencia con la que "
-            "compararlas no dicen si estás inclinado hacia algo: ejecuta el barrido "
-            "de mercado en «Hoy» y la comparación aparece sola."
+            "compararlas no dicen si estás inclinado hacia algo: abre Explorar › Ideas "
+            "de la app, que analiza el mercado, y la comparación aparece sola."
         ),
     }
 

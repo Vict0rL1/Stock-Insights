@@ -1,5 +1,6 @@
 import { Link, useSearchParams } from 'react-router-dom'
 import { rutaExplorar, type FiltrosExplorar, type VistaExplorar } from '../lib/rutas'
+import { PARAMETROS_DE_LA_LISTA } from '../lib/vistaDeLaLista'
 import { EtfsPage } from './EtfsPage'
 import { MultifactorPage } from './MultifactorPage'
 import { ScreenerPage } from './ScreenerPage'
@@ -13,8 +14,9 @@ import { TodayPage } from './TodayPage'
  *   filtros» (lo que eran Screener y Multifactor), que exploran pero no deciden;
  * - ETFs: la recomendación, el comparador y el solapamiento.
  *
- * Todo va en la URL (`?tipo=etfs`, `?filtros=simples|factores`): un enlace o
- * «Atrás» vuelven a la misma vista, y las rutas viejas redirigen aquí.
+ * Todo va en la URL (`?tipo=etfs`, `?filtros=simples|factores` y lo que se mira
+ * de la lista, `lib/vistaDeLaLista.ts`): un enlace o «Atrás» vuelven a la misma
+ * vista, y las rutas viejas redirigen aquí.
  */
 
 export function vistaDeExplorar(params: URLSearchParams): { tipo: VistaExplorar; filtros: FiltrosExplorar | null } {
@@ -65,7 +67,13 @@ export function ExplorarPage() {
   const { tipo, filtros } = vistaDeExplorar(params)
   const ir = (t: VistaExplorar, f: FiltrosExplorar | null) => {
     const consulta = rutaExplorar({ tipo: t, filtros: f ?? undefined }).split('?')[1] ?? ''
-    setParams(new URLSearchParams(consulta))
+    const q = new URLSearchParams(consulta)
+    // Ir a ETFs (o a los filtros propios) y volver no pierde el mercado ni la vista.
+    for (const k of PARAMETROS_DE_LA_LISTA) {
+      const v = params.get(k)
+      if (v) q.set(k, v)
+    }
+    setParams(q)
   }
 
   return (

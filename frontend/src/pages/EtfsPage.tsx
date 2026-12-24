@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import type { EtfComparison, EtfRecommendation } from '../api/types'
 import { EstadoDato } from '../components/EstadoDato'
+import { SinDatos } from '../components/SinDatos'
 import { etiqueta } from '../lib/etiquetas'
 import { fmtCompacto, fmtPct, plural } from '../lib/formato'
 import { listaDeSimbolos } from '../lib/simbolos'
@@ -87,8 +88,9 @@ export function EtfsPage({ incrustada = false }: { incrustada?: boolean } = {}) 
   // Vacío, con el ejemplo en el texto de ayuda: llegaba relleno con «VOO, QQQ,
   // VTI», así que el límite de cuatro (que solo decía el texto de ayuda) no se
   // veía nunca, y lo tecleado se pegaba detrás («VTIINDX») (revisión 12, visual).
-  // `?simbolos=SPY,QQQ` (desde Inicio): llega relleno y se compara solo, una vez.
-  const [params] = useSearchParams()
+  // `?simbolos=SPY,QQQ` (desde Inicio, o al volver de una ficha): llega relleno y se
+  // compara solo, una vez.
+  const [params, setParams] = useSearchParams()
   const pedidos = params.get('simbolos') ?? ''
   const [input, setInput] = useState(pedidos)
   const [data, setData] = useState<EtfComparison | null>(null)
@@ -99,6 +101,13 @@ export function EtfsPage({ incrustada = false }: { incrustada?: boolean } = {}) 
 
   const compare = (e: React.FormEvent) => {
     e.preventDefault()
+    // Lo comparado, a la URL: al volver de la ficha de una posición la página salía
+    // vacía. Marcado como ya comparado: el efecto de abajo lo pediría otra vez.
+    const lista = symbols.join(',')
+    comparados.current = lista
+    const q = new URLSearchParams(params)
+    q.set('simbolos', lista)
+    setParams(q, { replace: true })
     void comparar(symbols)
   }
   const comparados = useRef<string | null>(null)
@@ -177,9 +186,10 @@ export function EtfsPage({ incrustada = false }: { incrustada?: boolean } = {}) 
       {reco && <EtfPicks reco={reco} />}
 
       {data && Object.keys(data.errors).length > 0 && (
-        <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-          Sin datos para: {Object.keys(data.errors).join(', ')} (¿es un ETF cotizado en EE. UU.?)
-        </p>
+        <SinDatos
+          titulo="No se han podido leer:"
+          filas={Object.entries(data.errors).map(([symbol, reason]) => ({ symbol, reason }))}
+        />
       )}
 
       {data && data.etfs.length > 0 && (
@@ -274,6 +284,12 @@ export function EtfsPage({ incrustada = false }: { incrustada?: boolean } = {}) 
                         {o.common_holdings.length > 6 ? '…' : ''}
                       </p>
                     )}
+                    {(o.pesos_desconocidos ?? []).length > 0 && (
+                      <p className="mt-1 text-xs text-amber-800">
+                        Sin contar {o.pesos_desconocidos!.join(', ')}: la fuente no da su peso, así que el solapamiento es
+                        mayor.
+                      </p>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -287,7 +303,7 @@ export function EtfsPage({ incrustada = false }: { incrustada?: boolean } = {}) 
                   {etf.symbol} · mayores posiciones
                 </h3>
                 {etf.top_holdings.length === 0 ? (
-                  <p className="text-sm text-slate-400">Sin composición publicada.</p>
+                  <p className="text-sm text-slate-500">{etf.composicion_error ?? 'Sin composición publicada'}.</p>
                 ) : (
                   <ul className="space-y-1 text-sm">
                     {etf.top_holdings.map((h) => (

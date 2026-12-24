@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { DecisionExplicada } from '../components/DecisionExplicada'
-import { Link } from 'react-router-dom'
+import { Link, useLocation, useNavigationType, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import { AvisoDeAccion } from '../components/AvisoDeAccion'
 import { CompanyLogo } from '../components/CompanyLogo'
@@ -44,15 +44,13 @@ import {
   signoLeido,
   ZONA_MERCADO,
 } from '../lib/formato'
+import { conGuion } from '../lib/simbolos'
 import { coord } from '../lib/svg'
 import { useDato } from '../lib/useDato'
 import { usePintarCadaMinuto } from '../lib/usePintarCadaMinuto'
 import { REVALIDAR_TRAS_MS, useListaDiaria } from '../hooks/useListaDiaria'
 import { RUTAS, rutaEmpresa } from '../lib/rutas'
-
-// Los filtros por señal del plan (`docs/PLAN_NAVEGACION.md`): ideas, las que
-// califican, vigilar, evitar, tu cartera y todas.
-type View = 'ideas' | 'comprar' | 'vigilar' | 'evitar' | 'cartera' | 'todas'
+import { conCambios, MERCADO_POR_DEFECTO, vistaDeLaLista, type QueSeMira, type VistaDeLista } from '../lib/vistaDeLaLista'
 
 /** Objetivo táctil de 44 px en el móvil, sin cambiar la densidad desde `sm`
  *  (revisión 14, H15: a 390 px las vistas medían 28 px, los sectores 24 y
@@ -431,7 +429,10 @@ export function miCartera(data: TodayResponse | null): {
   /** Del mercado, pero la lista (parcial) aún no las ha puntuado: salían «Fuera
    *  de EE. UU. — S&P 500» (revisión 15, costuras H2). */
   pendientes: StopDePosicion[]
-  /** En la lista, pero su decisión no es de posición: se abrieron después de calcularla. */
+  /** En la lista, pero sin decisión de posición. El backend la recalcula con tu
+   *  cartera de ahora en cada visita (decisión de Victor, 30 nov), así que no
+   *  debería haber ninguna; si llega alguna, se enseña: callarla la haría
+   *  desaparecer de «Mi cartera». */
   sinDecision: StopDePosicion[]
 } {
   const s = data?.signals ?? []
@@ -481,7 +482,7 @@ function SummaryStrip({
   acciones: Recuentos
   /** Cuándo llegó la respuesta, y con ella el repaso de stops (`lista.recibidaEn`). */
   repasoEn: number | null
-  onPick: (v: View) => void
+  onPick: (v: VistaDeLista) => void
 }) {
   // El repaso de stops es de cuando llegó la lista: con la pantalla abierta
   // horas, «nada urgente» seguía diciendo lo de entonces sin decir de cuándo
@@ -499,7 +500,7 @@ function SummaryStrip({
     valor: string
     tono: string
     sub?: string
-    vista?: View
+    vista?: VistaDeLista
   }[] = [
     {
       label: 'Ideas de compra',
@@ -573,7 +574,7 @@ function SummaryStrip({
           <Tag
             key={c.label}
             {...(c.vista
-              ? { onClick: () => onPick(c.vista as View), type: 'button' as const }
+              ? { onClick: () => onPick(c.vista as VistaDeLista), type: 'button' as const }
               : {})}
             className={`rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left ${
               c.vista ? 'transition-colors hover:border-slate-300' : ''
@@ -604,7 +605,6 @@ function IdeaCard({
   signal,
   aviso,
   motivosDelRecorte,
-  onOpen,
 }: {
   signal: DailySignal & { conviction: Conviction; peso_final_pct?: number | null }
   /** El de su fila (`avisoDeLaFila`): con su stop si ya la tienes. La tarjeta
@@ -614,7 +614,6 @@ function IdeaCard({
   aviso: Aviso
   /** Los recortes del tamaño que la tocan (`recortesDe`). */
   motivosDelRecorte: string[]
-  onOpen: () => void
 }) {
   const { conviction: c, decision, price } = signal
   const niveles = decision.levels
@@ -693,12 +692,15 @@ function IdeaCard({
       )}
 
       <div className="mt-3 flex flex-wrap items-center gap-3">
-        <button
-          onClick={onOpen}
-          className={`text-xs font-medium text-sky-700 hover:underline ${TACTIL}`}
+        {/* A su ficha, como el de la fila. Escribía el símbolo en el buscador y
+            enseñaba la fila plegada: no abría ningún análisis, y la búsqueda se
+            quedaba puesta y vaciaba las demás vistas (revisión del 24 dic). */}
+        <Link
+          to={rutaEmpresa(signal.symbol)}
+          className={`inline-flex items-center text-xs font-medium text-sky-700 hover:underline ${TACTIL}`}
         >
           Ver el análisis completo →
-        </button>
+        </Link>
         <span className="text-[11px] text-slate-400">
           Acuerdo entre factores: {fmtPct(c.acuerdo, 0)}
         </span>
@@ -1267,8 +1269,7 @@ function Procedencia({ p }: { p: StopDePosicion }) {
 /** Posiciones de las que Hoy solo sabe su stop, en «Mi cartera»: las que este
  *  mercado no puntúa (la pestaña contaba solo las de la lista, «Mi cartera (1)»
  *  con tres abiertas, y las demás no salían en ninguna vista; revisión 12,
- *  visual) y las que se abrieron después de calcular la lista, que no salían en
- *  ninguna parte (revisión 13). Cada una con su aviso, como en el resto: vender,
+ *  visual) y las que la lista trajera sin decidir (revisión 13). Cada una con su aviso, como en el resto: vender,
  *  mantener o revisar; antes era un chip con el estado del stop («por encima»). */
 function SoloSuStop({
   posiciones,
@@ -1324,9 +1325,111 @@ function EdadDeLaLista({ recalculada, calculadaEn }: { recalculada: boolean; cal
   )
 }
 
+/** `q`, en mayúsculas. La clase de acción, escrita con guion o con punto (BRK.B). */
+const coincide = (symbol: string, name: string | null | undefined, q: string) =>
+  symbol.includes(q) || conGuion(symbol).includes(conGuion(q)) || (name ?? '').toUpperCase().includes(q)
+const laSenal = (q: string) => (s: DailySignal) => coincide(s.symbol, s.context.name, q)
+
+/** Por qué una búsqueda no enseña ninguna fila. Decía «no está en EE. UU. — S&P
+ *  500» de HSY, la primera idea de esa lista, si se buscaba desde «Vigilar» o con
+ *  otro sector marcado; de AAPL, con la lista a medias (120 de 502); y de las que
+ *  están en el mercado y no se pudieron puntuar, por su símbolo o por su nombre
+ *  («Marsh», de MMC; revisión del 24 dic). «No está», solo si la lista da cuenta de
+ *  todas las del mercado y no es ninguna. */
+function SinCoincidencias({ data, query, verTodas }: { data: TodayResponse; query: string; verTodas: () => void }) {
+  const q = query.toUpperCase()
+  if (data.signals.some(laSenal(q))) {
+    return (
+      <>
+        <p>«{query}» está en esta lista, pero no en esta vista ni en este filtro.</p>
+        <button onClick={verTodas} className={`mt-1 text-xs font-medium text-sky-700 hover:underline ${TACTIL}`}>
+          Buscarla en todas →
+        </button>
+      </>
+    )
+  }
+  const noPuntuadas = data.unavailable ?? []
+  const sinPuntuar = noPuntuadas.filter((u) => coincide(u.symbol, u.name, q))
+  const ficha = (symbol: string) => (
+    <>
+      Abre la{' '}
+      {/* Mandaba a «Acciones», que ya no está en el menú (revisión 14, H11): el
+          enlace siempre fue a su ficha, y así se dice. */}
+      <Link to={rutaEmpresa(symbol)} className={`inline-flex items-center font-medium text-sky-700 hover:underline ${TACTIL}`}>
+        ficha de {symbol}
+      </Link>
+      : ahí se analiza cualquier ticker, esté o no en la lista.
+    </>
+  )
+  if (sinPuntuar.length > 0) {
+    return (
+      <>
+        {sinPuntuar.slice(0, 5).map((u) => (
+          <p key={u.symbol}>
+            {u.symbol}
+            {u.name && ` (${u.name})`} está en {data.market_name}, pero no se ha podido puntuar: {u.reason}.
+          </p>
+        ))}
+        <p className="mt-1 text-xs">{ficha(sinPuntuar[0].symbol)}</p>
+      </>
+    )
+  }
+  if (data.scored + noPuntuadas.filter((u) => u.name).length < data.requested) {
+    const faltan = data.requested - data.scored
+    return (
+      <>
+        <p>
+          «{query}» no está entre las {fmtNum(data.scored, 0)} empresas puntuadas de {fmtNum(data.requested, 0)} de{' '}
+          {data.market_name}:{' '}
+          {data.complete === false
+            ? 'la lista aún no está completa'
+            : `${fmtNum(faltan, 0)} se ${plural(faltan, 'ha', 'han')} quedado sin puntuar`}
+          .
+        </p>
+        <p className="mt-1 text-xs">{ficha(q)}</p>
+      </>
+    )
+  }
+  return (
+    <>
+      <p>
+        «{query}» no está en {data.market_name}.
+      </p>
+      <p className="mt-1 text-xs">Puede estar en otro mercado, o fuera de los que analiza la app. {ficha(q)}</p>
+    </>
+  )
+}
+
 /** `incrustada`: dentro de Explorar › Acciones, con su título como subtítulo (h2). */
 export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {}) {
-  const [market, setMarket] = useState('us_sp500')
+  // Un fallo al pedir los mercados se dice: `() => undefined` lo callaba y el
+  // selector desaparecía sin más (ítem 2.1).
+  const mercados = useDato(() => api.markets().then((d) => d.markets), 'mercados')
+  const [params, setParams] = useSearchParams()
+  const { mercado: pedido, vista: view, sector, buscar } = vistaDeLaLista(params)
+  // Un mercado que no existe (un enlace viejo) abre el de siempre, no un error.
+  const market =
+    mercados.estado === 'listo' && !mercados.datos.some((m) => m.key === pedido) ? MERCADO_POR_DEFECTO : pedido
+  // El texto se guarda también aquí: la URL se actualiza en una transición, y un
+  // campo atado a ella perdería letras al escribir deprisa.
+  const [query, setQuery] = useState(buscar)
+  const { key: paso } = useLocation()
+  const tipoDePaso = useNavigationType()
+  // «Atrás» o un enlace a otra vista mandan sobre lo escrito; lo que escribe el
+  // propio campo es siempre REPLACE.
+  useEffect(() => {
+    if (tipoDePaso !== 'REPLACE') setQuery(buscar)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- solo cuenta el paso: `buscar` cambia con cada letra.
+  }, [paso])
+  /** Mercado y vista son un paso del historial; la búsqueda y el sector, no:
+   *  «Atrás» recorrería lo escrito letra a letra. */
+  const mirar = (cambios: Partial<QueSeMira>, { replace = false } = {}) => {
+    if (cambios.buscar !== undefined) setQuery(cambios.buscar)
+    setParams(conCambios(params, cambios), { replace })
+  }
+  const verVista = (vista: VistaDeLista) =>
+    // «Mejores ideas» no se filtra: un sector marcado allí no hacía nada.
+    mirar(vista === 'ideas' ? { vista, buscar: '', sector: null } : { vista })
   // La lista no va por `useDato`: se enseña la guardada mientras llega la de
   // ahora, y encadena pasadas sola («Seguir completando») sin vaciar lo que ya
   // se ve. Su fallo sí se dice igual que en el resto, con un «Reintentar» que
@@ -1335,25 +1438,15 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
   // Explorar): `hooks/useListaDiaria.ts`.
   const lista = useListaDiaria(market)
   const { data, error, ocupado: busy } = lista
-  const [view, setView] = useState<View>('ideas')
-  const [sector, setSector] = useState<string | null>(null)
   const [expanded, setExpanded] = useState<string | null>(null)
-  const [query, setQuery] = useState('')
 
-  // Un fallo al pedir los mercados se dice: `() => undefined` lo callaba y el
-  // selector desaparecía sin más (ítem 2.1).
-  const mercados = useDato(() => api.markets().then((d) => d.markets), 'mercados')
   // Las tesis invalidadas de tus posiciones, de la misma fuente que Inicio y Mi
   // cartera (decisión de Victor, 30 nov). Si fallan, los avisos siguen sin ellas
   // y se dice abajo.
   const vigilancia = useDato(() => api.vigilancia(), 'explorar-tesis')
   const tesis = useMemo(() => tesisInvalidadas(vigilancia.datos), [vigilancia.datos])
 
-  useEffect(() => {
-    // Al cambiar de mercado los filtros previos ya no aplican.
-    setSector(null)
-    setExpanded(null)
-  }, [market])
+  useEffect(() => setExpanded(null), [market])
 
   const cartera = useMemo(() => miCartera(data), [data])
 
@@ -1368,12 +1461,7 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
     else if (view === 'cartera') base = cartera.filas
     if (sector !== null) base = base.filter((s) => s.context.sector_key === sector)
     const q = query.trim().toUpperCase()
-    if (q) {
-      base = base.filter(
-        (s) =>
-          s.symbol.includes(q) || (s.context.name ?? '').toUpperCase().includes(q),
-      )
-    }
+    if (q) base = base.filter(laSenal(q))
     return base
   }, [data, view, sector, query, cartera])
 
@@ -1384,9 +1472,7 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
   const encontradoFuera = useMemo(() => {
     if (!data?.signals || !query.trim()) return null
     const q = query.trim().toUpperCase()
-    const enTodas = data.signals.filter(
-      (s) => s.symbol.includes(q) || (s.context.name ?? '').toUpperCase().includes(q),
-    )
+    const enTodas = data.signals.filter(laSenal(q))
     return enTodas.length > rows.length ? enTodas.length - rows.length : null
   }, [data, query, rows.length])
 
@@ -1396,9 +1482,9 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           {incrustada ? (
-            <h2 className="text-xl font-semibold tracking-tight text-slate-900">Hoy</h2>
+            <h2 className="text-xl font-semibold tracking-tight text-slate-900">Ideas de la app</h2>
           ) : (
-            <h1 className="text-xl font-semibold tracking-tight text-slate-900">Hoy</h1>
+            <h1 className="text-xl font-semibold tracking-tight text-slate-900">Ideas de la app</h1>
           )}
           {/* Antes explicaba de dónde salen los datos, que es lo último que
               hace falta al abrir. Lo que se quiere saber al llegar es cómo
@@ -1435,7 +1521,7 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
       </header>
 
       {/* Un mercado sin estados financieros no puede presentar su puntuación
-          con la misma cara que uno de cuatro factores. El aviso vivía en la
+          con la misma cara que uno de tres familias. El aviso vivía en la
           descripción del mercado, que dejó de mostrarse al resumir el día en
           la cabecera: aquí es donde tiene que estar. */}
       {data?.solo_momentum && (
@@ -1448,7 +1534,7 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
             de valor ni de calidad: lo único medible es si el precio viene subiendo.
             Una idea sostenida por un solo factor es una apuesta a ese factor, no al
             activo — y comprar algo <em>porque ha subido</em> es exactamente el
-            razonamiento que las otras tres familias existen para contrastar. Los
+            razonamiento que las otras dos familias (valor y calidad) existen para contrastar. Los
             stops son mucho más anchos (hasta 60&nbsp;%) porque la volatilidad lo exige,
             y por eso el peso sugerido de cartera sale mucho más pequeño.
           </p>
@@ -1456,7 +1542,7 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
       )}
 
       {data?.signals && (
-        <SummaryStrip data={data} acciones={acciones} repasoEn={lista.recibidaEn} onPick={setView} />
+        <SummaryStrip data={data} acciones={acciones} repasoEn={lista.recibidaEn} onPick={(vista) => mirar({ vista, buscar: '', sector: null })} />
       )}
 
       {data?.signals && <RepasoDeStops repaso={data.cartera} signals={data.signals} mercado={data.market_name} />}
@@ -1479,7 +1565,7 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
               {lista.map((m) => (
                 <button
                   key={m.key}
-                  onClick={() => setMarket(m.key)}
+                  onClick={() => mirar({ mercado: m.key, sector: null })}
                   title={`${m.companies} empresas · ${m.sectors} sectores`}
                   className={`shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${TACTIL} ${
                     market === m.key
@@ -1522,11 +1608,11 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
                     ['evitar', `Evitar (${acciones.evitar})`],
                     ['cartera', `Mi cartera (${acciones.cartera})`],
                     ['todas', `Todas (${data.scored})`],
-                  ] as [View, string][]
+                  ] as [VistaDeLista, string][]
                 ).map(([key, label]) => (
                   <button
                     key={key}
-                    onClick={() => setView(key)}
+                    onClick={() => verVista(key)}
                     className={`shrink-0 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${TACTIL} ${
                       view === key
                         ? 'bg-slate-900 text-white'
@@ -1540,7 +1626,10 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
 
               <input
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) =>
+                  // La vista, escrita: al borrar la búsqueda no se salta de vuelta a las ideas.
+                  mirar({ buscar: e.target.value, vista: view === 'ideas' && e.target.value.trim() ? 'todas' : view }, { replace: true })
+                }
                 placeholder="Buscar ticker o empresa…"
                 aria-label="Buscar ticker o empresa"
                 className={`w-56 max-w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-700 placeholder:text-slate-400 focus:border-slate-400 focus:outline-none ${TACTIL}`}
@@ -1549,7 +1638,7 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
 
             <div className="flex flex-wrap gap-1">
               <button
-                onClick={() => setSector(null)}
+                onClick={() => mirar({ sector: null }, { replace: true })}
                 className={`rounded-full px-2.5 py-1 text-xs transition-colors ${TACTIL} ${
                   sector === null
                     ? 'bg-slate-200 text-slate-900'
@@ -1563,7 +1652,9 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
                 .map((s) => (
                   <button
                     key={s.key}
-                    onClick={() => setSector(sector === s.key ? null : s.key)}
+                    onClick={() =>
+                      mirar({ sector: sector === s.key ? null : s.key, vista: view === 'ideas' ? 'todas' : view }, { replace: true })
+                    }
                     className={`rounded-full px-2.5 py-1 text-xs transition-colors ${TACTIL} ${
                       sector === s.key
                         ? 'bg-slate-200 text-slate-900'
@@ -1597,10 +1688,6 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
                       signal={s}
                       aviso={avisoDeLaFila(s, data, tesis)}
                       motivosDelRecorte={recortesDe(s.symbol, data.shortlist.sizing)}
-                      onOpen={() => {
-                        setView('comprar')
-                        setQuery(s.symbol)
-                      }}
                     />
                   ))}
                 </ul>
@@ -1615,7 +1702,7 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
               <SoloSuStop
                 posiciones={cartera.sinDecision}
                 titulo={`Sin decisión de la lista de ${data.market_name}`}
-                explicacion="Están en esta lista, pero se calculó antes de que las abrieras y no las decide como posiciones tuyas: de cada una, solo su stop. Pulsa «Actualizar» para recalcularla."
+                explicacion="Están en esta lista, pero llegó sin decidir qué hacer con ellas: de cada una solo se ha mirado su stop."
               />
               <SoloSuStop
                 posiciones={cartera.pendientes}
@@ -1633,23 +1720,7 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
             {rows.length === 0 ? (
               <div className="px-4 py-10 text-center text-sm text-slate-400">
                 {query.trim() ? (
-                  <>
-                    <p>
-                      «{query.trim()}» no está en {data.market_name}.
-                    </p>
-                    {/* Mandaba a «Acciones», que ya no está en el menú (revisión 14,
-                        H11): el enlace siempre fue a su ficha, y así se dice. */}
-                    <p className="mt-1 text-xs">
-                      Puede estar en otro mercado, o fuera del universo. Abre la{' '}
-                      <Link
-                        to={rutaEmpresa(query.trim().toUpperCase())}
-                        className={`inline-flex items-center font-medium text-sky-700 hover:underline ${TACTIL}`}
-                      >
-                        ficha de {query.trim().toUpperCase()}
-                      </Link>
-                      : ahí se analiza cualquier ticker, esté o no en la lista.
-                    </p>
-                  </>
+                  <SinCoincidencias data={data} query={query.trim()} verTodas={() => mirar({ vista: 'todas', sector: null })} />
                 ) : view === 'comprar' && sector === null ? (
                   // Es la vista de entrada y «cero» es un resultado con
                   // significado, no un hueco: hoy ninguna empresa cumple las
@@ -1670,7 +1741,7 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
                     </p>
                     {acciones.vigilar > 0 && (
                       <button
-                        onClick={() => setView('vigilar')}
+                        onClick={() => verVista('vigilar')}
                         className={`mt-3 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 ${TACTIL}`}
                       >
                         Ver las {acciones.vigilar} en vigilancia →
@@ -1684,7 +1755,7 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
                     {acciones.cartera === 0
                       ? 'No tienes posiciones abiertas.'
                       : cartera.sinDecision.length > 0
-                        ? `La lista no trae decisión sobre tus posiciones de ${data.market_name}: se calculó antes de que las abrieras.`
+                        ? `La lista de ${data.market_name} ha llegado sin decidir sobre tus posiciones: solo se ha mirado su stop.`
                         : cartera.pendientes.length > 0
                           ? `La lista de ${data.market_name} va a medias y aún no ha puntuado tus posiciones de este mercado.`
                           : `Ninguna de tus posiciones está en ${data.market_name}.`}
@@ -1719,9 +1790,10 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
 
           <div className="flex flex-wrap justify-between gap-3 text-xs text-slate-400">
             <span>
-              {encontradoFuera !== null && (
+              {/* Sin ninguna fila, el enlace va en su sitio (`SinCoincidencias`). */}
+              {encontradoFuera !== null && rows.length > 0 && (
                 <button
-                  onClick={() => setView('todas')}
+                  onClick={() => mirar({ vista: 'todas', sector: null })}
                   className={`mr-2 font-medium text-sky-700 hover:underline ${TACTIL}`}
                 >
                   {encontradoFuera} {plural(encontradoFuera, 'coincidencia', 'coincidencias')} más en otras vistas — ver todas

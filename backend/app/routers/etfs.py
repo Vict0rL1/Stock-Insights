@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from app.analysis.etf import overlap_weight
 from app.analysis.etf_picks import recomendar
 from app.cache.cache import MarketDataService
+from app.datos import Estado
 from app.deps import get_service
 from app.providers.base import DataNotFoundError
 from app.providers.router import AllProvidersFailedError
@@ -21,11 +22,55 @@ from app.simbolos import ListaSimbolosQuery, SimboloRuta, validar_simbolo
 router = APIRouter(prefix="/api/etfs", tags=["etfs"])
 
 
+def _composicion_sin_leer(etf: dict) -> bool:
+    """Una copia de antes del 24 dic, cuando un 429 al leer la composición se guardaba
+    siete días como dato, con este texto. Desde entonces ese fallo es un error y no
+    llega aquí: una lista vacía es que Yahoo no la publica, traiga texto o no (de GLD y
+    BND contesta la lista vacía, sin error)."""
+    return str(etf.get("composicion_error") or "").startswith("no se pudo leer")
+
+
+def _motivo_sin_publicar(a: dict, b: dict) -> str | None:
+    """Que Yahoo no publica la composición de alguno, si es eso; si no, None.
+
+    `overlap_weight` solo ve dos listas de posiciones, y de una vacía decía «no se ha
+    podido leer la composición»: del oro de GLD o los bonos de BND es que Yahoo no la
+    publica, y volver a intentarlo no la traerá (revisión del 24 dic)."""
+    vacios = [e for e in (a, b) if not e.get("top_holdings")]
+    if not vacios or any(_composicion_sin_leer(e) for e in vacios):
+        return None
+    return (
+        f"Yahoo no publica la composición de {' ni la de '.join(e['symbol'] for e in vacios)}: no se sabe cuánto "
+        "se solapan. No es 0\u00a0%, es desconocido."
+    )
+
+
+def _solapamientos(etfs: list[dict]) -> list[dict]:
+    """El de cada par, con el porqué cuando no se sabe."""
+    salida = []
+    for i, a in enumerate(etfs):
+        for b in etfs[i + 1 :]:
+            result = overlap_weight(a.get("top_holdings") or [], b.get("top_holdings") or [])
+            if result["overlap_weight"] is None:
+                result["motivo"] = _motivo_sin_publicar(a, b) or result["motivo"]
+            salida.append({"a": a["symbol"], "b": b["symbol"], **result})
+    return salida
 
 
 def _fetch_etf(service: MarketDataService, symbol: str) -> dict:
     try:
-        return service.get("etf_data", symbol=symbol)
+        etf = service.get("etf_data", symbol=symbol)
+        if etf.get("estado") == Estado.VALIDO.value and _composicion_sin_leer(etf):
+            # SPY se quedaba una semana sin composición. La copia solo se cambia por una
+            # buena, no se tira antes (`cache.invalidate`): su coste y su patrimonio sí
+            # llegaron, y con Yahoo aún racionando se perderían.
+            try:
+                nueva = service.router.fetch("etf_data", symbol=symbol)
+            except AllProvidersFailedError:
+                return etf
+            service.cache.set("etf_data", {"symbol": symbol}, nueva)
+            return service.get("etf_data", symbol=symbol)
+        return etf
     except DataNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except AllProvidersFailedError as exc:
@@ -50,11 +95,7 @@ def compare_etfs(
         except HTTPException as exc:
             errors[symbol] = exc.detail
 
-    overlaps = []
-    for i, a in enumerate(etfs):
-        for b in etfs[i + 1 :]:
-            result = overlap_weight(a.get("top_holdings") or [], b.get("top_holdings") or [])
-            overlaps.append({"a": a["symbol"], "b": b["symbol"], **result})
+    overlaps = _solapamientos(etfs)
     # Los desconocidos van al final: no son «0 %», pero tampoco se pueden ordenar.
     overlaps.sort(
         key=lambda o: (o["overlap_weight"] is not None, o["overlap_weight"] or 0.0),
@@ -88,17 +129,21 @@ def recomendar_etfs(
     if len(requested) < 1:
         raise HTTPException(status_code=422, detail="Indica al menos un ETF")
 
-    etfs, errors = [], {}
+    etfs, errors, alguna_fallo = [], {}, False
     for symbol in requested:
         try:
             etfs.append(_fetch_etf(service, symbol))
         except HTTPException as exc:
             errors[symbol] = exc.detail
+            alguna_fallo = alguna_fallo or exc.status_code == 502
 
     if not etfs:
+        # Con el motivo de cada uno: un 429 al pedir solo QQQ se leía como un símbolo
+        # mal escrito. Y 502 si falló la fuente: no es que esté mal pedido.
         raise HTTPException(
-            status_code=422,
-            detail="No se pudo obtener ninguno de los ETFs indicados.",
+            status_code=502 if alguna_fallo else 422,
+            detail="No se pudo leer ninguno de los ETFs indicados. "
+                   + " ".join(f"{s}: {str(motivo).rstrip('.')}." for s, motivo in errors.items()),
         )
 
     # La tendencia sale del mismo sitio que en la lista diaria: una sola
@@ -110,15 +155,7 @@ def recomendar_etfs(
     except (DataNotFoundError, AllProvidersFailedError):
         pass
 
-    overlaps = []
-    for i, a in enumerate(etfs):
-        for b in etfs[i + 1 :]:
-            result = overlap_weight(
-                a.get("top_holdings") or [], b.get("top_holdings") or []
-            )
-            overlaps.append({"a": a["symbol"], "b": b["symbol"], **result})
-
-    resultado = recomendar(etfs, precios, overlaps)
+    resultado = recomendar(etfs, precios, _solapamientos(etfs))
     return {
         **resultado,
         "errors": errors,

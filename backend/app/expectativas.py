@@ -42,7 +42,7 @@ from app.db.models import (
 from app.providers.base import DataNotFoundError
 from app.providers.router import AllProvidersFailedError
 from app.registro import log
-from app.simbolos import con_guion
+from app.simbolos import misma_empresa
 
 # Métricas de la tesis que se pueden contrastar con un trimestre. El resto de
 # disparadores (crecimiento plurianual, noticias) queda «sin resolver».
@@ -381,7 +381,7 @@ def periodo_del_calendario(fila: dict) -> str | None:
 
 def _suyas(cal: dict, symbol: str) -> list[dict]:
     """Las filas de la empresa, esté escrita «BRK-B» o «BRK.B» (Finnhub)."""
-    return [f for f in cal.get("events") or [] if f.get("date") and con_guion(f.get("symbol") or "") == con_guion(symbol)]
+    return [f for f in cal.get("events") or [] if f.get("date") and misma_empresa(f.get("symbol"), symbol)]
 
 
 def proximos_del_calendario(service, symbol: str, hoy: date, dias: int = DIAS_HACIA_DELANTE) -> tuple[list[dict], dict]:

@@ -1557,6 +1557,7 @@ def _today(
     # empresas en vez de 502 (revisión 15, H1). Con la fuente aún caída, la
     # pantalla encadena como mucho `MAX_PASADAS_AUTO` pasadas y luego lo dice.
     complete = not pending and not fallidas
+    nombres = {c["symbol"]: c["name"] for c in market_data["companies"]}
 
     payload = {
         "as_of": datetime.now(timezone.utc).isoformat(),
@@ -1603,7 +1604,9 @@ def _today(
         "fallidas": len(fallidas),
         "complete": complete,
         "fetched_now": fetch_budget.spent,
-        "unavailable": unavailable,
+        # Con su nombre: Explorar también busca por él, y de «Marsh» decía que no
+        # está en el S&P 500 con MMC sin puntuar (revisión del 24 dic).
+        "unavailable": [{**u, "name": nombres.get(u["symbol"])} for u in unavailable],
         "calibrated": calibrated,
         "momentum_source": momentum_source,
         "data_meta": universes_meta(),

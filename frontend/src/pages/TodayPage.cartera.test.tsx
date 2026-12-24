@@ -83,8 +83,8 @@ describe('Hoy repasa el stop de toda la cartera', () => {
     expect(vender.textContent).toContain('en tu cartera')
     expect(container.textContent).not.toContain('nada urgente')
     expect(tarjeta('En cartera').textContent).toBe('En cartera3posiciones abiertas · 2 fuera de esta lista')
-    expect(screen.getByRole('heading', { name: 'Hoy' }).nextElementSibling!.textContent).toContain('1 para vender')
-    expect(screen.getByRole('heading', { name: 'Hoy' }).nextElementSibling!.textContent).toContain('3 en cartera')
+    expect(screen.getByRole('heading', { name: 'Ideas de la app' }).nextElementSibling!.textContent).toContain('1 para vender')
+    expect(screen.getByRole('heading', { name: 'Ideas de la app' }).nextElementSibling!.textContent).toContain('3 en cartera')
 
     // La pestaña cuenta las tres y enseña las de fuera, con su stop.
     fireEvent.click(screen.getByRole('button', { name: 'Mi cartera (3)' }))

@@ -20,6 +20,7 @@ from app import punto_en_el_tiempo as pit
 from app.config import CACHE_TTL_SECONDS
 from app.datos import Estado
 from app.db.models import ApiCache
+from app.providers.base import DataNotFoundError
 from app.providers.router import AllProvidersFailedError
 from app.registro import log
 
@@ -298,3 +299,49 @@ class MarketDataService:
             f"copia, de hace {minutos} min. Motivo del fallo: {motivo}"
         )
         return rescate
+
+
+class Pasada:
+    """Muchas peticiones seguidas del mismo tipo (las cuentas de un mercado, los
+    plazos de la curva), sin insistir a una fuente que no responde.
+
+    Con EDGAR caído, cada empresa costaba tres intentos y 3 s de espera: el
+    Multifactor gastaba su presupuesto entero, 180 s, en las mismas 60 cada vez que
+    se relanzaba, y la curva tardaba 27 s en no enseñar nada (revisión del 24 dic).
+    Tras `tope` fallos SEGUIDOS se deja de preguntar en lo que queda de pasada: cada
+    dato sale de su copia guardada, marcada como vieja, o repite el fallo. No
+    recuerda nada para la siguiente, que vuelve a preguntar.
+    """
+
+    def __init__(self, service, tope: int):
+        self.service = service
+        self.tope = tope
+        self._seguidos = 0
+        self._fallo: AllProvidersFailedError | None = None
+
+    @property
+    def caida(self) -> bool:
+        return self._seguidos >= self.tope
+
+    def get(self, data_type: str, **kwargs) -> dict:
+        # Lo vigente de la caché no pregunta a nadie: lo sirve `service.get`, y no es viejo.
+        if self.caida and self.service.cache.get(data_type, kwargs) is None:
+            copia = self.service.rescatar(data_type, kwargs, self._fallo or "la fuente no responde")
+            if copia is not None:
+                return copia
+            if self._fallo is not None:
+                raise self._fallo
+        try:
+            payload = self.service.get(data_type, **kwargs)
+        except DataNotFoundError:
+            self._seguidos = 0  # contestó
+            raise
+        except AllProvidersFailedError as exc:
+            self._seguidos += 1
+            self._fallo = exc
+            raise
+        if payload.get("estado") == Estado.VIEJO.value:
+            self._seguidos += 1
+        elif not payload.get("cached"):
+            self._seguidos = 0
+        return payload

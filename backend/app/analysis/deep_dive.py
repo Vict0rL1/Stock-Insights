@@ -95,8 +95,8 @@ def business_section(periods: list[dict], profile: dict) -> dict:
         "years_of_history": years,
         "note": (
             "El desglose por segmento y la concentración de clientes no salen de "
-            "companyfacts de EDGAR: para eso hay que leer el 10-K (enlace en la "
-            "pestaña Filings)."
+            "companyfacts de EDGAR: para eso hay que leer el 10-K (enlace en "
+            "Novedades › Filings)."
         ),
     }
 

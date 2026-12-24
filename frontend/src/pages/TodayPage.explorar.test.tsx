@@ -138,7 +138,7 @@ describe('H12: con «Ideas nuevas al 0 %», ninguna que califica dice «Comprar�
   it('las de fuera de la lista corta tampoco caben, y lo dicen con el mismo motivo', async () => {
     servir(sinHueco)
     fireEvent.click(await screen.findByRole('button', { name: /Todas las que califican/ }, { timeout: 3000 }))
-    expect(screen.getByRole('heading', { name: 'Hoy' }).nextElementSibling!.textContent).toContain('ninguna cabe hoy')
+    expect(screen.getByRole('heading', { name: 'Ideas de la app' }).nextElementSibling!.textContent).toContain('ninguna cabe hoy')
     // 17 que califican: 5 en la lista corta y 12 fuera, todas «Sin sitio».
     expect(avisosDeLasFilas()).toEqual({ comprar_sin_sitio: 17 })
     // Fuera de la lista corta, desplegada: el porqué, y su tamaño sin escribirse como un cero.
@@ -226,7 +226,7 @@ describe('H11: los textos mandan a sitios que existen', () => {
     )
 
     fireEvent.change(screen.getByLabelText('Buscar ticker o empresa'), { target: { value: 'zzzz' } })
-    const vacio = screen.getByText(/no está en EE\. UU\./).parentElement!
+    const vacio = screen.getByText(/«zzzz» no está entre las/).parentElement!
     expect(vacio.textContent).not.toContain('Acciones')
     expect(within(vacio).getByRole('link', { name: 'ficha de ZZZZ' }).getAttribute('href')).toBe('/empresa/ZZZZ')
   })

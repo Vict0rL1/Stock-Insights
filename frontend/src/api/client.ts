@@ -59,7 +59,7 @@ import type {
   History,
   HistoryRange,
   IndexEntry,
-  MacroIndicator,
+  Macro,
   MarketInfo,
   PeersResponse,
   Profile,
@@ -477,7 +477,7 @@ export const api = {
   marketOverview: () => fetchJson<{ indices: IndexEntry[] }>('/api/market/overview'),
   marketSectors: () => fetchJson<{ sectors: SectorEntry[]; note: string }>('/api/market/sectors'),
   yieldCurve: () => fetchJson<YieldCurve>('/api/market/yield-curve'),
-  macro: () => fetchJson<{ indicators: MacroIndicator[] }>('/api/market/macro'),
+  macro: () => fetchJson<Macro>('/api/market/macro'),
   calendar: () => fetchJson<CalendarioMercado>('/api/market/calendar'),
   // «Pregúntale a la IA»: el coste antes de enviar (sin llamar al modelo) y la pregunta.
   costePreguntaIA: (body: { pregunta?: string; mercado?: string; simbolo?: string }) =>

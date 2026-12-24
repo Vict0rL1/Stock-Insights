@@ -33,12 +33,14 @@ from app.analysis.screener import (
     SIN_COMPROBAR,
     evaluate_filters,
 )
-from app.cache.cache import MarketDataService
+from app.cache.cache import MarketDataService, Pasada
+from app.datos import Estado
 from app.db.engine import get_session
 from app.db.models import ScreenerPreset
 from app.deps import get_service
 from app.providers.base import DataNotFoundError
-from app.providers.router import AllProvidersFailedError
+from app.formato import fmt_num, plural
+from app.providers.router import SIN_CLAVE, AllProvidersFailedError
 from app.simbolos import Simbolo
 
 router = APIRouter(prefix="/api/screener", tags=["screener"])
@@ -191,6 +193,93 @@ def _fetch(service: MarketDataService, data_type: str, **kwargs):
         return None
 
 
+# Tantos fallos SEGUIDOS de EDGAR en una pasada y se da por caído (`cache.Pasada`):
+# lo que queda sale de las cuentas guardadas o se cuenta como sin leer.
+FALLOS_DE_EDGAR = 5
+
+
+class _Cuentas:
+    """Las cuentas de EDGAR de una pasada y qué pasó con las que no llegaron.
+
+    El fallo y la ausencia se convertían los dos en `None`: con EDGAR dando 503,
+    Canadá salía «Universo completo: 44 empresas evaluadas», ordenadas solo por
+    momentum y volatilidad, y en el S&P 500 «Faltan 442… seguirá por donde iba»
+    volvía siempre a las mismas 60 (revisión del 24 dic)."""
+
+    def __init__(self, service: MarketDataService, budget: int):
+        self.service = service
+        self.pasada = Pasada(service, FALLOS_DE_EDGAR)
+        self.restante = budget
+        self.pendientes: list[str] = []
+        self.fallidas: list[str] = []
+        self.viejas: list[str] = []
+        self.sin_ellas: list[str] = []  # EDGAR contestó que no las tiene
+        self.sin_configurar = False
+
+    def de(self, symbol: str) -> tuple[bool, dict | None]:
+        """(si le tocó en esta pasada, sus cuentas).
+
+        Lo cacheado no cuesta y lo nuevo va con presupuesto, igual que en la lista
+        diaria: una primera pasada sobre 500 empresas son 500 descargas. Con EDGAR
+        caído no se descarga nada, así que no hay presupuesto que gastar."""
+        guardadas = self.service.cache.get("financials", {"symbol": symbol})
+        if guardadas is not None:
+            return True, guardadas
+        if not self.pasada.caida:
+            if self.restante <= 0:
+                self.pendientes.append(symbol)
+                return False, None
+            self.restante -= 1
+        try:
+            cuentas = self.pasada.get("financials", symbol=symbol)
+        except DataNotFoundError:
+            self.sin_ellas.append(symbol)
+            return True, None
+        except AllProvidersFailedError as exc:
+            self.fallidas.append(symbol)
+            self.sin_configurar = all(m == SIN_CLAVE for m in exc.reasons.values())
+            return True, None
+        if cuentas.get("estado") == Estado.VIEJO.value:
+            self.viejas.append(symbol)
+        return True, cuentas
+
+    @property
+    def completas(self) -> bool:
+        return not (self.pendientes or self.fallidas or self.viejas)
+
+    def nota(self, evaluadas: int) -> str:
+        """Qué cubre el ranking y qué se puede hacer con lo que falta."""
+        def empresas(n: int) -> str:
+            return f"{fmt_num(n, 0)} {plural(n, 'empresa', 'empresas')}"
+
+        partes = []
+        if self.fallidas:
+            n = len(self.fallidas)
+            causa = ("EDGAR no está configurado (falta EDGAR_USER_AGENT en el archivo .env)" if self.sin_configurar
+                     else "EDGAR, el registro de la SEC de donde salen las cuentas, no responde ahora")
+            partes.append(
+                f"{causa}: {empresas(n)} {plural(n, 'va', 'van')} sin valor, calidad ni crecimiento. Su nota sale "
+                "solo del precio y no es comparable con la de las demás."
+                + ("" if self.sin_configurar else " Vuelve a intentarlo dentro de un rato.")
+            )
+        if self.viejas:
+            n = len(self.viejas)
+            partes.append(f"{empresas(n)} {plural(n, 'va', 'van')} con las últimas cuentas guardadas, de hace más de un "
+                          "día: EDGAR no responde ahora.")
+        if self.pendientes:
+            n = len(self.pendientes)
+            partes.append(f"{plural(n, 'Falta', 'Faltan')} {empresas(n)} por descargar. Los estados financieros se "
+                          "traen de EDGAR (gratis) y se guardan 24 h: vuelve a lanzarlo y seguirá por donde iba "
+                          "hasta completar el mercado.")
+        if not partes:
+            partes.append(f"Universo completo: {empresas(evaluadas)} {plural(evaluadas, 'evaluada', 'evaluadas')}.")
+        if self.sin_ellas:
+            n = len(self.sin_ellas)
+            partes.append(f"{fmt_num(n, 0)} no {plural(n, 'la', 'las')} tiene EDGAR: "
+                          f"{plural(n, 'va', 'van')} sin valor, calidad ni crecimiento.")
+        return " ".join(partes)
+
+
 def _vol_anual_pct(precio: dict | None) -> float | None:
     """Volatilidad anualizada desde la diaria que ya trae la descarga masiva."""
     diaria = (precio or {}).get("daily_vol_pct")
@@ -211,19 +300,18 @@ def _splits(service: MarketDataService, symbol: str, del_ano: dict | None) -> li
 
 def _reunir(
     service: MarketDataService, market_data: dict, budget: int
-) -> tuple[list[dict], list[dict], list[str], dict]:
+) -> tuple[list[dict], list[dict], _Cuentas, dict]:
     """Todo lo que necesitan los seis factores, sin gastar una llamada de más.
 
-    Devuelve (empresas, sin_datos, pendientes, series_anuales). `series_anuales`
-    guarda los ratios ejercicio a ejercicio de cada empresa: es lo que alimenta
+    Devuelve (empresas, sin_datos, cuentas, series_anuales). `cuentas` sabe qué
+    quedó sin leer y por qué; `series_anuales` guarda los ratios ejercicio a ejercicio de cada empresa: es lo que alimenta
     el percentil histórico, y sale del mismo `financials` que ya se descargó
     para los factores.
     """
     empresas: list[dict] = []
     sin_datos: list[dict] = []
-    pendientes: list[str] = []
+    cuentas = _Cuentas(service, budget)
     series: dict[str, list[dict]] = {}
-    restante = budget
 
     for sector, companies in market_data["sectors"].items():
         symbols = [c["symbol"] for c in companies]
@@ -237,17 +325,9 @@ def _reunir(
             precio = precios.get(symbol) or {}
             ultimo = precio.get("last")
 
-            # EDGAR es gratis, pero una primera pasada sobre 500 empresas son
-            # 500 descargas: lo cacheado no cuesta y lo nuevo va con
-            # presupuesto, igual que en la lista diaria. Lo que no entra queda
-            # en `pendientes` y la siguiente petición sigue por donde iba.
-            financials = service.cache.get("financials", {"symbol": symbol})
-            if financials is None:
-                if restante <= 0:
-                    pendientes.append(symbol)
-                    continue
-                restante -= 1
-                financials = _fetch(service, "financials", symbol=symbol)
+            le_toca, financials = cuentas.de(symbol)
+            if not le_toca:
+                continue
 
             metrics: dict = {}
             crecimiento: dict = {}
@@ -295,7 +375,7 @@ def _reunir(
                 }
             )
 
-    return empresas, sin_datos, pendientes, series
+    return empresas, sin_datos, cuentas, series
 
 
 @router.get("/multifactor/meta")
@@ -331,7 +411,7 @@ def run_multifactor(
             status_code=404, detail=f"Mercado desconocido: {request.market}"
         ) from None
 
-    empresas, sin_datos, pendientes, series = _reunir(
+    empresas, sin_datos, cuentas, series = _reunir(
         service, market_data, request.budget
     )
     if not empresas:
@@ -377,15 +457,12 @@ def run_multifactor(
         "market_name": market_data["name"],
         "evaluadas": len(empresas),
         "sin_datos": sin_datos,
-        "pendientes": pendientes,
-        "completo": not pendientes,
-        "nota_cobertura": (
-            f"Faltan {len(pendientes)} empresas por descargar. Los estados "
-            "financieros se traen de EDGAR (gratis) y se cachean 24 h: vuelve a "
-            "lanzarlo y seguirá por donde iba hasta completar el mercado."
-            if pendientes
-            else f"Universo completo: {len(empresas)} empresas evaluadas."
-        ),
+        "pendientes": cuentas.pendientes,
+        # Sin cuentas por un fallo de EDGAR (no por no tenerlas), y con las de ayer.
+        "fallidas": cuentas.fallidas,
+        "cuentas_viejas": cuentas.viejas,
+        "completo": cuentas.completas,
+        "nota_cobertura": cuentas.nota(len(empresas)),
         "nota_coste": (
             "Este screener no gasta ni una llamada más que la lista diaria: "
             "momentum, precio y volatilidad salen de la descarga masiva por "

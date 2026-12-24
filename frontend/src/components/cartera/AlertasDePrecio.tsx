@@ -4,6 +4,7 @@ import type { PriceAlert, Vigilancia, VigilanciaCorreo, VigilanciaStops } from '
 import { ZONA_MERCADO, fmtFecha, fmtPrecio, plural } from '../../lib/formato'
 import { leerNumero } from '../../lib/entrada'
 import { useDato } from '../../lib/useDato'
+import { useHaceCuanto, useRefrescarAlVolver } from '../../lib/alVolver'
 import { BloqueDatos } from '../EstadoDato'
 
 // Como en las posiciones: «1.050» es mil cincuenta, no 1,05 (tercera pasada de
@@ -226,6 +227,12 @@ export function AlertasDePrecio() {
     }
   }
 
+  // Es un control de precios como el límite de pérdida, y como él se repite al volver
+  // y dice de cuándo es: tres horas abierta, seguía «KO baja de 45 · 60,00» con KO a
+  // 44 y sin fecha (revisión del 24 dic).
+  useRefrescarAlVolver([{ carga: alertas }])
+  const hace = useHaceCuanto(alertas.recibidaEn)
+
   const inputCls =
     'rounded-lg border border-slate-300 px-3 py-1.5 text-sm focus:border-sky-500 focus:outline-none'
 
@@ -270,6 +277,7 @@ export function AlertasDePrecio() {
           <div className="space-y-3">
             <AvisoDeVigilancia v={vigilancia} />
 
+            {hace && alerts.length > 0 && <p className="text-xs text-slate-600">Precios comprobados {hace}.</p>}
             {alerts.length === 0 ? (
               <p className="text-sm text-slate-400">Sin alertas configuradas.</p>
             ) : (

@@ -100,6 +100,12 @@ def con_guion(symbol: str) -> str:
     return _CLASE_CON_PUNTO.sub(r"\1-\2", symbol.strip().upper())
 
 
+def misma_empresa(a: str | None, b: str | None) -> bool:
+    """«BRK-B» de tu cartera y «BRK.B» del calendario. Nunca quita el sufijo de una
+    bolsa: T.TO no es T."""
+    return bool(a and b) and con_guion(a) == con_guion(b)
+
+
 def con_punto(symbol: str) -> str:
     """El ticker como lo escriben Finnhub y Twelve Data: «BRK-B» → «BRK.B»."""
     return _CLASE_CON_GUION.sub(r"\1.\2", symbol.strip().upper())

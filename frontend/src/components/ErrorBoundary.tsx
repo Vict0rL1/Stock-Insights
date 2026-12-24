@@ -1,8 +1,12 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
+import { RUTAS } from '../lib/rutas'
 import { MarcoTabla } from './MarcoTabla'
 
 interface Props {
   children: ReactNode
+  /** Al cambiar (la dirección), se vuelve a intentar pintar. No como `key`: remontaría
+   *  la página en cada cambio, también sin ningún error. */
+  reiniciarCon?: string
 }
 
 interface State {
@@ -17,6 +21,10 @@ interface State {
  * respuesta cacheada por la versión anterior rompía el render y la app
  * desaparecía. La causa está corregida en el backend, pero una pantalla en
  * blanco es una forma de fallar tan mala que conviene que sea imposible.
+ *
+ * Va dentro de `Layout`, alrededor de la página, y otra vez en `App` como última
+ * red: con solo la de fuera, un bloque roto de Inicio se llevaba el menú y «Atrás»
+ * cambiaba la dirección con el mismo error a la vista (revisión del 24 dic).
  */
 export class ErrorBoundary extends Component<Props, State> {
   state: State = { error: null }
@@ -27,6 +35,10 @@ export class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, info: ErrorInfo) {
     console.error('Error al pintar la vista:', error, info.componentStack)
+  }
+
+  componentDidUpdate(antes: Props) {
+    if (this.state.error !== null && antes.reiniciarCon !== this.props.reiniciarCon) this.setState({ error: null })
   }
 
   render() {
@@ -40,8 +52,11 @@ export class ErrorBoundary extends Component<Props, State> {
           </h1>
           <p className="mt-1 text-sm text-amber-800">
             Tus datos no se han tocado. Recargar suele bastar; si el problema
-            persiste, pulsa «Actualizar» en la vista Hoy para recalcular la lista
-            desde cero.
+            persiste, abre {/* Un enlace normal, no `Link`: tras un error, mejor cargar de cero. */}
+            <a href={RUTAS.explorar} className="font-medium underline">
+              Explorar
+            </a>{' '}
+            y pulsa «Actualizar» para recalcular la lista desde cero.
           </p>
           {/* En el marco de las tablas: con scroll horizontal y sin foco, con
               teclado no se leía el final de un mensaje largo (revisión 3). */}

@@ -1,6 +1,7 @@
 """Screener multifactor: seis exposiciones, normalizadas por sector.
 
-El modelo que ya usa la lista diaria puntúa cuatro familias con pesos fijos.
+El modelo que ya usa la lista diaria puntúa tres familias (valor, calidad y
+momentum) con pesos fijos.
 Esto es otra cosa: **seis exposiciones estándar, con los pesos en tus manos**, y
 —lo que de verdad falta en casi todos los screeners— el percentil de cada
 métrica **frente a la propia historia de la empresa**, no solo frente a sus
@@ -32,7 +33,7 @@ mismos nombres. Por eso el resultado incluye la **matriz de correlación entre
 las familias**: poner los seis pesos al máximo no diversifica, concentra.
 
 **Este screener no está validado contra histórico.** El backtest de reglas de la
-app valida el compuesto de cuatro familias de la lista diaria, no este. Ordenar
+app mide la lista del día (valor, calidad y momentum), no este. Ordenar
 por seis factores con pesos elegidos a mano es exactamente la clase de cosa que
 produce resultados bonitos por azar, así que lo que sale de aquí es una
 herramienta de exploración, no una señal probada. Ver `experiments.py`.
@@ -651,10 +652,12 @@ def rankear(
         "aviso_roic": aviso_roic(),
         "advertencia": (
             "Este screener NO está validado contra histórico. El backtest de "
-            "reglas de la app valida el compuesto de cuatro familias de la lista "
-            "diaria, no este. Ordenar por seis factores con pesos elegidos a mano "
-            "es justo la clase de cosa que produce resultados bonitos por azar: "
-            "úsalo para explorar, no como señal probada."
+            # Ni «valida» (puede estar sin calibrar o refutada) ni «cuatro
+            # familias»: la lista no puntúa el sentimiento.
+            "reglas de la app mide la lista del día (valor, calidad y momentum), no "
+            "este. Ordenar por seis factores con pesos elegidos a mano es justo la "
+            "clase de cosa que produce resultados bonitos por azar: úsalo para "
+            "explorar, no como señal probada."
         ),
     }
 

@@ -232,6 +232,17 @@ export interface YieldCurve {
   spread_10y_2y: number | null
   spread_series: { ts: string; value: number | null }[]
   note: string
+  /** Por qué no hay ninguna cifra (FRED caído, sin clave): un 200 con `error`. */
+  error?: string | null
+  /** Qué plazos no se leyeron, o que es la última copia guardada. */
+  aviso?: string | null
+}
+
+/** `/api/market/macro`; `error` y `aviso`, como en la curva. */
+export interface Macro {
+  indicators: MacroIndicator[]
+  error?: string | null
+  aviso?: string | null
 }
 
 export interface MacroIndicator {
@@ -282,23 +293,27 @@ export interface EtfData extends Sourced {
   currency: string | null
   top_holdings: EtfHolding[]
   sector_weights: Record<string, number>
+  /** Por qué no hay composición («Yahoo no publica la composición de este fondo»). */
+  composicion_error?: string | null
   coverage_note?: string
 }
 
 export interface EtfOverlap {
   a: string
   b: string
-  /** `null` = no se pudo leer la composición. NO es 0 %: es desconocido. */
+  /** `null` = no hay composición de alguno de los dos. NO es 0 %: es desconocido. */
   overlap_weight: number | null
   desconocido?: boolean
   motivo?: string | null
   shared_count: number | null
   common_holdings: {
     symbol: string
-    weight_a: number
-    weight_b: number
-    min_weight: number
+    weight_a: number | null
+    weight_b: number | null
+    min_weight: number | null
   }[]
+  /** Compartidas sin peso publicado: cuentan como compartidas y no suman. */
+  pesos_desconocidos?: string[]
   note: string
 }
 
@@ -993,7 +1008,9 @@ export interface TodayResponse {
   complete: boolean
   fetched_now: number
   data_meta: UniversesMeta | Record<string, never>
-  unavailable: { symbol: string; reason: string }[]
+  /** Las que no se pudieron puntuar. Sin `name` en una lista guardada de antes: quien
+   *  busca por nombre no puede decir que no esté. */
+  unavailable: { symbol: string; name?: string | null; reason: string }[]
   calibrated: boolean
   momentum_source: string | null
   note: string
@@ -1167,6 +1184,10 @@ export interface EarningsEvent {
 export interface CalendarioMercado {
   events: EarningsEvent[] | null
   total?: number | null
+  /** Los de tu cartera, buscados en todo el calendario; con el símbolo como lo tienes. */
+  tuyos?: { symbol: string; date: string | null }[] | null
+  /** Las tuyas de otra bolsa (SHOP.TO) sin evento: no se sabe si presentan. */
+  sin_cubrir?: string[] | null
   error?: string | null
   source?: string
   as_of?: string
@@ -1562,6 +1583,10 @@ export interface MultifactorResult {
   evaluadas: number
   sin_datos: { symbol: string; motivo: string }[]
   pendientes: string[]
+  /** Sin cuentas por un fallo de EDGAR (no por no tenerlas). */
+  fallidas?: string[]
+  /** Con las últimas cuentas guardadas, ya caducadas: EDGAR no responde. */
+  cuentas_viejas?: string[]
   completo: boolean
   nota_cobertura: string
   nota_coste: string

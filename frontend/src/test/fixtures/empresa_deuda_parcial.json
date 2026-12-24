@@ -8,7 +8,7 @@
      "latest_revenue": 1100.0,
      "market_cap": null,
      "name": "PARC Corp",
-     "note": "El desglose por segmento y la concentración de clientes no salen de companyfacts de EDGAR: para eso hay que leer el 10-K (enlace en la pestaña Filings).",
+     "note": "El desglose por segmento y la concentración de clientes no salen de companyfacts de EDGAR: para eso hay que leer el 10-K (enlace en Novedades › Filings).",
      "revenue_by_year": [
       {
        "revenue": 1000.0,

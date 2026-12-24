@@ -50,7 +50,7 @@ describe('ExplorarPage', () => {
     pintar('/explorar')
     expect(screen.getByRole('heading', { level: 1, name: 'Explorar acciones y ETFs' })).toBeInTheDocument()
     // La lista de Hoy, como subtítulo: un solo h1 por pantalla.
-    expect(screen.getByRole('heading', { level: 2, name: 'Hoy' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: 'Ideas de la app' })).toBeInTheDocument()
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
   })
 
