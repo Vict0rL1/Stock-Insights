@@ -29,6 +29,7 @@ from datetime import date
 import numpy as np
 from app.etiquetas import nombre_de_sector
 from app.formato import fmt_fecha, fmt_num, fmt_pct, plural
+from app.simbolos import con_guion
 
 # Ventanas de crisis, pico a valle del S&P 500. Fechas fijas y públicas: no se
 # eligen para que el resultado quede bonito, y por eso van escritas aquí y no
@@ -283,6 +284,10 @@ def look_through_etf(posiciones: list[dict], holdings: dict[str, list[dict]]) ->
     lo que no salga puede existir igualmente.
     """
     directa = {p["symbol"]: p["peso_pct"] for p in posiciones}
+    # «BRK.B» en tu cartera y «BRK-B» en la composición que da Yahoo son la misma
+    # empresa: comparados tal cual, Berkshire (entre los diez mayores del S&P 500)
+    # salía dos veces y nunca como duplicada.
+    como_lo_tienes = {con_guion(s): s for s in directa}
     indirecta: dict[str, dict] = {}
     cobertura: dict[str, float] = {}
     etfs_vistos, etfs_sin_datos = [], []
@@ -300,6 +305,7 @@ def look_through_etf(posiciones: list[dict], holdings: dict[str, list[dict]]) ->
             sub = (h.get("symbol") or "").upper()
             if not peso or not sub:
                 continue
+            sub = como_lo_tienes.get(con_guion(sub), sub)
             cubierto += peso
             entrada = indirecta.setdefault(sub, {"pct": 0.0, "via": []})
             entrada["pct"] += p["peso_pct"] * peso

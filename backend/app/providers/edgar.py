@@ -20,6 +20,7 @@ from app.providers.base import (
     ProviderError,
     iso_utc,
 )
+from app.simbolos import con_guion
 
 TICKER_MAP_URL = "https://www.sec.gov/files/company_tickers.json"
 FACTS_URL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
@@ -483,7 +484,8 @@ class EdgarProvider(DataProvider):
                 row["ticker"].upper(): int(row["cik_str"]) for row in data.values()
             }
             _cik_cache["fetched_at"] = now
-        cik = _cik_cache["map"].get(symbol.upper())
+        # La SEC escribe las clases con guion («BRK-B»); la app y Finnhub, con punto.
+        cik = _cik_cache["map"].get(symbol.upper()) or _cik_cache["map"].get(con_guion(symbol))
         if cik is None:
             raise DataNotFoundError(
                 f"edgar: {symbol} no está registrado en la SEC (¿empresa no-EE. UU. o ETF?)"

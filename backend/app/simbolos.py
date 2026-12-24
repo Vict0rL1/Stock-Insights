@@ -81,3 +81,25 @@ def validar_simbolo(symbol: str) -> str:
     if not isinstance(symbol, str) or not SIMBOLO_RE.match(symbol.strip()):
         raise HTTPException(status_code=422, detail=mensaje_invalido(symbol))
     return symbol.strip().upper()
+
+
+# Las clases de acción se escriben de dos formas: «BRK.B» (Finnhub, Twelve Data y
+# las listas de esta app) y «BRK-B» (Yahoo y la SEC). Solo A y B: tras un punto,
+# otra letra suelta es una bolsa de Yahoo («SHEL.L» es Londres, «SAP.F» Fráncfort).
+_CLASE_CON_PUNTO = re.compile(r"^([A-Z]{1,5})\.([AB])$")
+_CLASE_CON_GUION = re.compile(r"^([A-Z]{1,5})-([AB])$")
+
+
+def con_guion(symbol: str) -> str:
+    """El ticker como lo escriben Yahoo y la SEC: «BRK.B» → «BRK-B».
+
+    Sin esto, Berkshire y Brown-Forman (las dos del S&P 500 con clase en el
+    nombre) no tenían precio, ni momentum, ni cuentas: Yahoo y EDGAR contestaban
+    que no existen (comprobado con Yahoo real, 24 dic). Sirve también para
+    comparar: «BRK.B» de tu cartera y «BRK-B» de un ETF son la misma empresa."""
+    return _CLASE_CON_PUNTO.sub(r"\1-\2", symbol.strip().upper())
+
+
+def con_punto(symbol: str) -> str:
+    """El ticker como lo escriben Finnhub y Twelve Data: «BRK-B» → «BRK.B»."""
+    return _CLASE_CON_GUION.sub(r"\1.\2", symbol.strip().upper())
