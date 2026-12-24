@@ -25,7 +25,7 @@ búsqueda. Se aprovecha.
 
 from __future__ import annotations
 
-from app.analysis.valuation import dcf, redondear
+from app.analysis.valuation import dcf
 from app.formato import fmt_num, fmt_pct
 
 # Rango de búsqueda del crecimiento implícito. Se acota por arriba: si hace

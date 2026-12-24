@@ -50,7 +50,7 @@ from app.analysis.fundamentals import (
 from app.analysis.reverse_dcf import curva_de_crecimiento_implicito
 from app.analysis.signal import FAVORABLE_MIN, UNFAVORABLE_MAX
 from app.analysis.valuation import PERFIL_DE_OTRA_FECHA, SIN_PERFIL, base_de_acciones
-from app.db.models import Instrument, Position, Thesis, ThesisTrigger
+from app.db.models import Instrument, Thesis, ThesisTrigger
 from app.etiquetas import etiqueta
 from app.formato import fmt_pct, plural
 from app.providers.base import DataNotFoundError

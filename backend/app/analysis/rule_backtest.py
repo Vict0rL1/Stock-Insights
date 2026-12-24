@@ -131,8 +131,8 @@ _QUE_CAMBIO = {
 # motivo; lo que invalida es no llevar `version_metodo`.
 VOLATILIDAD_DEL_MOTOR_DESDE = datetime(2026, 11, 6, 20, 30, 47, tzinfo=timezone.utc)
 
-# Cómo volver a ejecutarlo, para decirlo donde se dice «sin calibrar» (README,
-# «¿Y funcionan? El backtest de reglas»).
+# Cómo volver a ejecutarlo, para decirlo donde se dice «sin calibrar»
+# (docs/MOTOR.md, «¿Y funcionan? El backtest de reglas»).
 COMO_EJECUTAR = {
     "accion": "cd backend && .venv/bin/python scripts/run_rule_backtest.py",
     "cripto": "cd backend && .venv/bin/python scripts/run_rule_backtest.py --cripto",

@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import re
 import statistics
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 
 from app import datos, desdoblamientos
 from app import punto_en_el_tiempo as pit
@@ -695,10 +695,6 @@ def _definiciones(metricas: set[str]) -> str:
         + (f" ({', '.join(tolerancias)})" if tolerancias else "")
         + "; un rango se mide desde su centro."
     )
-
-
-def ahora_utc() -> datetime:
-    return datetime.now(timezone.utc)
 
 
 def ventana(fecha: str, dias: int) -> tuple[str, str]:

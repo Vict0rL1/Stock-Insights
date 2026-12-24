@@ -8,7 +8,6 @@ solo vive en el docstring dura hasta el siguiente que añada un campo.
 
 from __future__ import annotations
 
-import math
 
 import pytest
 

@@ -1,7 +1,7 @@
 """Regenera los universos de mercado a partir de fuentes públicas.
 
-Por qué un script y no una lista escrita a mano: son ~550 empresas con su
-sector. Escribirlas de memoria garantizaría erratas silenciosas (un ticker
+Por qué un script y no una lista escrita a mano: son más de 800 empresas con su
+sector (la de cripto, veinte, sí está elegida a mano). Escribirlas de memoria garantizaría erratas silenciosas (un ticker
 mal, una empresa que ya salió del índice, un sector equivocado que además
 distorsiona los z-scores). Aquí la lista sale de fuentes citables y se puede
 volver a generar cuando envejezca.
@@ -11,7 +11,8 @@ volver a generar cuando envejezca.
 Fuentes:
 - S&P 500: datasets/s-and-p-500-companies (Open Data Commons PDDL), que a su
   vez sigue la lista de Wikipedia. Trae símbolo, nombre y sector GICS.
-- Canadá: JerBouma/FinanceDatabase (MIT), filtrado a empresas canadienses
+- NASDAQ: JerBouma/FinanceDatabase (MIT), sin fondos, preferentes ni derechos.
+- Canadá: la misma, filtrada a empresas canadienses
   cotizadas en NYSE/NASDAQ. Se usan sus tickers estadounidenses a propósito:
   esas empresas presentan ante la SEC (formulario 40-F), así que EDGAR las
   cubre igual que a las estadounidenses y no hay que bajar a fuentes peores.

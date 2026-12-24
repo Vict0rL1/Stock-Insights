@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
-from app.config import PROVIDER_RATE_LIMITS, settings
+from app.config import settings
 from app.deps import get_llm, get_service
 from app.schemas.market import LlmStatus, ProviderUsage
 

@@ -1822,7 +1822,9 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
                 </button>
               )}
               {data.scored} {plural(data.scored, 'empresa puntuada', 'empresas puntuadas')} de {data.requested}
-              {data.data_meta && 'retrieved_at' in data.data_meta
+              {/* Solo si es la fecha de ESTE universo: la lista de cripto está elegida a mano y
+                  salía con la de la descarga del S&P 500 (revisión del 24 dic). */}
+              {data.data_meta && 'markets' in data.data_meta && data.data_meta.markets[data.market_key]
                 ? ` · universo actualizado el ${fmtFecha(String(data.data_meta.retrieved_at))}`
                 : ''}
             </span>

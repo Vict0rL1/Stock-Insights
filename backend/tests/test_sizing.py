@@ -11,7 +11,6 @@ from app.analysis.sizing import (
     MAX_POR_SECTOR_PCT,
     agrupar_por_correlacion,
     con_caida_esperada,
-    correlacion,
     dimensionar,
     peor_ventana,
     volatilidad_cartera,

@@ -28,7 +28,7 @@ import json
 import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from app.formato import ZONA_MERCADO, fmt_fecha, fmt_num, fmt_precio, plural
+from app.formato import ZONA_MERCADO, fmt_fecha, fmt_precio, plural
 
 OPERADORES = {
     "lt": ("por debajo de", lambda precio, umbral: precio < umbral),
@@ -457,7 +457,7 @@ def estado_del_correo(marca: dict) -> dict | None:
         return {
             "configurado": False, "falta": correo.get("falta") or [], "ultimo": None, "ok": False,
             "nota": (f"Los avisos no salen por correo: {correo.get('motivo') or 'correo sin configurar'} "
-                     "en .env (está en el README). Mientras, solo llegan al escritorio de esta máquina, y "
+                     "en .env (está en docs/AVISOS.md). Mientras, solo llegan al escritorio de esta máquina, y "
                      "solo si tienes la sesión abierta."),
         }
     if ultimo is None:

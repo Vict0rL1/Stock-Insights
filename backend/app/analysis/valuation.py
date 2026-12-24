@@ -9,8 +9,8 @@ Es el ÚNICO DCF de la app (ítem 3.3). Había tres, cada uno con sus supuestos:
 el módulo Valoración, la pestaña Valoración de la ficha (supuestos escritos en
 el frontend) y el «precargado» del informe completo. Ahora los tres leen de aquí
 (`cimientos`, `escenarios_por_defecto`, `escenarios_con_rango`, `rango_global`)
-y por eso dan los mismos rangos. La comparación de supuestos está en el README,
-«Un solo DCF». `scenario_set` y `sensitivity_grid` solo los usa ya el alias
+y por eso dan los mismos rangos. La comparación de supuestos está en
+docs/VALORACION.md, «Un solo DCF». `scenario_set` y `sensitivity_grid` solo los usa ya el alias
 obsoleto `POST /api/stocks/{s}/valuation/dcf`, que se retira en la versión
 siguiente.
 """

@@ -9,7 +9,7 @@ from datetime import timedelta
 import pytest
 
 from app.analysis import cambios, confianza
-from app.db.models import DecisionSnapshot, Instrument, Position, Thesis, ThesisTrigger
+from app.db.models import DecisionSnapshot, Instrument, Position
 from app.routers.empresa import analizar_y_congelar
 from tests.fakes_empresa import AHORA, ServicioFalso, financieros_base
 

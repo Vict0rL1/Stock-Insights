@@ -39,7 +39,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.analysis.filing_text import (
-    LIMITE_CARACTERES,
     anexo_de_resultados,
     cabe_en_presupuesto,
     es_de_resultados,

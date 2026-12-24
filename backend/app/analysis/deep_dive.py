@@ -564,9 +564,7 @@ def catalysts_note(sin_comprobar: list[str] | None = None) -> str:
     )
 
 
-def catalysts_section(
-    earnings: list[dict] | None, filings: list[dict] | None, events: list[dict]
-) -> list[dict]:
+def catalysts_section(earnings: list[dict] | None, filings: list[dict] | None) -> list[dict]:
     """Fechas a vigilar sacadas de datos, no de opinión: los resultados previstos
     (`earnings`, ya acotados a `VENTANA_RESULTADOS_DIAS`) y los últimos filings.
     None es una fuente que no respondió (`catalysts_sin_comprobar` la nombra)."""
@@ -578,7 +576,7 @@ def catalysts_section(
                 "when": event.get("date"),
                 "detail": (
                     # El BPA con los decimales de un precio: 0,0042 salía «0,00» (revisión 5).
-                    f"Publicación de resultados"
+                    "Publicación de resultados"
                     + (f" · BPA estimado {fmt_precio(event['eps_estimate'])}" if event.get("eps_estimate") is not None else "")
                 ),
                 "source": "calendario",
@@ -592,17 +590,6 @@ def catalysts_section(
                 "detail": "Documento presentado ante la SEC",
                 "source": "edgar",
                 "url": filing.get("url"),
-            }
-        )
-    for event in events[:5]:
-        if event.get("category") == "irrelevante_para_la_tesis":
-            continue
-        catalysts.append(
-            {
-                "type": event.get("category", "").replace("_", " "),
-                "when": None,
-                "detail": event.get("headline"),
-                "source": "noticias (clasificado por IA)",
             }
         )
     return catalysts
@@ -858,7 +845,6 @@ def assemble(
     signal: dict | None,
     earnings: list[dict] | None,
     filings: list[dict] | None,
-    events: list[dict],
     dcf: dict | None,
 ) -> dict:
     """Informe completo. Función pura: nada aquí toca la red. `earnings` o
@@ -891,7 +877,7 @@ def assemble(
         "risk_metrics": risk,
         "risks": risks,
         "riesgos_sin_comprobar": riesgos_sin_comprobar,
-        "catalysts": catalysts_section(earnings, filings, events),
+        "catalysts": catalysts_section(earnings, filings),
         "catalysts_note": catalysts_note(catalizadores_sin),
         "catalysts_sin_comprobar": catalizadores_sin,
         "verdict": build_verdict(signal, valuation, growth, debt, margins,

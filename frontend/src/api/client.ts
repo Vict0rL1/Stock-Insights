@@ -13,7 +13,6 @@ import type {
   SaldosEfectivo,
   CalendarioMercado,
   EtfComparison,
-  EtfData,
   EtfRecommendation,
   FilterSpec,
   Interpretation,
@@ -314,7 +313,6 @@ export const api = {
   interpretNews: (body: { headline: string; summary: string | null; symbol: string | null }) =>
     postJson<Interpretation>('/api/news/interpret', body),
   // Fase 4
-  etf: (symbol: string) => fetchJson<EtfData>(`/api/etfs/${encodeURIComponent(symbol)}`),
   recomendarEtfs: (symbols: string[]) =>
     fetchJson<EtfRecommendation>(
       `/api/etfs/recomendar?symbols=${encodeURIComponent(symbols.join(','))}`,
@@ -325,8 +323,6 @@ export const api = {
     ),
   screenerPresets: () =>
     fetchJson<{ builtin: ScreenerPreset[]; saved: ScreenerPreset[] }>('/api/screener/presets'),
-  savePreset: (body: { name: string; logic_md: string | null; filters: Record<string, FilterSpec> }) =>
-    postJson<{ id: number; name: string }>('/api/screener/presets', body),
   runScreen: (body: { symbols: string[]; filters: Record<string, FilterSpec> }) =>
     postJson<ScreenResult>('/api/screener/run', body),
   multifactorMeta: () =>

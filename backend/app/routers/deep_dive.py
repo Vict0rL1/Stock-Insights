@@ -231,7 +231,6 @@ def deep_dive(
         signal=signal,
         earnings=earnings,
         filings=None if filings_caidos else filings_payload.get("filings", []),
-        events=[],
         dcf=_dcf_defaults(para_el_dcf, quote, financials.get("source", "edgar"), financials.get("moneda"),
                           base["motivo"]),
     )

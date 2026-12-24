@@ -61,7 +61,7 @@ describe('la tarjeta de la vigilancia', () => {
 
   it('sin correo configurado, lo dice', async () => {
     const nota =
-      'Los avisos no salen por correo: correo sin configurar: falta CORREO_PARA en .env (está en el README). ' +
+      'Los avisos no salen por correo: correo sin configurar: falta CORREO_PARA en .env (está en docs/AVISOS.md). ' +
       'Mientras, solo llegan al escritorio de esta máquina.'
     servir({ ...ACTIVA, correo: { configurado: false, falta: ['CORREO_PARA'], ok: false, nota, ultimo: null } })
     render(<AlertasDePrecio />)

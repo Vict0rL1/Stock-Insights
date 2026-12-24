@@ -90,6 +90,13 @@ class Instrument(Base):
     last_refreshed: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+# --- Del diseño inicial, sin uso -------------------------------------------------
+# De `PriceBar` a `EtfHolding`, y `Evaluation` más abajo: nada las lee, y salvo
+# `Evaluation` (`POST /api/theses/{id}/evaluate`) nada las escribe. Los precios, los
+# filings, las noticias y la composición de los ETF viven en `api_cache`. No se borran
+# porque las migraciones no son destructivas.
+
+
 class PriceBar(Base):
     __tablename__ = "price_bars"
     __table_args__ = (

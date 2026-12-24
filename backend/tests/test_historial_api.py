@@ -8,7 +8,6 @@ nada — justo el periodo que uno quiere revisar.
 
 from __future__ import annotations
 
-import math
 from datetime import date, datetime, timedelta, timezone
 
 import pytest

@@ -435,7 +435,6 @@ def dimensionar(
         for c in candidatas
         if (v := datos.porcentaje(c.get("vol_anual_pct"))) is not None
     }
-    sin_volatilidad = sorted(set(pesos) - set(vols))
     recortes: list[str] = []
     # Cada recorte con las ideas a que afecta, en el mismo orden que `recortes`:
     # la tarjeta de cada idea lo deducía del texto, buscando su símbolo en la

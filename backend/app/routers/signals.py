@@ -69,7 +69,7 @@ from app.cache.cache import MarketDataService
 from app.cuentas_edgar import CuentasDeEdgar
 from app.db.engine import get_session
 from app.datos import Estado
-from app.db.models import Instrument, LlmOutput, Position, WatchlistItem
+from app.db.models import Instrument, LlmOutput, WatchlistItem
 from app.deps import get_llm, get_service
 from app.formato import fmt_dinero, fmt_fecha, fmt_num, fmt_pct, plural
 from app.registro import log

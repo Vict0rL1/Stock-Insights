@@ -31,8 +31,6 @@ from app.analysis.factors import (
 # Familias validables con datos históricos disponibles. Sentimiento fuera.
 BACKTESTABLE_WEIGHTS = {"value": 1 / 3, "quality": 1 / 3, "momentum": 1 / 3}
 
-TRADING_DAYS_YEAR = 252
-
 # Con qué método se midió una tabla de calibración guardada. Se sube cuando cambia
 # cómo se mide; una guardada con otra versión no publica probabilidades.
 #   1  (implícita: las guardadas sin `version_metodo`) comparaba un precio dividido

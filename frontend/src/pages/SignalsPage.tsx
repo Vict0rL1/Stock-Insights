@@ -739,8 +739,8 @@ function ContenidoEstadoReglas({ estado }: { estado: EstadoReglas }) {
       <div className="mt-3 text-xs leading-relaxed text-slate-600">
         <p>
           <strong>{estado.vigente === null ? 'Cómo ejecutarlo' : 'Cómo volver a ejecutarlo'}:</strong>{' '}
-          desde la línea de comandos, sobre un universo amplio (README, «¿Y funcionan? El backtest de
-          reglas»):
+          desde la línea de comandos, sobre un universo amplio (docs/MOTOR.md, «¿Y funcionan? El backtest
+          de reglas»):
         </p>
         <pre className="mt-1 whitespace-pre-wrap break-all rounded bg-slate-900 px-3 py-2 text-[11px] text-slate-100">
           <code>{estado.como_ejecutar}</code>

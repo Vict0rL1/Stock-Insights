@@ -61,12 +61,6 @@ def _sin_lectura(equity: float | None, invested: float | None) -> dict[str, str]
     return motivos
 
 
-def _sub(a: float | None, b: float | None) -> float | None:
-    if a is None or b is None:
-        return None
-    return a - b
-
-
 # Sus nombres salen de etiquetas.py: aquí decían «deuda a largo plazo» y la misma
 # pantalla enseñaba «deuda a largo» (revisión de la Fase 1).
 PATAS_DE_DEUDA = ("long_term_debt", "short_term_debt")

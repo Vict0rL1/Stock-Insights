@@ -259,7 +259,7 @@ def get_health(symbol: SimboloRuta, service: MarketDataService = Depends(get_ser
 # llame, y se retiran en la siguiente. La aritmética es la de
 # `app/analysis/valuation.py`; aquí solo queda el tope legado del crecimiento
 # sugerido y la negativa a calcular sin deuda neta. La comparación de supuestos de
-# las dos implementaciones está en el README, «Un solo DCF».
+# las dos implementaciones está en docs/VALORACION.md, «Un solo DCF».
 SUCESOR_DCF = "/api/valuation/{symbol}"
 
 

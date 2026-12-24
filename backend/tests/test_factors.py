@@ -7,7 +7,6 @@ from app.analysis.factors import (
     build_raw_factors,
     composite_score,
     family_scores,
-    score_to_percentile,
     winsorize,
     zscores,
 )
@@ -151,6 +150,3 @@ def test_pesos_por_defecto_suman_uno():
     assert sum(DEFAULT_WEIGHTS.values()) == pytest.approx(1.0)
 
 
-def test_percentil_de_z_cero_es_la_mitad():
-    assert score_to_percentile(0.0) == pytest.approx(0.5)
-    assert score_to_percentile(1.645) == pytest.approx(0.95, abs=1e-3)

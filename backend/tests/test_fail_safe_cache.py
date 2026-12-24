@@ -24,7 +24,7 @@ import pytest
 
 from app.cache.cache import CacheStore, MarketDataService
 from app.datos import Estado
-from app.providers.base import DataNotFoundError, ProviderError
+from app.providers.base import DataNotFoundError
 from app.providers.router import AllProvidersFailedError
 from app.validacion import PayloadInvalido, validar
 

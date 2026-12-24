@@ -12,7 +12,7 @@
  *   que NO comprar», plegados.
  * - H11: textos que mandaban a una pestaña y a un menú que ya no existen.
  */
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import hoyCompleto from '../test/fixtures/hoy_completo.json'
@@ -198,6 +198,21 @@ describe('buscar una empresa del mercado que no se puntuó', () => {
     // Y lo que no aparece en ningún sitio sigue sin estar.
     buscar('zzzz')
     expect(screen.getByText(/no está en EE\. UU\./)).toBeInTheDocument()
+  })
+})
+
+describe('la fecha del universo', () => {
+  it('sale en el mercado que la tiene y no en cripto, cuya lista se elige a mano (24 dic)', async () => {
+    const conFecha = (market_key: string) => (hoy: Hoy) => {
+      const markets = { us_sp500: { source: 'https://ejemplo.test/sp500.csv', companies: 502 } }
+      Object.assign(hoy, { market_key, data_meta: { retrieved_at: '2026-08-06', markets } })
+    }
+    servir(conFecha('us_sp500'))
+    expect(await screen.findByText(/universo actualizado el 6 ago 2026/, {}, { timeout: 3000 })).toBeInTheDocument()
+    cleanup()
+    servir(conFecha('cripto'))
+    await screen.findAllByText(/puntuadas? de/, {}, { timeout: 3000 })
+    await waitFor(() => expect(screen.queryByText(/universo actualizado el/)).toBeNull())
   })
 })
 

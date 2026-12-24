@@ -14,7 +14,6 @@ Convenciones que el resto del motor asume:
 from __future__ import annotations
 
 import math
-from statistics import NormalDist
 
 from app.analysis.markets import MIN_SECTOR_SIZE
 
@@ -214,13 +213,3 @@ def puntuar_sector(
             for s in raw_por_simbolo
         },
     }
-
-
-def score_to_percentile(score: float) -> float:
-    """Percentil normal del z-score compuesto — solo para ordenar y mostrar.
-
-    **No es una probabilidad de subida.** Es dónde cae la empresa en la
-    distribución de puntuaciones, asumiendo normalidad. La probabilidad real
-    solo sale del backtest (ver signal.py).
-    """
-    return NormalDist().cdf(score)

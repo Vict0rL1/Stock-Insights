@@ -162,8 +162,8 @@ def test_una_probabilidad_del_modelo_de_factores_no_valida_las_reglas():
     """Antes bastaba una probabilidad calibrada del modelo de factores para que
     Hoy dijera «Reglas validadas contra el histórico del backtest» sin que
     existiera ningún backtest de reglas. Son dos preguntas distintas: el modelo
-    puede ordenar bien y las reglas perder igualmente (README, «La advertencia
-    que no se quita»)."""
+    puede ordenar bien y las reglas perder igualmente (docs/MOTOR.md, «La
+    advertencia que no se quita»)."""
     assert decide(señal(0.8, probability=0.61), precio())["confidence"] == "sin_calibrar"
     no_fiable = {"fiable": False, "esperanza_pct": 2.0, "ventaja_pct": 1.0}
     assert decide(señal(0.8, probability=0.61), precio(), reglas=no_fiable)["confidence"] == "sin_calibrar"

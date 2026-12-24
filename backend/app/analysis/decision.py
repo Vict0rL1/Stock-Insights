@@ -163,15 +163,6 @@ def stop_en_rejilla(stop, coste=None) -> float | None:
     return s if coste is not None and s < coste <= arriba else arriba
 
 
-def stop_de_su_clase(coste, clase: str = "accion") -> float | None:
-    """El stop desde `coste` con el punto medio de su clase, en la rejilla: el
-    que recibe un lote cuando no hay histórico con que medir su volatilidad."""
-    coste = datos.precio(coste)
-    if coste is None:
-        return None
-    return datos.redondear_precio(coste * (1 - _stop_pct(None, clase) / 100))
-
-
 def _es_el_de_su_clase(stop: float, coste, clase: str) -> bool:
     """¿Es `stop` exactamente el punto medio de su clase desde `coste`, con
     alguno de los redondeos con que se ha guardado al abrir? `round(…, 4)` hasta

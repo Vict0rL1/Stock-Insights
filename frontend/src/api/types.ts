@@ -1111,7 +1111,7 @@ export interface EstadoReglas {
     ventaja_pct: number | null
   } | null
   version_metodo: number
-  /** La orden que lo vuelve a ejecutar (README, «El backtest de reglas»). */
+  /** La orden que lo vuelve a ejecutar (docs/MOTOR.md, «El backtest de reglas»). */
   como_ejecutar: string
 }
 
