@@ -101,7 +101,7 @@ function per(a: AnalisisEmpresa): CifraClave {
   const pe = a.valoracion.pe
   const precio = a.mercado.precio
   const base = { clave: 'per' as const, titulo: 'PER (precio / beneficio)', termino: 'per' as const }
-  const fuente = `precio de ${precio.fuente ?? 'la cotización'} y BPA de EDGAR (ejercicio ${a.fundamentales.ejercicio ?? '—'})`
+  const fuente = `precio de ${precio.fuente ? etiqueta(precio.fuente) : 'la cotización'} y BPA de EDGAR (ejercicio ${a.fundamentales.ejercicio ?? '—'})`
   if (pe?.valor !== null && pe?.valor !== undefined)
     return {
       ...base,

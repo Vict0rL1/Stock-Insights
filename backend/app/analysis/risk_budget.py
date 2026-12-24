@@ -31,6 +31,11 @@ HEAT_GRUPO_MAXIMO_PCT = 3.0  # riesgo de un grupo que se mueve junto
 GRUPO_CRIPTO = "Cripto (se mueven juntas)"
 
 
+# Los dos rótulos con que llega una posición sin sector: el de aquí y el que pone
+# la cartera. No es un grupo que caiga junto: es que no se sabe.
+SIN_SECTOR = frozenset({"Sin sector", "Sin clasificar"})
+
+
 def _grupo(posicion: dict) -> str:
     if (posicion.get("asset_class") or "").lower() == "cripto":
         return GRUPO_CRIPTO
@@ -102,11 +107,21 @@ def presupuesto_de_riesgo(posiciones: list[dict], total_cartera: float | None) -
 
     for grupo, riesgo in sorted(por_grupo.items(), key=lambda kv: -kv[1]):
         if riesgo > HEAT_GRUPO_MAXIMO_PCT:
+            cuanto = fmt_frente(riesgo / 100, HEAT_GRUPO_MAXIMO_PCT / 100, pct=True)
+            if grupo in SIN_SECTOR:
+                # Avisa igual, pero sin afirmar lo que no se sabe: con Apple, NVIDIA
+                # y un ETF sin clasificar se leía que «caen juntas».
+                avisos.append(
+                    f"Un {cuanto} de riesgo está en posiciones sin sector conocido (un ETF no tiene uno; de una "
+                    "empresa puede que aún no haya llegado): no se sabe si se mueven juntas, así que ese riesgo no "
+                    "se puede dar por repartido."
+                )
+                continue
             # El grupo es el sector como lo trae la fuente; se escribe en español
             # (decisión de Victor, 30 nov). «Sin sector» y el de cripto no están
             # en la tabla y salen tal cual.
             avisos.append(
-                f"«{nombre_de_sector(grupo)}» concentra un {fmt_frente(riesgo / 100, HEAT_GRUPO_MAXIMO_PCT / 100, pct=True)} de riesgo. Las posiciones "
+                f"«{nombre_de_sector(grupo)}» concentra un {cuanto} de riesgo. Las posiciones "
                 "de un mismo grupo caen juntas, así que cuentan como una sola "
                 f"apuesta grande, no como varias pequeñas (tope sugerido: "
                 f"{fmt_pct(HEAT_GRUPO_MAXIMO_PCT, 0, en_puntos=True)})."

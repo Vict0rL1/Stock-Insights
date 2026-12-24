@@ -32,7 +32,7 @@ describe('ETFs (revisión del 2.1)', () => {
     fireEvent.change(screen.getByLabelText(/ETFs a comparar/), { target: { value: 'VOO, QQQ' } })
     fireEvent.click(screen.getByRole('button', { name: 'Analizar y recomendar' }))
     const qqq = await screen.findByText(/^QQQ:/)
-    expect(qqq.textContent).toContain('DATO VIEJO · yfinance · hace 3 días')
+    expect(qqq.textContent).toContain('DATO VIEJO · Yahoo Finance · hace 3 días')
     expect(screen.getByText(/^VOO:/).textContent).not.toContain('VIEJO')
   })
 })

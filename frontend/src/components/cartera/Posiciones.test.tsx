@@ -78,6 +78,19 @@ const pintar = (pestana = 'posiciones') =>
 afterEach(() => vi.unstubAllGlobals())
 
 describe('cifras de la cartera', () => {
+  it('una fracción se lee entera: 0,05 bitcoins no son «0» ni 1,5 acciones «2»', async () => {
+    const rutas = conDosDivisas()
+    const [acme, ry] = (rutas['/api/portfolio'].json as Cartera).positions
+    acme.quantity = 0.05
+    ry.quantity = 1.5
+    servir(rutas)
+    pintar()
+    await screen.findAllByRole('row')
+    const celdas = (s: string) => [...fila(s)!.querySelectorAll('td')].map((c) => c.textContent)
+    expect(celdas(String(acme.symbol))).toContain('0,05')
+    expect(celdas('RY.TO')).toContain('1,5')
+  })
+
   it('con una sola divisa, importes sin código y agrupados en es-ES', async () => {
     servir(base)
     pintar()

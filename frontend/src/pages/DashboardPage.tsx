@@ -5,6 +5,7 @@ import { fmtFecha, fmtNum, fmtPct, fmtPrecio, signoLeido, ZONA_MERCADO } from '.
 import { useDato } from '../lib/useDato'
 import type { CalendarioMercado, Quote, SectorEntry } from '../api/types'
 import { rutaEmpresa } from '../lib/rutas'
+import { etiqueta } from '../lib/etiquetas'
 
 /** Cuántos próximos resultados caben en el bloque; el resto se cuenta. */
 const MAX_EVENTOS = 40
@@ -21,7 +22,7 @@ export function ChangeChip({ pct }: { pct: number | null | undefined }) {
   return <span className={`font-medium tabular-nums ${TONO[signoLeido(texto)]}`}>{texto}</span>
 }
 
-/** «finnhub · 11 sept 2026, 16:00 ET»: de dónde y de cuándo es una cotización.
+/** «Finnhub · 11 sept 2026, 16:00 ET»: de dónde y de cuándo es una cotización.
  *  Las seis cotizaciones y los sectores no lo decían, mientras Macro y la curva
  *  sí; con el reloj en sábado, «Sectores hoy» no podía ser una sesión de hoy y
  *  nada lo avisaba (revisión 12, visual). La hora, en la del mercado. */
@@ -30,7 +31,7 @@ export function Procedencia({ quotes, className }: { quotes: (Quote | null)[]; c
   // su fuente y su antigüedad, y las que faltan dicen que faltan.
   const validas = quotes.filter((q): q is Quote => q !== null && (q.estado === undefined || q.estado === 'valido'))
   if (validas.length === 0) return null
-  const fuentes = [...new Set(validas.map((q) => q.source))].sort().join(', ')
+  const fuentes = [...new Set(validas.map((q) => etiqueta(q.source)))].sort().join(', ')
   const instantes = validas.map((q) => q.as_of).sort((a, b) => Date.parse(a) - Date.parse(b))
   const desde = fmtFecha(instantes[0], { hora: true, zona: ZONA_MERCADO })
   const hasta = fmtFecha(instantes[instantes.length - 1], { hora: true, zona: ZONA_MERCADO })

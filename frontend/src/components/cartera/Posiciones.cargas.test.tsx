@@ -159,7 +159,7 @@ describe('lista de seguimiento: precio viejo (revisión del 2.1)', () => {
     })
     pintar('tesis')
     const item = (await screen.findByText('KO')).closest('li')!
-    expect(item.textContent).toContain('DATO VIEJO · yfinance · hace 24 h')
+    expect(item.textContent).toContain('DATO VIEJO · Yahoo Finance · hace 24 h')
   })
 })
 

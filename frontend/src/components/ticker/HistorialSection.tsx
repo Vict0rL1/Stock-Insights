@@ -88,7 +88,7 @@ function Replay({ r }: { r: ReplayDecision }) {
         {precio && (
           <Bloque titulo="Precio utilizado">
             <p className="text-xs text-slate-700">
-              {fmtPrecio(precio.valor)} {precio.moneda ?? ''} · {precio.fuente ?? 'fuente desconocida'} · {precio.publicado ? fmtFecha(precio.publicado, { hora: true, zona: 'UTC' }) : 'sin fecha'} · {etiqueta(precio.estado)}
+              {fmtPrecio(precio.valor)} {precio.moneda ?? ''} · {precio.fuente ? etiqueta(precio.fuente) : 'fuente desconocida'} · {precio.publicado ? fmtFecha(precio.publicado, { hora: true, zona: 'UTC' }) : 'sin fecha'} · {etiqueta(precio.estado)}
             </p>
           </Bloque>
         )}

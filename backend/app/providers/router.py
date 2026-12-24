@@ -9,11 +9,14 @@ una API degrada el servicio a la siguiente fuente en vez de romper la app.
 from __future__ import annotations
 
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func, select
 
 from app import validacion
+from app.etiquetas import etiqueta, lista_en_texto
 from app.registro import log
 from app.config import PROVIDER_RATE_LIMITS
 from app.db.models import ApiCallLog
@@ -59,13 +62,67 @@ RETRY_BASE_DELAY = 1.0   # segundos; crece exponencialmente (1s, 2s)
 # confundir «no respondieron» con «no lo tienen».
 TODAS_FALLARON = "Todas las fuentes fallaron"
 
+# Los tres motivos que pone el propio router. Son texto y no un enum porque el
+# motivo de una fuente también puede ser lo que dijo ella; quien los distingue
+# mira cómo empiezan (`signals._fallo_de_las_fuentes`).
+SIN_CLAVE = "no configurado (falta API key o credencial en .env)"
+NO_SOPORTA = "no soporta este tipo de dato"
+SIN_CUOTA = "límite de llamadas agotado en esta ventana"
+
+
+def _con_nombre(fuente: str, motivo: str) -> str:
+    """«Finnhub: sin cotización para X». Los proveedores firman su motivo con el
+    código («finnhub: sin…»); la pantalla lo enseña con su nombre, una vez."""
+    return f"{etiqueta(fuente)}: {motivo.removeprefix('no encontrado: ').removeprefix(f'{fuente}: ')}"
+
+
+def _explicar(data_type: str, reasons: dict[str, str]) -> str:
+    """El fallo, para una persona. Primero lo que hizo cada fuente que se pudo
+    consultar; al final, las que no tienen clave.
+
+    Se leía «Todas las fuentes fallaron para 'quote' (finnhub: no configurado
+    (falta API key o credencial en .env); yfinance: límite de llamadas agotado en
+    esta ventana)»: códigos en crudo y nada de lo que se puede hacer, que era
+    esperar un minuto (recorrido con datos reales, 24 dic)."""
+    sin_clave = [etiqueta(n) for n, m in reasons.items() if m.startswith("no configurado")]
+    sin_cuota = [etiqueta(n) for n, m in reasons.items() if m == SIN_CUOTA]
+    otras = [_con_nombre(n, m) for n, m in reasons.items()
+             if m != SIN_CUOTA and not m.startswith("no configurado")]
+    partes = list(otras)
+    if sin_cuota:
+        partes.append(f"{lista_en_texto(sin_cuota)} {'ha' if len(sin_cuota) == 1 else 'han'} llegado a su tope de "
+                      "llamadas gratuitas (el de cada minuto se recupera solo: prueba dentro de un momento)")
+    if sin_clave:
+        partes.append(f"{lista_en_texto(sin_clave)}, sin clave en el archivo .env")
+    return f"{TODAS_FALLARON} para «{etiqueta(data_type)}». " + "; ".join(partes) + "."
+
 
 class AllProvidersFailedError(Exception):
     def __init__(self, data_type: str, reasons: dict[str, str]):
         self.data_type = data_type
         self.reasons = reasons
-        detail = "; ".join(f"{name}: {why}" for name, why in reasons.items())
-        super().__init__(f"{TODAS_FALLARON} para '{data_type}' ({detail})")
+        super().__init__(_explicar(data_type, reasons))
+
+
+# --- La cuota, repartida entre la persona y el trabajo de fondo ---------------
+#
+# Puntuar el mercado pide cientos de fundamentales y gastaba la ventana entera:
+# quien abría una ficha mientras tanto encontraba cotización, perfil, gráfico y
+# fundamentales en error durante un minuto (recorrido con datos reales, 24 dic).
+# Lo de fondo deja libre esta parte de cada ventana.
+PARTE_RESERVADA = 4  # una de cada cuatro llamadas
+
+_de_fondo: ContextVar[bool] = ContextVar("de_fondo", default=False)
+
+
+@contextmanager
+def trabajo_de_fondo():
+    """Lo que se pida dentro deja sin gastar la cuota reservada a la persona."""
+    ficha = _de_fondo.set(True)
+    try:
+        yield
+    finally:
+        _de_fondo.reset(ficha)
 
 
 def _normalize_windows(value) -> tuple[tuple[int, int], ...]:
@@ -113,7 +170,9 @@ class RateLimiter:
         return binding  # type: ignore[return-value]
 
     def allow(self, provider: str) -> bool:
-        return self.usage(provider)["remaining"] > 0
+        uso = self.usage(provider)
+        reserva = uso["limit"] // PARTE_RESERVADA if _de_fondo.get() else 0
+        return uso["remaining"] > reserva
 
     def limpiar(self) -> int:
         """Borra llamadas más viejas que la ventana más larga configurada.
@@ -176,13 +235,13 @@ class DataRouter:
         for name in order:
             provider = self.providers.get(name)
             if provider is None:
-                reasons[name] = "no configurado (falta API key o credencial en .env)"
+                reasons[name] = SIN_CLAVE
                 continue
             if data_type not in provider.capabilities:
-                reasons[name] = "no soporta este tipo de dato"
+                reasons[name] = NO_SOPORTA
                 continue
             if not self.limiter.allow(name):
-                reasons[name] = "límite de llamadas agotado en esta ventana"
+                reasons[name] = SIN_CUOTA
                 continue
 
             last_error: str | None = None
@@ -243,7 +302,7 @@ class DataRouter:
             # la SEC…»), no «'financials' no existe en ninguna fuente»: ese era
             # un código interno en crudo, y la pantalla lo enseñaba como la
             # explicación de la ausencia (segunda revisión del 2.1).
-            raise DataNotFoundError(" · ".join(no_encontrado.values()))
+            raise DataNotFoundError(" · ".join(_con_nombre(n, m) for n, m in no_encontrado.items()))
         error = AllProvidersFailedError(data_type, reasons)
         log("proveedor").error("%s", error)
         raise error

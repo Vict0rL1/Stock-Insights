@@ -50,6 +50,6 @@ describe('panel de opciones', () => {
     const hace20 = new Date(Date.now() - 20 * 60_000).toISOString()
     servir({ ...BASE, cacheado: true, as_of: hace20 })
     render(<OptionsSection symbol="ACME" />)
-    expect(await screen.findByText(/fuente: yfinance \(de caché, hace 20 min\)/)).toBeInTheDocument()
+    expect(await screen.findByText(/fuente: Yahoo Finance \(de caché, hace 20 min\)/)).toBeInTheDocument()
   })
 })

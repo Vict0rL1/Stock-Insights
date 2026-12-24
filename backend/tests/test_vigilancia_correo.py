@@ -457,7 +457,7 @@ def test_el_resumen_sale_una_vez_al_dia_y_solo_tras_el_cierre(pasada, smtp):
     texto = _cuerpo(resumen)
     assert "AAPL · por encima del stop." in texto
     assert "le falta caer un 16,7 % para tocar el stop" in texto and "valor 1.200,00 USD" in texto
-    assert "cotización de finnhub, 1 dic 2026, 16:12 ET" in texto
+    assert "cotización de Finnhub, 1 dic 2026, 16:12 ET" in texto
     assert "- Nada: todo se pudo comprobar." in texto
     # Y el día siguiente, el suyo.
     pasada.correr(TRAS_EL_CIERRE + timedelta(days=1))
@@ -580,9 +580,9 @@ def test_los_correos_de_alerta_y_de_stop_llevan_fuente_y_hora_en_et(pasada, smtp
     alerta, stop = smtp.enviados
     assert alerta["Subject"] == "Alerta de precio: MSFT"
     assert "MSFT a 400,00, por debajo de 500,00." in _cuerpo(alerta)
-    assert "Cotización de finnhub, 1 dic 2026, 10:00 ET." in _cuerpo(alerta)
+    assert "Cotización de Finnhub, 1 dic 2026, 10:00 ET." in _cuerpo(alerta)
     assert stop["Subject"] == "Stop perforado: KO — tu regla dice vender"
-    assert "Precio: 112,00 USD (cotización de finnhub, 1 dic 2026, 10:00 ET)." in _cuerpo(stop)
+    assert "Precio: 112,00 USD (cotización de Finnhub, 1 dic 2026, 10:00 ET)." in _cuerpo(stop)
     assert "Stop: 116,00 USD, fijado al abrir." in _cuerpo(stop)
     estado = al.ultima_pasada(pasada.dir, EN_SESION)["correo"]
     assert estado["ok"] is True and estado["nota"] == (

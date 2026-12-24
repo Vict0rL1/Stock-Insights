@@ -195,10 +195,7 @@ def earnings_calendar(service: MarketDataService = Depends(get_service)):
             end=(today + timedelta(days=14)).isoformat(),
         )
     except AllProvidersFailedError as exc:
-        # Sin el código del tipo de dato («para 'earnings_calendar'»): ahora la
-        # pantalla enseña el motivo.
-        motivo = "; ".join(f"{fuente}: {porque}" for fuente, porque in exc.reasons.items())
-        return {"events": None, "total": None, "error": f"ninguna fuente respondió ({motivo})"}
+        return {"events": None, "total": None, "error": str(exc)}
     except DataNotFoundError as exc:
         return {"events": None, "total": None, "error": str(exc)}
     events = sorted(payload["events"], key=lambda e: (e["date"] or "", e["symbol"] or ""))

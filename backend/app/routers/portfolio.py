@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -43,6 +44,7 @@ from app.db.models import (
     WatchlistItem,
 )
 from app.deps import get_service
+from app.etiquetas import nombre_de_pais
 from app.formato import decimales_precio, fmt_dinero, fmt_fecha, fmt_frente, fmt_num, plural
 from app.providers.base import DataNotFoundError
 from app.providers.router import AllProvidersFailedError
@@ -64,20 +66,53 @@ def get_or_create_instrument(session: Session, symbol: str, service=None) -> Ins
     if instrument is not None:
         return instrument
 
-    name = sector = currency = None
+    instrument = Instrument(symbol=symbol)
     if service is not None:
-        try:
-            profile = service.get("profile", symbol=symbol)
-            name, sector = profile.get("name"), profile.get("sector")
-            # La moneda venía en el perfil y se tiraba, mientras la cotización
-            # de Finnhub —el primer proveedor— no la trae nunca.
-            currency = _moneda_legible(profile.get("currency"))
-        except (DataNotFoundError, AllProvidersFailedError):
-            pass
-    instrument = Instrument(symbol=symbol, name=name, sector=sector, currency=currency)
+        _rellenar_perfil(instrument, service)
     session.add(instrument)
     session.commit()
     return instrument
+
+
+def _rellenar_perfil(instrument: Instrument, service) -> bool:
+    """Nombre, sector y moneda del perfil, sin pisar lo que ya se sabía. False si
+    las fuentes fallaron: entonces hay que volver a intentarlo."""
+    try:
+        profile = service.get("profile", symbol=instrument.symbol)
+    except DataNotFoundError:
+        return True  # ninguna fuente lo tiene: es una respuesta
+    except AllProvidersFailedError:
+        return False
+    instrument.name = instrument.name or profile.get("name")
+    instrument.sector = instrument.sector or profile.get("sector")
+    # La moneda venía en el perfil y se tiraba, mientras la cotización
+    # de Finnhub —el primer proveedor— no la trae nunca.
+    instrument.currency = instrument.currency or _moneda_legible(profile.get("currency"))
+    return True
+
+
+# Cuándo se intentó por última vez el perfil de cada símbolo que sigue sin él.
+_perfil_intentado: dict[str, float] = {}
+REINTENTAR_PERFIL_SEGUNDOS = 3600
+
+
+def _completar_perfiles(session: Session, service, instrumentos: list[Instrument]) -> None:
+    """Pide el perfil que no llegó al anotar la compra.
+
+    Solo se pedía al crear el instrumento: con la fuente caída justo entonces
+    (Yahoo dando 401), Apple se quedaba «Sin clasificar» para siempre, y el riesgo
+    por sector la metía en el mismo grupo que un bitcoin (datos reales, 24 dic).
+    Uno por visita como mucho y no más de uno por hora y símbolo: la cartera no
+    puede tardar por un dato que no decide nada."""
+    ahora = time.monotonic()
+    for i in instrumentos:
+        if i.name is None and i.sector is None and (
+            i.symbol not in _perfil_intentado or ahora - _perfil_intentado[i.symbol] > REINTENTAR_PERFIL_SEGUNDOS
+        ):
+            _perfil_intentado[i.symbol] = ahora
+            if _rellenar_perfil(i, service) and i.name is not None:
+                session.commit()
+            return
 
 
 
@@ -982,6 +1017,7 @@ def get_portfolio(
     rows = session.execute(
         select(Position, Instrument).join(Instrument, Position.instrument_id == Instrument.id)
     ).all()
+    _completar_perfiles(session, service, [i for p, i in rows if p.closed_at is None])
 
     open_positions, closed = [], []
     for position, instrument in rows:
@@ -1227,24 +1263,33 @@ def _historico_largo(
 
 def _composicion_de_etfs(
     service: MarketDataService, symbols: list[str], descargar: bool
-) -> dict[str, list[dict]]:
-    """Los ~10 mayores holdings de cada posición que resulte ser un ETF.
+) -> tuple[dict[str, list[dict]], list[str]]:
+    """Los ~10 mayores holdings de cada posición que resulte ser un ETF, y los
+    símbolos de los que no se sabe si lo son.
 
     No hace falta saber de antemano cuáles lo son: el proveedor responde
-    `DataNotFoundError` para lo que no es un fondo, y eso ya es la respuesta.
+    `DataNotFoundError` para lo que no es un fondo, y eso ya es la respuesta. Una
+    fuente caída o una composición que no se ha pedido no lo son: con SPY en
+    cartera se leía «No hay ETFs en la cartera, o no se pudo leer su composición»,
+    sin decir cuál de las dos ni cómo salir de dudas (datos reales, 24 dic).
     """
     cache = getattr(service, "cache", None)
     salida: dict[str, list[dict]] = {}
+    sin_mirar: list[str] = []
     for symbol in symbols:
         payload = cache.get("etf_data", {"symbol": symbol}) if cache else None
         if payload is None and descargar:
             try:
                 payload = service.get("etf_data", symbol=symbol)
-            except (DataNotFoundError, AllProvidersFailedError):
-                continue  # no es un ETF, o no se pudo leer: ambas cosas son «nada»
-        if payload and payload.get("top_holdings"):
+            except DataNotFoundError:
+                continue  # no es un ETF
+            except AllProvidersFailedError:
+                pass
+        if payload is None:
+            sin_mirar.append(symbol)
+        elif payload.get("top_holdings"):
             salida[symbol] = payload["top_holdings"]
-    return salida
+    return salida, sin_mirar
 
 
 def _paises(
@@ -1265,7 +1310,9 @@ def _paises(
                 payload = service.get("profile", symbol=symbol)
             except (DataNotFoundError, AllProvidersFailedError):
                 payload = None
-        salida[symbol] = (payload or {}).get("country")
+        # Con un solo nombre: Finnhub dice «US» y Yahoo «United States», y la misma
+        # geografía salía en dos barras, una de ellas en inglés.
+        salida[symbol] = nombre_de_pais((payload or {}).get("country"))
     return salida
 
 
@@ -1529,7 +1576,7 @@ def riesgo_de_cartera(
     symbols = [p["symbol"] for p in con_precio]
     paises = _paises(service, symbols, descargar)
     fundamentales = _caracteristicas(service, symbols)
-    holdings = _composicion_de_etfs(service, symbols, descargar)
+    holdings, sin_mirar = _composicion_de_etfs(service, symbols, descargar)
 
     posiciones = []
     for p in con_precio:
@@ -1598,7 +1645,7 @@ def riesgo_de_cartera(
         "sin_historico": fallos,
         "correlacion": correlacion,
         "concentracion": concentracion,
-        "look_through": portfolio_risk.look_through_etf(posiciones, holdings),
+        "look_through": portfolio_risk.look_through_etf(posiciones, holdings, sin_mirar),
         "exposicion": {
             "sector": portfolio_risk.exposicion(posiciones, "sector", "Sin sector"),
             "geografia": portfolio_risk.exposicion(posiciones, "pais", "Sin país"),

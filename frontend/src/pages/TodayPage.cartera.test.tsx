@@ -265,16 +265,16 @@ describe('revisión 13: el repaso dice con qué precio y qué stop, y Mi cartera
     await screen.findByRole('heading', { name: 'Para vender: 2 posiciones' })
     const stop = avisoDe('STOP')
     expect(stop.textContent).toContain(`Cotiza a 104,00${D}USD, por debajo de tu límite de pérdida (stop) de 110,00${D}USD.`)
-    expect(stop.textContent).toContain('Precio: cotización de finnhub, hace 3 min.')
+    expect(stop.textContent).toContain('Precio: cotización de Finnhub, hace 3 min.')
     const ko = avisoDe('KO')
     expect(ko.textContent).toContain(`Cotiza a 115,00${D}USD, por debajo de tu límite de pérdida (stop) de 116,00${D}USD.`)
-    expect(ko.textContent).toContain('Precio: último cierre de la lista de yfinance, hace 5 h.')
+    expect(ko.textContent).toContain('Precio: último cierre de la lista de Yahoo Finance, hace 5 h.')
     expect(ko.textContent).toContain(`La cotización de ahora (117,00${D}USD) está por encima: compruébalo en tu broker.`)
     // «No está en…» solo de la que no está en la lista (STOP), no de KO.
     expect(stop.textContent).toContain('No está en EE. UU. — S&P 500')
     expect(ko.textContent).not.toContain('No está en')
     // La fecha entera, en la hora del mercado, al pasar el ratón.
-    expect(screen.getByText('Precio: cotización de finnhub, hace 3 min.').getAttribute('title')).toMatch(/^cotización de finnhub del .+\u00a0ET$/)
+    expect(screen.getByText('Precio: cotización de Finnhub, hace 3 min.').getAttribute('title')).toMatch(/^cotización de Finnhub del .+\u00a0ET$/)
   })
 
   it('con varios lotes dice qué stop es y cuántos se recalculan desde su coste', async () => {

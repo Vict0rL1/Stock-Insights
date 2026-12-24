@@ -3,6 +3,7 @@ import { api } from '../api/client'
 import type { ProviderUsage } from '../api/types'
 import { useLlmEstado } from '../lib/llm'
 import { mensajeDeError } from '../lib/useDato'
+import { etiqueta } from '../lib/etiquetas'
 
 function windowLabel(seconds: number): string {
   if (seconds <= 60) return 'min'
@@ -87,7 +88,7 @@ export function ApiUsageBar() {
                 : 'bg-slate-100 text-slate-600'
           }`}
         >
-          {u.provider} {u.remaining}/{u.limit}
+          {etiqueta(u.provider)} {u.remaining}/{u.limit}
         </span>
       ))}
       {/* Qué significa el tachado, a la vista: solo estaba en el `title`, y en

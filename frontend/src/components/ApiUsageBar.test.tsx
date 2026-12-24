@@ -78,11 +78,11 @@ describe('barra de uso de las API (revisión del 2.1)', () => {
     servir({ '/api/meta/usage': [{ status: 200, json: USO }, FALLA], '/api/meta/llm': [ACTIVA] })
     const { ApiUsageBar } = await import('./ApiUsageBar')
     render(<ApiUsageBar />)
-    expect(await screen.findByText('finnhub 57/60')).toBeInTheDocument()
+    expect(await screen.findByText('Finnhub 57/60')).toBeInTheDocument()
     await act(async () => {
       vi.advanceTimersByTime(30_000)
     })
     expect(await screen.findByText('últimas cifras: no se pudo actualizar')).toBeInTheDocument()
-    expect(screen.getByText('finnhub 57/60')).toBeInTheDocument()
+    expect(screen.getByText('Finnhub 57/60')).toBeInTheDocument()
   })
 })

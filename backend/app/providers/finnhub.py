@@ -22,6 +22,7 @@ from app.providers.base import (
     RateLimitError,
     iso_utc,
 )
+from app.simbolos import con_punto
 
 BASE_URL = "https://finnhub.io/api/v1"
 
@@ -77,7 +78,7 @@ class FinnhubProvider(DataProvider):
             raise ProviderError("finnhub: respuesta no es JSON") from exc
 
     def get_quote(self, symbol: str) -> dict:
-        data = self._get("/quote", {"symbol": symbol})
+        data = self._get("/quote", {"symbol": con_punto(symbol)})
         # Finnhub devuelve ceros para símbolos inexistentes.
         if not data or (data.get("c") in (0, None) and data.get("pc") in (0, None)):
             raise DataNotFoundError(f"finnhub: sin cotización para {symbol}")
@@ -101,7 +102,7 @@ class FinnhubProvider(DataProvider):
         }
 
     def get_profile(self, symbol: str) -> dict:
-        data = self._get("/stock/profile2", {"symbol": symbol})
+        data = self._get("/stock/profile2", {"symbol": con_punto(symbol)})
         if not data:
             raise DataNotFoundError(f"finnhub: sin perfil para {symbol}")
         market_cap = data.get("marketCapitalization")
@@ -124,7 +125,7 @@ class FinnhubProvider(DataProvider):
         }
 
     def get_fundamentals(self, symbol: str) -> dict:
-        data = self._get("/stock/metric", {"symbol": symbol, "metric": "all"})
+        data = self._get("/stock/metric", {"symbol": con_punto(symbol), "metric": "all"})
         raw = data.get("metric") or {}
         if not raw:
             raise DataNotFoundError(f"finnhub: sin fundamentales para {symbol}")
@@ -166,7 +167,7 @@ class FinnhubProvider(DataProvider):
         if symbol:
             raw = self._get(
                 "/company-news",
-                {"symbol": symbol, "from": start.isoformat(), "to": fin.isoformat()},
+                {"symbol": con_punto(symbol), "from": start.isoformat(), "to": fin.isoformat()},
             )
         elif hasta:
             # Las noticias generales no aceptan fechas: serían las de hoy.
@@ -212,7 +213,7 @@ class FinnhubProvider(DataProvider):
         return {"events": events, "as_of": iso_utc()}
 
     def get_peers(self, symbol: str) -> dict:
-        raw = self._get("/stock/peers", {"symbol": symbol})
+        raw = self._get("/stock/peers", {"symbol": con_punto(symbol)})
         if not isinstance(raw, list) or not raw:
             raise DataNotFoundError(f"finnhub: sin pares para {symbol}")
         peers = [p for p in raw if p and p.upper() != symbol.upper()]

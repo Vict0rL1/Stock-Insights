@@ -37,7 +37,7 @@ export function EstadoDato({
         title={data.aviso ?? 'Todas las fuentes fallaron: se muestra la última copia guardada.'}
       >
         <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-        DATO VIEJO · {data.source} · {edad}
+        DATO VIEJO · {etiqueta(data.source)} · {edad}
       </span>
     )
   }
@@ -51,12 +51,12 @@ export function EstadoDato({
         title={data.aviso ?? undefined}
       >
         <span className={`h-1.5 w-1.5 rounded-full ${data.estado === 'error' ? 'bg-red-500' : 'bg-slate-400'}`} />
-        {texto} · {data.source}
+        {texto} · {etiqueta(data.source)}
       </span>
     )
   }
 
-  const parts: string[] = [data.source]
+  const parts: string[] = [etiqueta(data.source)]
   if (freshness) parts.push(etiqueta(freshness))
   if (data.cached) parts.push(`caché · ${fmtAntiguedad(data.fetched_at)}`)
   return (
@@ -64,7 +64,7 @@ export function EstadoDato({
       className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-500"
       // La hora de un dato de mercado va en la del mercado y rotulada (ítem 1.7: «ET»);
       // nadie la pasaba y salía en hora local sin rótulo (revisión de la Fase 1).
-      title={`Fuente: ${data.source} · dato del ${fmtFecha(data.as_of, { hora: true, zona: ZONA_MERCADO })}${
+      title={`Fuente: ${etiqueta(data.source)} · dato del ${fmtFecha(data.as_of, { hora: true, zona: ZONA_MERCADO })}${
         data.cached ? ` · descargado ${fmtFecha(data.fetched_at, { hora: true })}` : ''
       }`}
     >

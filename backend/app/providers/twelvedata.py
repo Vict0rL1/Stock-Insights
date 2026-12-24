@@ -18,6 +18,7 @@ from app.providers.base import (
     iso_utc,
 )
 from app.registro import log
+from app.simbolos import con_punto
 
 BASE_URL = "https://api.twelvedata.com"
 
@@ -64,7 +65,7 @@ class TwelveDataProvider(DataProvider):
         return data
 
     def get_quote(self, symbol: str) -> dict:
-        data = self._get("/quote", {"symbol": symbol})
+        data = self._get("/quote", {"symbol": con_punto(symbol)})
         if not data.get("close"):
             raise DataNotFoundError(f"twelvedata: sin cotización para {symbol}")
         price = float(data["close"])
@@ -87,7 +88,7 @@ class TwelveDataProvider(DataProvider):
         data = self._get(
             "/time_series",
             {
-                "symbol": symbol,
+                "symbol": con_punto(symbol),
                 "interval": interval,
                 "outputsize": min(outputsize, 5000),
                 "order": "ASC",

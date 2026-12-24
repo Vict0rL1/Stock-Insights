@@ -123,6 +123,10 @@ def lista_guardada(service, mercado: str) -> tuple[dict | None, str | None]:
     return None, None
 
 
+def _fuente(codigo: str | None) -> str:
+    return etiqueta(codigo) if codigo else "sin fuente"
+
+
 def _fecha_dato(valor) -> str:
     return fmt_fecha(valor, hora=True, zona=ZONA_MERCADO) if valor else "sin fecha"
 
@@ -146,7 +150,7 @@ def _linea_senal(s: dict) -> str:
         partes.append(f"confianza {etiqueta(d['confidence'])}")
     if datos.precio(precio.get("last")) is not None:
         partes.append(
-            f"último precio {fmt_precio(precio['last'])} ({precio.get('source') or 'sin fuente'}, "
+            f"último precio {fmt_precio(precio['last'])} ({_fuente(precio.get('source'))}, "
             f"{_fecha_dato(precio.get('as_of'))})"
         )
     if datos.precio(niveles.get("stop")) is not None:
@@ -349,7 +353,7 @@ def _bloque_mercado(solo: SoloLoGuardado) -> tuple[dict | None, dict | None]:
         lineas.append(
             f"- {nombre}: {fmt_precio(q['price'], q.get('currency'))}, "
             f"{fmt_pct(q.get('change_pct'), 2, signo=True, en_puntos=True)} en el día "
-            f"({q.get('source') or 'sin fuente'}, {_fecha_dato(q.get('as_of'))}{', VIEJO' if vieja else ''})."
+            f"({_fuente(q.get('source'))}, {_fecha_dato(q.get('as_of'))}{', VIEJO' if vieja else ''})."
         )
     titulo = "El mercado: índices"
     if not lineas:
@@ -396,7 +400,7 @@ def _texto_analisis(a: dict) -> list[str]:
     moneda = precio.get("moneda")
     if datos.precio(precio.get("valor")) is not None:
         lineas.append(
-            f"Precio: {fmt_precio(precio['valor'], moneda)} ({precio.get('fuente') or 'sin fuente'}, "
+            f"Precio: {fmt_precio(precio['valor'], moneda)} ({_fuente(precio.get('fuente'))}, "
             f"{_fecha_dato(precio.get('publicado'))}"
             f"{', VIEJO' if precio.get('estado') == datos.Estado.VIEJO.value else ''})."
         )
@@ -404,7 +408,7 @@ def _texto_analisis(a: dict) -> list[str]:
         hist = mercado.get("historico") or {}
         lineas.append(
             f"Media de 200 sesiones: {fmt_precio(mercado['sma200'], moneda)} (cierres de "
-            f"{hist.get('fuente') or 'sin fuente'} hasta el {fmt_fecha(hist.get('hasta'))})."
+            f"{_fuente(hist.get('fuente'))} hasta el {fmt_fecha(hist.get('hasta'))})."
         )
     niveles = d.get("levels") or {}
     if datos.precio(niveles.get("stop")) is not None:
@@ -420,7 +424,7 @@ def _texto_analisis(a: dict) -> list[str]:
     m = fund.get("metricas") or {}
     if fund.get("estado") == "valido" and m:
         lineas.append(
-            f"Fundamentales del ejercicio {fund.get('ejercicio') or 'sin año'} (fuente {fund.get('fuente') or 'sin fuente'}, "
+            f"Fundamentales del ejercicio {fund.get('ejercicio') or 'sin año'} (fuente {_fuente(fund.get('fuente'))}, "
             f"presentado el {fmt_fecha(fund.get('publicado'))}): ingresos {fmt_compacto(_valor(m.get('revenue')), 'USD')}, "
             f"crecimiento de ingresos {fmt_pct(_valor(m.get('revenue_growth')))}, margen bruto "
             f"{fmt_pct(_valor(m.get('gross_margin')))}, margen operativo {fmt_pct(_valor(m.get('operating_margin')))}, "

@@ -10,6 +10,7 @@ import type {
 import { fmtAntiguedad, fmtFecha, fmtNum, fmtPct } from '../../lib/formato'
 import { ausenteSi404, useDato } from '../../lib/useDato'
 import { BloqueDatos } from '../EstadoDato'
+import { etiqueta } from '../../lib/etiquetas'
 
 const pct = (v: number | null | undefined, d = 1) => fmtPct(v, d)
 
@@ -446,7 +447,7 @@ function Opciones({ datos }: { datos: SeñalesDeOpciones }) {
         {datos.calidad && <Nota>{datos.calidad.nota}</Nota>}
         <Nota>
           {datos.vencimientos_leidos?.length} de {datos.vencimientos_totales} vencimientos
-          leídos{datos.fuente ? ` · fuente: ${datos.fuente}` : ''}
+          leídos{datos.fuente ? ` · fuente: ${etiqueta(datos.fuente)}` : ''}
           {/* La copia de caché dice de cuándo es (`as_of` es la hora de la descarga):
               «(de caché)» a secas hacía pasar por fresca una cadena de hace una hora. */}
           {datos.cacheado ? ` (de caché, ${fmtAntiguedad(datos.as_of)})` : ''}

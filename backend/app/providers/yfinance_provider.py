@@ -11,14 +11,17 @@ import logging
 import math
 
 from app import datos
+from app.analysis import fx
 from app.analysis.decision import vol_diaria_pct
 from app.providers.base import (
     BASIC_FUNDAMENTAL_KEYS,
     DataNotFoundError,
     DataProvider,
     ProviderError,
+    RateLimitError,
     iso_utc,
 )
+from app.simbolos import con_guion
 
 _INFO_MAP = {
     "marketCap": "market_cap",
@@ -127,6 +130,72 @@ def _clean(value):
     return value
 
 
+def _yf():
+    """yfinance, con los errores a la vista.
+
+    Import perezoso: la librería es pesada. Por defecto se TRAGA los fallos de red
+    y contesta como si el símbolo no existiera: con Yahoo devolviendo 401 a una
+    ráfaga, Disney y Comcast salían «sin fundamentales en ninguna fuente» y la
+    lista del día las daba por perdidas en vez de reintentarlas (24 dic)."""
+    import yfinance as yf
+
+    yf.config.debug.hide_exceptions = False
+    return yf
+
+
+def _traducir(exc: Exception, symbol: str, que: str) -> Exception:
+    """Lo que lanza yfinance, en los términos de la app: «no existe», «límite del
+    API» o «la fuente falló». Lo que no se reconoce es un fallo, nunca un «no
+    existe»: solo un «no existe» permite callar un dato sin reintentarlo."""
+    if isinstance(exc, (DataNotFoundError, ProviderError)):
+        return exc
+    from yfinance.exceptions import YFRateLimitError, YFTickerMissingError
+
+    estado = getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(exc, YFRateLimitError) or estado == 429:
+        return RateLimitError(f"yfinance: Yahoo pide esperar ({exc})")
+    if isinstance(exc, YFTickerMissingError) or estado == 404:
+        return DataNotFoundError(f"yfinance: sin {que} para {symbol}")
+    return ProviderError(f"yfinance: {exc}")
+
+
+# Un P/B de 0,001 no existe: es Yahoo dividiendo el precio de una clase entre el
+# valor contable de otra (BRK-B: 585 $ entre los 536.413 $ de la clase A).
+PB_MINIMO_CREIBLE = 0.02
+
+
+def _misma_moneda(info: dict) -> bool:
+    """Si las cuentas están en la moneda del precio. Los peniques cuentan como
+    libras: ahí Yahoo ya pone la capitalización en libras. Sin saber alguna de las
+    dos no se puede afirmar que difieran, y se queda como estaba."""
+    precio, cuentas = fx.codigo(info.get("currency")), fx.codigo(info.get("financialCurrency"))
+    if precio is None or cuentas is None:
+        return True
+    return fx.SUBUNIDADES.get(precio, precio) == fx.SUBUNIDADES.get(cuentas, cuentas)
+
+
+def _multiplos_creibles(metrics: dict, info: dict) -> dict:
+    """Quita los múltiplos que Yahoo calcula mal. Falta el dato, y se ve que falta.
+
+    - P/S y P/B de una empresa que cotiza en una moneda y publica en otra: Yahoo
+      divide dólares entre yenes. Con datos reales (24 dic), Sony salía con un P/S
+      de 0,012, Toyota de 0,005 y ASML con un P/B de 1.172. El screener y el
+      factor de valor los ponían en los extremos de cualquier lista.
+    - Un P/B por debajo de `PB_MINIMO_CREIBLE`.
+    - Un margen bruto de exactamente 0: es como Yahoo escribe «no aplica» en los
+      bancos (JPM, RY, TD), y se leía como que no ganan nada antes de gastos.
+    """
+    limpias = dict(metrics)
+    if not _misma_moneda(info):
+        limpias["ps_ttm"] = limpias["pb"] = None
+    pb = limpias.get("pb")
+    if pb is not None and 0 < pb < PB_MINIMO_CREIBLE:
+        limpias["pb"] = None
+    if limpias.get("gross_margin") == 0:
+        limpias["gross_margin"] = None
+    return limpias
+
+
 class YFinanceProvider(DataProvider):
     name = "yfinance"
     capabilities = frozenset(
@@ -143,19 +212,66 @@ class YFinanceProvider(DataProvider):
     )
 
     def _ticker(self, symbol: str):
-        import yfinance as yf  # import perezoso: la librería es pesada
+        return _yf().Ticker(con_guion(symbol))
 
-        return yf.Ticker(symbol)
+    def _info(self, symbol: str, que: str) -> dict:
+        """El bloque `info` de Yahoo, o el motivo real por el que no llega.
+
+        Hace falta una credencial que Yahoo cambia y raciona: a un símbolo que no
+        existe le contesta 404 unas veces y 401 otras, y a uno que sí existe,
+        también 401 si la credencial caducó. El histórico no la necesita, así que
+        ante la duda decide él si el símbolo existe."""
+        ticker = self._ticker(symbol)
+        try:
+            return ticker.info or {}
+        except Exception as exc:  # yfinance lanza de todo; lo acotamos aquí
+            traducido = _traducir(exc, symbol, que)
+            if not isinstance(traducido, (DataNotFoundError, RateLimitError)):
+                try:
+                    existe = not ticker.history(period="1mo", interval="1d").empty
+                except Exception as otro:
+                    existe = not isinstance(_traducir(otro, symbol, que), DataNotFoundError)
+                if not existe:
+                    raise DataNotFoundError(f"yfinance: sin {que} para {symbol}") from exc
+            raise traducido from exc
 
     def get_quote(self, symbol: str) -> dict:
+        """La última cotización, de las barras diarias y su cabecera.
+
+        Antes salía de `fast_info`, que yfinance ya da por obsoleto y que fallaba
+        de tres maneras (comprobado con Yahoo real, 24 dic):
+
+        - su cierre anterior es el último precio de FUERA de horario de la víspera,
+          no el cierre: el día de SPY salía +0,74 % y fue +0,79 %;
+        - un símbolo que no existe daba `KeyError`, o sea «la fuente falló», y la
+          pantalla ofrecía «Reintentar» en vez de decir que no existe;
+        - no traía la hora del precio, así que se fechaba con la de la descarga: el
+          cierre del viernes se leía el domingo como de ese mismo minuto.
+        """
+        ticker = self._ticker(symbol)
         try:
-            info = self._ticker(symbol).fast_info
-            price = _clean(info.last_price)
-            prev = _clean(info.previous_close)
-        except Exception as exc:  # yfinance lanza de todo; lo acotamos aquí
-            raise ProviderError(f"yfinance: {exc}") from exc
+            # Un mes y no cinco días: el cierre anterior de un valor que apenas
+            # cruza puede estar a más de una semana. Sin ajustar por dividendos,
+            # que es como se publica la variación del día.
+            barras = ticker.history(period="1mo", interval="1d", auto_adjust=False)
+            meta = ticker.history_metadata or {}
+        except Exception as exc:
+            raise _traducir(exc, symbol, "cotización") from exc
+        price = _clean(meta.get("regularMarketPrice"))
+        cierres = barras["Close"].dropna() if barras is not None and not barras.empty else None
+        if price is None and cierres is not None and len(cierres):
+            price = float(cierres.iloc[-1])
         if price is None:
             raise DataNotFoundError(f"yfinance: sin cotización para {symbol}")
+
+        momento = meta.get("regularMarketTime")  # con la zona de su bolsa
+        prev = apertura = None
+        if cierres is not None and len(cierres):
+            dia = momento.date() if hasattr(momento, "date") else cierres.index[-1].date()
+            anteriores = cierres[[ts.date() < dia for ts in cierres.index]]
+            prev = float(anteriores.iloc[-1]) if len(anteriores) else None
+            if barras.index[-1].date() == dia:
+                apertura = _clean(float(barras["Open"].iloc[-1]))
         change = price - prev if prev else None
         return {
             "symbol": symbol.upper(),
@@ -163,11 +279,11 @@ class YFinanceProvider(DataProvider):
             "change": change,
             "change_pct": (change / prev * 100) if change is not None and prev else None,
             "prev_close": prev,
-            "day_high": _clean(getattr(info, "day_high", None)),
-            "day_low": _clean(getattr(info, "day_low", None)),
-            "day_open": _clean(getattr(info, "open", None)),
-            "currency": getattr(info, "currency", None),
-            "as_of": iso_utc(),
+            "day_high": _clean(meta.get("regularMarketDayHigh")),
+            "day_low": _clean(meta.get("regularMarketDayLow")),
+            "day_open": apertura,
+            "currency": meta.get("currency"),
+            "as_of": iso_utc(momento.to_pydatetime()) if hasattr(momento, "to_pydatetime") else iso_utc(),
             "freshness": "delayed",
         }
 
@@ -178,7 +294,7 @@ class YFinanceProvider(DataProvider):
                 period="max", interval=yf_interval, auto_adjust=True
             )
         except Exception as exc:
-            raise ProviderError(f"yfinance: {exc}") from exc
+            raise _traducir(exc, symbol, "histórico") from exc
         if df is None or df.empty:
             raise DataNotFoundError(f"yfinance: sin histórico para {symbol}")
         df = df.tail(outputsize)
@@ -214,7 +330,7 @@ class YFinanceProvider(DataProvider):
                 period="max", interval="1d", auto_adjust=True
             )
         except Exception as exc:
-            raise ProviderError(f"yfinance: {exc}") from exc
+            raise _traducir(exc, symbol, "histórico") from exc
         if df is None or df.empty:
             raise DataNotFoundError(f"yfinance: sin histórico para {symbol}")
         bars = [
@@ -243,7 +359,7 @@ class YFinanceProvider(DataProvider):
         try:
             expiraciones = list(ticker.options or [])
         except Exception as exc:
-            raise ProviderError(f"yfinance: {exc}") from exc
+            raise _traducir(exc, symbol, "opciones") from exc
         if not expiraciones:
             raise DataNotFoundError(f"yfinance: {symbol} no cotiza opciones")
 
@@ -323,10 +439,7 @@ class YFinanceProvider(DataProvider):
         }
 
     def get_profile(self, symbol: str) -> dict:
-        try:
-            info = self._ticker(symbol).info or {}
-        except Exception as exc:
-            raise ProviderError(f"yfinance: {exc}") from exc
+        info = self._info(symbol, "perfil")
         if not info.get("longName") and not info.get("shortName"):
             raise DataNotFoundError(f"yfinance: sin perfil para {symbol}")
         return {
@@ -344,12 +457,7 @@ class YFinanceProvider(DataProvider):
         }
 
     def get_fundamentals(self, symbol: str) -> dict:
-        try:
-            info = self._ticker(symbol).info or {}
-        except Exception as exc:
-            raise ProviderError(f"yfinance: {exc}") from exc
-        if not info:
-            raise DataNotFoundError(f"yfinance: sin fundamentales para {symbol}")
+        info = self._info(symbol, "fundamentales")
         metrics: dict[str, float | None] = {k: None for k in BASIC_FUNDAMENTAL_KEYS}
         for yf_key, our_key in _INFO_MAP.items():
             value = _clean(info.get(yf_key))
@@ -359,10 +467,15 @@ class YFinanceProvider(DataProvider):
             if our_key in {"debt_to_equity", "dividend_yield"}:
                 value = value / 100.0
             metrics[our_key] = value
+        # De un símbolo que no existe, yfinance devuelve un `info` con una clave
+        # vacía, no uno vacío: se servía, y se guardaba en caché, una ficha entera
+        # sin una sola cifra como si fuera la respuesta.
+        if all(v is None for v in metrics.values()):
+            raise DataNotFoundError(f"yfinance: sin fundamentales para {symbol}")
         return {
             "symbol": symbol.upper(),
             "period": "ttm",
-            "metrics": metrics,
+            "metrics": _multiplos_creibles(metrics, info),
             "as_of": iso_utc(),
         }
 
@@ -380,13 +493,11 @@ class YFinanceProvider(DataProvider):
         minigráfico **no cuesta ninguna llamada adicional** — es aprovechar
         datos que ya estaban pagados.
         """
-        import yfinance as yf
-
         if not symbols:
             return {"momentum": {}, "prices": {}, "as_of": iso_utc()}
         try:
-            data = yf.download(
-                " ".join(symbols),
+            data = _yf().download(
+                " ".join(con_guion(s) for s in symbols),
                 period="1y",
                 interval="1d",
                 auto_adjust=True,
@@ -407,10 +518,12 @@ class YFinanceProvider(DataProvider):
             # Cada símbolo se aísla — que una empresa venga rara no puede
             # dejar sin lista a las otras 499.
             try:
-                # Con un solo símbolo yfinance no agrupa por ticker.
-                closes = (
-                    data["Close"] if len(symbols) == 1 else data[symbol]["Close"]
-                ).dropna()
+                # yfinance agrupa por ticker también con uno solo (desde la 0.2.51);
+                # antes no, y se leía `data["Close"]`: el símbolo que se pedía
+                # suelto se quedaba sin precio ni momentum. Se mira la forma que
+                # llega, no cuántos se pidieron.
+                agrupado = getattr(data.columns, "nlevels", 1) > 1
+                closes = (data[con_guion(symbol)]["Close"] if agrupado else data["Close"]).dropna()
 
                 prices[symbol] = _price_summary(closes)
 
@@ -433,11 +546,7 @@ class YFinanceProvider(DataProvider):
         UI debe dejar claros: solo llegan los ~10 mayores holdings y los datos
         pueden traer retraso. Todo es best-effort: lo que falte queda en None.
         """
-        try:
-            ticker = self._ticker(symbol)
-            info = ticker.info or {}
-        except Exception as exc:
-            raise ProviderError(f"yfinance: {exc}") from exc
+        info = self._info(symbol, "ficha")
         if info.get("quoteType") != "ETF":
             raise DataNotFoundError(f"yfinance: {symbol} no es un ETF según Yahoo")
 
@@ -445,7 +554,7 @@ class YFinanceProvider(DataProvider):
         sector_weights: dict[str, float] = {}
         composicion_error: str | None = None
         try:
-            funds = ticker.funds_data
+            funds = self._ticker(symbol).funds_data
             holdings_df = funds.top_holdings
             if holdings_df is not None:
                 for sym, row in holdings_df.iterrows():

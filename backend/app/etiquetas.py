@@ -332,10 +332,41 @@ SECTORES: dict[str, str] = {
     "healthcare": "salud",
 }
 
+# De dónde sale un dato y qué dato es. Se enseñaban en crudo («yfinance · dato
+# del 23 dic», «Todas las fuentes fallaron para 'quote'»): ni «yfinance» ni
+# «quote» le dicen nada a quien no ha programado la app (24 dic).
+FUENTES: dict[str, str] = {
+    "yfinance": "Yahoo Finance",
+    "finnhub": "Finnhub",
+    "twelvedata": "Twelve Data",
+    "alphavantage": "Alpha Vantage",
+    "edgar": "SEC EDGAR",
+    "fred": "FRED",
+}
+TIPOS_DE_DATO: dict[str, str] = {
+    "quote": "cotización",
+    "price_history": "histórico de precios",
+    "price_history_long": "histórico largo de precios",
+    "profile": "perfil de la empresa",
+    "fundamentals": "múltiplos y ratios",
+    "financials": "estados financieros",
+    "filings": "documentos de la SEC",
+    "filing_document": "documento de la SEC",
+    "macro": "dato macroeconómico",
+    "news": "noticias",
+    "earnings_calendar": "calendario de resultados",
+    "peers": "empresas comparables",
+    "etf_data": "composición del ETF",
+    "options_chain": "cadena de opciones",
+    "bulk_momentum": "precios del mercado",
+}
+
 # Las acciones del motor y las listas diarias ya tienen nombre donde se definen:
 # se toma de ahí, no se copia.
 ETIQUETAS: dict[str, str] = {
     **_BASE,
+    **FUENTES,
+    **TIPOS_DE_DATO,
     **SECTORES,
     **{codigo: texto.lower() for codigo, texto in ACCIONES.items()},
     **{codigo: m["name"] for codigo, m in MARKETS.items()},
@@ -378,6 +409,41 @@ def etiqueta(codigo: str | None, mayuscula: bool = False) -> str:
             _avisados.add(codigo)
             log("dato").warning("código sin etiqueta: %r (añádelo a app/etiquetas.py)", codigo)
     return _mayuscula(texto) if mayuscula else texto
+
+
+# El país de domicilio, como lo escribe cada fuente: Finnhub con su código ISO y
+# Yahoo en inglés. Los de las empresas que cotizan en EE. UU., Canadá y Europa.
+_PAISES: dict[str, tuple[str, ...]] = {
+    "Estados Unidos": ("US", "United States"), "Canadá": ("CA", "Canada"),
+    "Reino Unido": ("GB", "United Kingdom"), "Irlanda": ("IE", "Ireland"),
+    "Países Bajos": ("NL", "Netherlands"), "Suiza": ("CH", "Switzerland"),
+    "Alemania": ("DE", "Germany"), "Francia": ("FR", "France"), "España": ("ES", "Spain"),
+    "Italia": ("IT", "Italy"), "Portugal": ("PT", "Portugal"), "Bélgica": ("BE", "Belgium"),
+    "Luxemburgo": ("LU", "Luxembourg"), "Austria": ("AT",), "Dinamarca": ("DK", "Denmark"),
+    "Suecia": ("SE", "Sweden"), "Noruega": ("NO", "Norway"), "Finlandia": ("FI", "Finland"),
+    "Polonia": ("PL", "Poland"), "Grecia": ("GR", "Greece"), "Turquía": ("TR", "Turkey"),
+    "Israel": ("IL",), "Emiratos Árabes Unidos": ("AE", "United Arab Emirates"),
+    "Arabia Saudí": ("SA", "Saudi Arabia"), "Japón": ("JP", "Japan"), "China": ("CN",),
+    "Hong Kong": ("HK",), "Taiwán": ("TW", "Taiwan"), "Corea del Sur": ("KR", "South Korea"),
+    "India": ("IN",), "Singapur": ("SG", "Singapore"), "Indonesia": ("ID",),
+    "Australia": ("AU",), "Nueva Zelanda": ("NZ", "New Zealand"), "Sudáfrica": ("ZA", "South Africa"),
+    "México": ("MX", "Mexico"), "Brasil": ("BR", "Brazil"), "Argentina": ("AR",), "Chile": ("CL",),
+    "Colombia": ("CO",), "Perú": ("PE", "Peru"), "Uruguay": ("UY",), "Panamá": ("PA", "Panama"),
+    "Bermudas": ("BM", "Bermuda"), "Islas Caimán": ("KY", "Cayman Islands"), "Puerto Rico": ("PR",),
+    "Islas Vírgenes Británicas": ("VG", "British Virgin Islands"), "Jersey": ("JE",), "Guernsey": ("GG",),
+}
+_PAIS_DE = {escrito: nombre for nombre, formas in _PAISES.items() for escrito in (nombre, *formas)}
+
+
+def nombre_de_pais(pais: str | None) -> str | None:
+    """«US» y «United States» → «Estados Unidos». Uno que no está sale tal cual,
+    como `nombre_de_sector`; sin dato, None."""
+    return _PAIS_DE.get(pais, pais) if pais else None
+
+
+def lista_en_texto(nombres: list[str]) -> str:
+    """«Finnhub, Twelve Data y FRED»."""
+    return " y ".join([", ".join(nombres[:-1]), nombres[-1]]) if len(nombres) > 1 else "".join(nombres)
 
 
 def nombre_de_sector(nombre: str | None) -> str | None:

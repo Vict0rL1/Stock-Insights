@@ -458,6 +458,16 @@ export function extremosDeSectores(lista: SectorEntry[]): { sube: SectorEntry; b
   return { sube: orden[0], baja: orden[orden.length - 1] }
 }
 
+/** En un día en que suben todos, «Sector que más baja: Energía +0,15 %» era falso
+ *  (visto con datos reales el 23 dic): el peor es el que menos sube. Se decide con
+ *  la cifra escrita, para que un +0,00 % no lleve un verbo que no se ve. */
+export function rotulosDeSectores(sube: string, baja: string): [string, string] {
+  return [
+    signoLeido(sube) === 1 ? 'Sector que más sube:' : 'Sector que menos baja:',
+    signoLeido(baja) === -1 ? 'Sector que más baja:' : 'Sector que menos sube:',
+  ]
+}
+
 function Mercado({ indices, sectores }: { indices: CargaConReintento<IndexEntry[]>; sectores: CargaConReintento<SectorEntry[]> }) {
   return (
     <div className="space-y-3">
@@ -492,19 +502,20 @@ function Mercado({ indices, sectores }: { indices: CargaConReintento<IndexEntry[
       <BloqueDatos carga={sectores} que="los sectores" vacio={(d) => extremosDeSectores(d) === null} mensajeVacio="Sin dato de sectores.">
         {(lista) => {
           const e = extremosDeSectores(lista)!
+          const texto = (s: SectorEntry) => fmtPct(s.change_pct, 2, { signo: true, enPuntos: true })
+          const [mejor, peor] = rotulosDeSectores(texto(e.sube), texto(e.baja))
           const linea = (rotulo: string, s: SectorEntry) => {
-            const texto = fmtPct(s.change_pct, 2, { signo: true, enPuntos: true })
-            const tono = { '1': 'text-emerald-600', '0': 'text-slate-500', '-1': 'text-red-600' }[signoLeido(texto)]
+            const tono = { '1': 'text-emerald-600', '0': 'text-slate-500', '-1': 'text-red-600' }[signoLeido(texto(s))]
             return (
               <div className="text-sm">
-                <span className="text-slate-500">{rotulo}</span> {s.label} <span className={`tabular-nums ${tono}`}>{texto}</span>
+                <span className="text-slate-500">{rotulo}</span> {s.label} <span className={`tabular-nums ${tono}`}>{texto(s)}</span>
               </div>
             )
           }
           return (
             <div className="space-y-1">
-              {linea('Sector que más sube:', e.sube)}
-              {linea('Sector que más baja:', e.baja)}
+              {linea(mejor, e.sube)}
+              {linea(peor, e.baja)}
             </div>
           )
         }}
@@ -738,7 +749,13 @@ function ProximosDias({ cartera, calendario }: { cartera: CargaConReintento<Port
       <BloqueDatos carga={calendario} que="el calendario de resultados">
         {(c) => {
           if (c.error != null || c.events == null) {
-            return <p className="text-amber-800">El calendario de resultados no respondió: no se sabe quién presenta.</p>
+            // «No respondió» era falso sin clave de Finnhub: no se le preguntó a nadie.
+            return (
+              <>
+                <p className="text-amber-800">No se sabe quién presenta: el calendario de resultados no está disponible.</p>
+                {c.error && <p className="text-xs text-slate-500">{c.error}</p>}
+              </>
+            )
           }
           if (cartera.estado === 'cargando') return <p className="text-slate-400">Comprobando cuáles son de tu cartera…</p>
           if (cartera.estado === 'error') {

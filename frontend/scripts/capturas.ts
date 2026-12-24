@@ -19,7 +19,9 @@
  * 0, y una captura de IA podía salir sin IA sin que nada fallara.
  *
  * Requisitos: el entorno de Python del backend y el Chromium de Playwright
- * (`npx playwright install chromium` la primera vez).
+ * (`npx playwright install chromium` la primera vez). Con un Chromium ya
+ * instalado en otra ruta, `CHROMIUM=/ruta/al/chromium npm run capturas -- …`:
+ * cada versión de Playwright busca la suya y no encuentra la de otra.
  */
 import { execSync, spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync } from 'node:fs'
@@ -369,9 +371,12 @@ async function main() {
     API_URL: `http://127.0.0.1:${PUERTO_API}`,
   })
   let api: ChildProcess | null = null
+  let navegador: Browser | null = null
   const fallos: string[] = []
-  const navegador = await chromium.launch()
   try {
+    // Dentro del `try`: si no hay Chromium, `vite preview` también se apaga. Fuera,
+    // el fallo dejaba el servidor vivo y la siguiente pasada moría con el puerto ocupado.
+    navegador = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined })
     await hastaQueResponda(WEB)
     for (const escenario of escenarios) {
       if (!ESCENARIOS[escenario]) throw new Error(`Escenario desconocido: ${escenario}`)
@@ -391,7 +396,7 @@ async function main() {
       await new Promise((r) => setTimeout(r, 800))
     }
   } finally {
-    await navegador.close()
+    await navegador?.close()
     parar(api)
     parar(web)
   }

@@ -175,7 +175,7 @@ export function ResumenDcf({ datos, symbol }: { datos: ResumenValoracion; symbol
           los enseñaba. Sin moneda declarada, sin código; sin deuda (el informe
           puede no tenerla), «sin dato», nunca un cero (decisión de Victor, 30 nov). */}
       <p className="text-[11px] text-slate-400">
-        Estados financieros de {datos.entradas.source}, ejercicio {String(datos.entradas.fiscal_year ?? '—')}: FCF de
+        Estados financieros de {etiqueta(datos.entradas.source)}, ejercicio {String(datos.entradas.fiscal_year ?? '—')}: FCF de
         partida {fmtCompacto(datos.entradas.base_fcf, datos.entradas.moneda)} y deuda neta{' '}
         {datos.entradas.net_debt === null ? 'sin dato' : fmtCompacto(datos.entradas.net_debt, datos.entradas.moneda)};
         proyección a {datos.entradas.years} años.
