@@ -280,6 +280,9 @@ EXENTOS: dict[str, str] = {
     "app.analysis.decision.STOP_MAX_PCT": "se copia en TOPES_STOP al importar: lo que se lee es la tabla (cubierta)",
     "app.analysis.sizing.SESIONES_ANO": "sin uso en sizing: la anualización vive en portfolio_risk (cubierta)",
     "app.analysis.calidad_beneficios.FCF_NI_FUERTE": "solo lo lee el informe narrativo (deep_dive) para un adjetivo",
+    "app.analysis.portfolio_risk.MARGEN_EXTREMOS_DIAS": (
+        "decide si una serie cubre una crisis entera; las del paquete la cubren o no llegan. Los dos lados del "
+        "margen los prueba tests/test_crisis_a_medias.py"),
     "app.analysis.reverse_dcf.ITERACIONES": "precisión de la bisección: con 30 o 120 el resultado a 6 decimales no cambia",
     "app.analysis.signal.MIN_OBSERVATIONS": "fiabilidad de la calibración del historial de puntuaciones, no una decisión",
     "app.analysis.fx.DIAS_FRESCO": "solo decide un aviso de texto y una comprobación de coherencia, ninguna cifra",
