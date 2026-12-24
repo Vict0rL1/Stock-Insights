@@ -1845,8 +1845,9 @@ export interface SerieGuidance {
 
 export interface EarningsHistorial {
   symbol: string
-  /** `comparable_con`: el analizado inmediatamente anterior, si lo hay. */
-  extracciones: (Extraccion & { comparable_con: ReporteAnalizado | null })[]
+  /** `comparable_con`: el analizado inmediatamente anterior, si lo hay. `analizado`: false en
+   *  un 8-K del que solo se leyó la portada, que se puede volver a analizar. */
+  extracciones: (Extraccion & { comparable_con: ReporteAnalizado | null; analizado?: boolean })[]
   comparaciones: Comparacion[]
   trimestres: number
   serie_guidance: SerieGuidance[]
@@ -2013,6 +2014,9 @@ export interface Valoracion {
   aviso_orden?: string
   /** Solo en un banco o una aseguradora: su flujo operativo no es caja libre. */
   aviso_financiera?: string
+  /** Que las acciones no son las del filing tal cual, o que no se pudo comprobar que sean
+   *  las que cotizan (un ADR). También va al final de `nota_supuestos`. */
+  aviso_acciones?: string
   disclaimer: string
   computed_by: string
 }
@@ -2027,6 +2031,7 @@ export type DcfDelInforme = (ResumenValoracion & { disponible: true }) | { dispo
 export interface ResumenValoracion {
   /** Como en `Valoracion`. */
   aviso_financiera?: string
+  aviso_acciones?: string
   escenarios: Record<string, EscenarioValoracion>
   rango_global: RangoGlobal | null
   entradas: {

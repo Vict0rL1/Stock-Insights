@@ -437,7 +437,7 @@ function reportes(d: EarningsDisponibles | null, h: EarningsHistorial | null): F
   const deAntes = (h?.extracciones ?? []).filter((e) => !lista.some((f) => f.accession_no === e.accession_no))
   return [
     ...lista,
-    ...deAntes.map((e) => ({ type: e.form_type, filed_at: e.filed_at, accession_no: e.accession_no, url: e.source_url, analizado: true })),
+    ...deAntes.map((e) => ({ type: e.form_type, filed_at: e.filed_at, accession_no: e.accession_no, url: e.source_url, analizado: e.analizado !== false })),
   ]
 }
 

@@ -578,6 +578,14 @@ def base_de_acciones(cuentas: dict, cotizacion: dict | None, perfil: dict | None
     acciones = datos.numero(ultimo.get("shares_outstanding"))
     if acciones is None:
         acciones = acciones_del_bpa(ultimo)
+    # Tras una escisión las ajustadas son solo de escala: con el factor de Corteva, 4,5 mil M
+    # donde el filing dice 680 M, y se le echaba la culpa a un ADR.
+    escindida = None
+    if ultimo.get("acciones_solo_de_escala"):
+        acciones = datos.numero(ultimo.get("acciones_presentadas")) or acciones
+        escindida = (
+            f"La acción {ultimo.get('desdoblamiento')} después de estas cuentas: su beneficio y su caja aún incluyen lo que "
+            "se separó, así que el PER y el valor por acción son orientativos hasta que presente las siguientes.")
     capitalizacion = datos.precio((perfil or {}).get("market_cap"))
     # Finnhub no dice la moneda de la cotización; quien presenta cuentas a la SEC
     # cotiza en la de esas cuentas, que es la que lee `providers/edgar.py`.
@@ -594,7 +602,7 @@ def base_de_acciones(cuentas: dict, cotizacion: dict | None, perfil: dict | None
     if precio and not falta:
         margen = SALTO_DE_ACCIONES if sin_escala else MARGEN_DE_CAPITALIZACION
         if 1 / margen <= precio * acciones / capitalizacion <= margen:
-            return {"estado": "cuadra", "motivo": None, "aviso": None}
+            return {"estado": "cuadra", "motivo": None, "aviso": escindida}
         contraste = (
             f"el precio por las acciones del filing ({fmt_compacto(acciones)}) da {fmt_compacto(precio * acciones, moneda)}, "
             f"y la capitalización del perfil es {fmt_compacto(capitalizacion, moneda)}, que son "
@@ -608,8 +616,9 @@ def base_de_acciones(cuentas: dict, cotizacion: dict | None, perfil: dict | None
             f"la acción que cotiza no es la misma que la de las cuentas: {contraste}. "
             "Suele ser un ADR, que reúne varias, otra clase de acción o una ampliación posterior al filing"
         )}
-    return {"estado": "sin_comprobar", "motivo": None, "aviso": falta and (
-        f"No se pudo comprobar que la acción que cotiza sea la misma que la de las cuentas (en un ADR no lo es): {falta}.")}
+    return {"estado": "sin_comprobar", "motivo": None, "aviso": " ".join(filter(None, (escindida, falta and (
+        f"No se pudo comprobar que la acción que cotiza sea la misma que la de las cuentas (en un ADR no lo es): {falta}."
+    )))) or None}
 
 
 def cimientos(periodos: list[dict]) -> dict:

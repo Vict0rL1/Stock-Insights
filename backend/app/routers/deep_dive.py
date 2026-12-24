@@ -159,7 +159,7 @@ def deep_dive(
         )
     # El BPA y las acciones, en la escala del precio; sin saber los desdoblamientos,
     # fuera: ni el crecimiento del BPA ni la historia de múltiplos se pueden medir.
-    financials = desdoblamientos.ajustar_cuentas(financials, desdoblamientos.de_servicio(service, symbol))
+    financials = desdoblamientos.cuentas_de_hoy(service, symbol, financials)
     # Sin rellenar para `base`: con el relleno, un perfil que no llegó parecía uno sin capitalización.
     perfil = _safe(service, "profile", symbol=symbol)
     profile = perfil or {"symbol": symbol}
@@ -239,6 +239,9 @@ def deep_dive(
     aviso = aviso_de_financiera(periods, es_financiera(profile.get("sector"), profile.get("industry")))
     if aviso and report["dcf"]["disponible"]:
         report["dcf"]["aviso_financiera"] = aviso
+    de_las_acciones = " ".join(n for n in (desdoblamientos.nota(para_el_dcf[-1:]), base["aviso"]) if n)
+    if de_las_acciones and report["dcf"]["disponible"]:
+        report["dcf"]["aviso_acciones"] = de_las_acciones
     return report
 
 

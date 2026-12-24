@@ -440,7 +440,10 @@ def posiciones_para_decidir(session: Session, ahora: datetime | None = None, ser
                         for lote in l)
         stops = ([stop_del_lote(service, s, lote.stop, lote.cost_basis, lote.stop_provisional) for lote in l]
                  if service is not None and en_vivo and len(l) > 1 and sin_fijar else None)
-        salida[s] = {**agregar_lotes(l, stops, clase), **sin_registro(l, ahora)}
+        salida[s] = {**agregar_lotes(l, stops, clase), **sin_registro(l, ahora),
+                     # Para que la traza no dé por comprobado un stop que podría ir en otra escala.
+                     **({"desdoblamientos_sin_comprobar": True}
+                        if any(lote.desdoblamientos_sin_comprobar for lote in l) else {})}
     return salida
 
 

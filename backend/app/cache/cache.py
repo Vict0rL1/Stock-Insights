@@ -22,7 +22,7 @@ from app.datos import Estado
 from app.db.models import ApiCache
 from app.providers.base import DataNotFoundError
 from app.formato import ZONA_MERCADO, fmt_fecha
-from app.providers.router import AllProvidersFailedError
+from app.providers.router import SIN_CUOTA, AllProvidersFailedError
 from app.registro import log
 
 # Cuánto después de caducar se puede rescatar un dato si todas las fuentes
@@ -293,7 +293,10 @@ class MarketDataService:
             # respuesta, y taparla con caché vieja la contradiría.
             # Se recuerda también con copia que rescatar: con la de ayer en la mano,
             # Yahoo caído seguía costando los tres intentos en cada carga.
-            if data_type in RECORDAR_FALLO:
+            # Quedarse sin cuota no: el tope de cada minuto se recupera solo y preguntar no
+            # cuesta nada (el limitador ni llama). Recordado, un minuto sin cuota dejaba la
+            # ficha un cuarto de hora sin PER.
+            if data_type in RECORDAR_FALLO and any(m != SIN_CUOTA for m in exc.reasons.values()):
                 self._fallos[clave_fallo] = (self.cache._now(), dict(exc.reasons))
             rescate = self.rescatar(data_type, cache_params, exc)
             if rescate is None:

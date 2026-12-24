@@ -31,6 +31,8 @@ import re
 
 # Claves que siempre llevan prosa, aunque alguna vez sea una sola palabra.
 PROSA = frozenset({
+    # Junto al rango del DCF: de dónde salen las acciones con que se divide.
+    "aviso_acciones",
     "reasons", "razones", "nota", "notas", "note", "motivo", "motivos", "detalle", "condicion",
     "texto", "texto_literal", "descripcion", "aviso", "avisos", "aviso_cartera", "disparadores", "triggers",
     "resumen", "explicacion", "titulo", "title", "etiqueta", "label", "disclaimer", "mensaje", "lectura_texto",

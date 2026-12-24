@@ -16,7 +16,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import desdoblamientos
-from app import punto_en_el_tiempo as pit
 from app.analisis_empresa import puntos_de_la_tesis, tesis_vigente
 from app.analysis.fundamentals import aviso_roic, derive_ratio_series, growth_summary
 from app.analysis.thesis_watch import (
@@ -106,9 +105,11 @@ class _Hoy:
 
     def en_su_escala(self, symbol: str, fila: dict, campos: tuple[str, ...], creado: datetime) -> dict:
         """`fila` con lo guardado en `creado` comparable con `precio` (`en_la_escala_de_hoy`)."""
-        # Sin precio de hoy no hay nada que comparar; y lo guardado hoy ya está en la
-        # escala de hoy: no se gasta la llamada.
-        if self.precio(symbol) is None or pit.dia_utc(creado) == datetime.now(timezone.utc).date():
+        # Sin precio de hoy no hay nada que comparar; y lo guardado desde que abrió la última
+        # sesión ya está en la escala de hoy: no se gasta la llamada. Por el día, lo escrito
+        # a las 10:00 de Madrid el día de un 10×1 salía «−90 %» hasta medianoche.
+        apertura = desdoblamientos.ultima_apertura(datetime.now(timezone.utc))
+        if self.precio(symbol) is None or not desdoblamientos.abrio_despues(apertura, creado):
             return dict(fila)
         if symbol not in self._splits:
             self._splits[symbol] = desdoblamientos.consultar(self.service, symbol)
@@ -368,7 +369,7 @@ def _datos_para_vigilar(
         if periodos:
             datos["ratios"] = derive_ratio_series(periodos)
             # El crecimiento del BPA, con todos los ejercicios en la misma escala.
-            cuentas = desdoblamientos.ajustar_cuentas(financials, desdoblamientos.de_servicio(service, symbol))
+            cuentas = desdoblamientos.cuentas_de_hoy(service, symbol, financials)
             datos["crecimiento"] = growth_summary(desdoblamientos.para_comparar(cuentas))
     except (DataNotFoundError, AllProvidersFailedError):
         pass

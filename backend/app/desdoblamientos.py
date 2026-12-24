@@ -8,7 +8,7 @@ precio congelado en una instantánea. Comparados tal cual, una posición que gan
 un 56 % salía con un −84 %, «perforado» y «vende» (datos reales, 24 dic).
 
 Aquí se decide cuánto, y nada más. Es dominio puro: recibe la lista de
-desdoblamientos (`splits` del servicio de datos, ver `de_servicio`) y no la
+desdoblamientos (`splits` del servicio de datos, ver `consultar`) y no la
 descarga. No se reescribe lo guardado: se ajusta AL LEER, así que una fuente que
 se corrija corrige también lo que se ve.
 
@@ -169,12 +169,13 @@ def _ajustar_periodo(periodo: dict, splits) -> dict:
                 # Sirven para un PER o un P/B (llevan el precio a la escala de las
                 # cuentas), no para contar acciones: Corteva capitalizaba 6,7 veces más.
                 ajustado["acciones_solo_de_escala"] = True
+                ajustado["acciones_presentadas"] = periodo[campo]
     if dichos:
         ajustado["desdoblamiento"] = " y ".join(sorted(d for d in dichos if d))
     return ajustado
 
 
-def ajustar_cuentas(financials: dict | None, splits) -> dict | None:
+def ajustar_cuentas(financials: dict | None, splits, *, al_dia: bool = True) -> dict | None:
     """Los estados financieros con el BPA y las acciones en la escala del precio.
 
     El precio viene ajustado por los desdoblamientos y las cuentas, como se
@@ -182,9 +183,10 @@ def ajustar_cuentas(financials: dict | None, splits) -> dict | None:
     PER de 0,9 en vez de 23, y el DCF por acción de Netflix, entre 224 y 1.020 en
     vez de entre 23 y 104 (revisión del 24 dic). Los importes totales no cambian.
 
-    `splits`: los de `de_servicio` (la ficha) o los de la descarga masiva (la lista:
-    un año, sin gastar una llamada por empresa). None, no se sabe: las cuentas van
-    como llegaron y lo dicen (`desdoblamientos_sin_comprobar`). Devuelve una copia."""
+    `splits`: los de `consultar` (la ficha, `cuentas_de_hoy`) o los de la descarga masiva
+    (la lista: un año, sin gastar una llamada por empresa). None, no se sabe: las cuentas
+    van como llegaron y lo dicen (`desdoblamientos_sin_comprobar`). Con `al_dia` a False
+    se ajusta lo que se conoce y se dice igual. Devuelve una copia."""
     if financials is None:
         return None
     salida = dict(financials)
@@ -194,7 +196,16 @@ def ajustar_cuentas(financials: dict | None, splits) -> dict | None:
     for bloque in ("periods", "quarters"):
         if financials.get(bloque):
             salida[bloque] = [_ajustar_periodo(p, splits) for p in financials[bloque]]
+    if not al_dia:
+        salida["desdoblamientos_sin_comprobar"] = True
     return salida
+
+
+def solo_desdoblamientos(splits: list[dict] | None) -> list[dict] | None:
+    """La lista sin las escisiones, para lo que va con el número de acciones: el BPA que
+    una empresa publica no baja porque se separe una filial."""
+    return None if splits is None else [
+        s for s in splits if (f := datos.numero((s or {}).get("factor"))) is not None and f > 0 and es_desdoblamiento(f)]
 
 
 # Sin la lista, pero con la capitalización del perfil a favor (`valuation.base_de_acciones`).
@@ -250,19 +261,12 @@ def ultima_apertura(ahora: datetime) -> date:
     return pit.ultima_apertura(ahora).astimezone(ET).date()
 
 
-def de_servicio(service, symbol: str) -> list[dict] | None:
-    """Los desdoblamientos de un símbolo por el servicio de datos (caché de 24 h).
-
-    None si no se pudieron consultar, que no es «no hubo ninguno» (`[]`). Quien
-    juzga un stop con None sigue avisando: un control de riesgo no se calla porque
-    falte este dato."""
-    return consultar(service, symbol).splits
-
-
 def consultar(service, symbol: str) -> Consulta:
-    """`de_servicio`, y si lo que dice llega hasta hoy.
+    """Los desdoblamientos de un símbolo por el servicio de datos (caché de 24 h), y si lo
+    que dice llega hasta hoy.
 
-    Con Yahoo caído se sirve la copia de ayer. Para ajustar una cifra vale, y es mejor
+    `splits` a None si no se pudieron consultar, que no es «no hubo ninguno» (`[]`). Con
+    Yahoo caído se sirve la copia de ayer. Para ajustar una cifra vale, y es mejor
     que nada; para escribir una fila que no se corrige, no: puede ser de antes del
     desdoblamiento."""
     from app.datos import Estado
@@ -278,3 +282,16 @@ def consultar(service, symbol: str) -> Consulta:
         return Consulta([], True)
     except (AllProvidersFailedError, KeyError, AttributeError):
         return Consulta()
+
+
+def cuentas_de_hoy(service, symbol: str, financials: dict | None) -> dict | None:
+    """Los estados financieros en la escala del precio, preguntando por los desdoblamientos.
+
+    La puerta de la ficha, Valoración, el informe, Estados financieros y Vigilancia. Cada
+    una pedía la lista y tiraba si llegaba hasta hoy: con Yahoo caído y la copia de ayer,
+    un 25×1 de esta mañana daba un PER de 0,93 como bueno, mientras el stop de la misma
+    pantalla decía «sin comprobar» (revisión de las costuras, 24 dic)."""
+    if financials is None:
+        return None
+    c = consultar(service, symbol)
+    return ajustar_cuentas(financials, c.splits, al_dia=c.al_dia)

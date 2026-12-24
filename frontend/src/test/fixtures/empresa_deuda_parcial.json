@@ -66,6 +66,7 @@
      "quote": "finnhub"
     },
     "dcf": {
+     "aviso_acciones": "No se pudo comprobar que la acción que cotiza sea la misma que la de las cuentas (en un ADR no lo es): el perfil de la empresa no trae su capitalización.",
      "disponible": true,
      "entradas": {
       "base_fcf": 200.0,
@@ -11947,6 +11948,7 @@
   },
   "/api/valuation/PARC": {
    "json": {
+    "aviso_acciones": "No se pudo comprobar que la acción que cotiza sea la misma que la de las cuentas (en un ADR no lo es): el perfil de la empresa no trae su capitalización.",
     "comparables": {
      "disponible": false,
      "nota": "Sin lista de comparables para PARC."

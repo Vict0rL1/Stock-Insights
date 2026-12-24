@@ -278,6 +278,9 @@ def decide(
             "triggers": [],
             "confidence": "ninguna",
             "owned": position is not None,
+            # Kenvue, comprada en octubre: decía que le faltaba la puntuación, como si fuera
+            # a llegar.
+            **({"ya_no_cotiza_desde": price.get("as_of")} if (price or {}).get("ya_no_cotiza") is True else {}),
             "reglas": [
                 {**_regla("datos_minimos", "Precio y puntuación válidos", NO_CUMPLE,
                           efecto="sin_datos", faltan=faltan), "papel": "decide"}
@@ -365,6 +368,9 @@ def decide(
         # guardado; la traza y las razones lo dicen (decisión de Victor, 30 nov).
         stop_fijado = datos.precio(position.get("stop"))
         provisional = bool(position.get("stop_provisional"))
+        # No se pudo comprobar si se ha desdoblado desde que se anotó: perforado sigue
+        # mandando, y «no perforado» no se puede afirmar.
+        sin_escala = bool(position.get("desdoblamientos_sin_comprobar"))
         if stop_fijado is not None:
             stop_posicion = stop_fijado
         else:
@@ -377,7 +383,8 @@ def decide(
         # la primera que se cumple decide. Antes la traza no existía y el «por
         # qué» había que deducirlo leyendo frases.
         reglas = _reglas_con_posicion(
-            score, ultimo, stop_posicion, sobre_media, tendencia, desfavorable_max, provisional=provisional
+            score, ultimo, stop_posicion, sobre_media, tendencia, desfavorable_max, provisional=provisional,
+            otra_escala=sin_escala,
         )
         decisiva = next((r for r in reglas if r["resultado"] == CUMPLE), None)
         accion = decisiva["efecto"] if decisiva else "mantener"
@@ -413,6 +420,10 @@ def decide(
                 "no hay motivo para tocar la posición."
             )
 
+        if sin_escala:
+            razones.append(
+                "No se pudo comprobar si se ha desdoblado desde que la anotaste: tu coste y tu stop podrían ir en "
+                "otra escala que el precio. Mira en tu broker cuántas acciones tienes.")
         if pnl_pct is not None:
             razones.append(f"Llevas un {fmt_pct(pnl_pct, 2, signo=True, en_puntos=True)} sobre tu precio de compra.")
         if precio_viejo:
@@ -785,7 +796,10 @@ def _media_salir() -> str:
 
 
 def _reglas_con_posicion(score, ultimo, stop, sobre_media, tendencia, desfavorable_max, *,
-                         provisional: bool = False) -> list[dict]:
+                         provisional: bool = False, otra_escala: bool = False) -> list[dict]:
+    perforado = stop_perforado(ultimo, stop)
+    if otra_escala and not perforado:
+        perforado = None
     return [
         _regla(
             "puntuacion_desfavorable", f"Puntuación ≤ {fmt_num(desfavorable_max, signo=True)}",
@@ -797,9 +811,10 @@ def _reglas_con_posicion(score, ultimo, stop, sobre_media, tendencia, desfavorab
             "stop_perforado",
             "Precio en o bajo el stop provisional de la posición (sin fijar: al abrirla no había histórico)"
             if provisional else "Precio en o bajo el stop de la posición",
-            {None: DESCONOCIDO, True: CUMPLE, False: NO_CUMPLE}[stop_perforado(ultimo, stop)],
+            {None: DESCONOCIDO, True: CUMPLE, False: NO_CUMPLE}[perforado],
             efecto="vender", valor=ultimo, umbral=datos.redondear_precio(stop, hacia="abajo"),
             **({"provisional": True} if provisional else {}),
+            **({"desdoblamientos_sin_comprobar": True} if otra_escala else {}),
         ),
         _regla(
             "tendencia_perdida",

@@ -102,6 +102,13 @@ describe('la frase de «Qué dice la app»', () => {
     expect(frase('vender_por_puntuacion_y_stop')).toMatch(/la app sugiere vender\. Además, el precio está en o por debajo de tu stop \(70,00\u00a0USD\)\.$/)
   })
 
+  it('sin puntuación pero ya sin cotizar: dice esto, que lo otro no va a llegar (Kenvue, 24 dic)', () => {
+    const d = { ...caso('sin_datos'), owned: false, ya_no_cotiza_desde: '2026-10-30T20:00:00+00:00' } as Decision
+    const texto = fraseDeLaApp(d, { moneda: 'USD' })
+    expect(texto).toContain('no ha vuelto a cotizar desde el 30 oct 2026. Hoy no se puede comprar.')
+    expect(texto).not.toContain('puntuación')
+  })
+
   it('sin datos dice cuáles faltan, con la concordancia que toca', () => {
     expect(frase('sin_datos')).toBe('La app no puede decidir: le falta la puntuación frente a su sector.')
     expect(frase('sin_datos_ni_precio')).toBe('La app no puede decidir: le faltan el precio y la puntuación frente a su sector.')

@@ -39,6 +39,7 @@ from app import punto_en_el_tiempo as pit
 from app.analysis import calidad_beneficios, confianza, thesis_watch
 from app.analysis.decision import clase_del_simbolo, decide
 from app.analysis.fundamentals import (
+    SALTO_DE_ACCIONES,
     deuda_total,
     derive_ratio_series,
     free_cash_flow,
@@ -135,6 +136,32 @@ def _crecimiento(nuevo: dict, viejo: dict) -> float | None:
 # --- Secciones ----------------------------------------------------------------
 
 
+def _barras_de_hoy(service, symbol: str, historia: dict | None, barras: list[dict],
+                   cotizacion: float | None) -> tuple[list[dict], bool]:
+    """(las barras en la escala de acciones de hoy, si no se sabe que lo estén).
+
+    El histórico vive 6 horas y la cotización un minuto: abierta la ficha a las 8:00 de
+    Nueva York y otra vez tras abrir un 10×1, el precio era 90, su media de 200 sesiones
+    830, y la app sugería «Reducir» lo que Inicio decía mantener (revisión de las
+    costuras, 24 dic). Sin poder comprobarlo, solo se duda si la cotización y el último
+    cierre se separan como en un desdoblamiento."""
+    from app.contexto_cartera import desdoblamientos_desde
+
+    bajado = (historia or {}).get("fetched_at") or (historia or {}).get("as_of")
+    if not barras or not bajado:
+        return barras, False
+    consulta = desdoblamientos_desde(service, symbol, bajado)
+    factor = desdoblamientos.factor_desde(consulta.splits, bajado)
+    if factor != 1.0:
+        barras = [{**b, **{c: desdoblamientos.por_accion(datos.numero(b[c]), factor)
+                           for c in ("open", "high", "low", "close", "close_sin_dividendos") if b.get(c) is not None}}
+                  for b in barras]
+    if consulta.al_dia or cotizacion is None:
+        return barras, False
+    salto = cotizacion / float(barras[-1]["close"])
+    return barras, not 1 / SALTO_DE_ACCIONES < salto < SALTO_DE_ACCIONES
+
+
 def seccion_mercado(service, symbol: str, ahora: datetime) -> tuple[dict, dict]:
     """(sección de mercado, bloque de precio para el motor)."""
     from app.providers.yfinance_provider import _price_summary
@@ -146,6 +173,7 @@ def seccion_mercado(service, symbol: str, ahora: datetime) -> tuple[dict, dict]:
     # y la del mismo día solo si se descargó antes (su cierre llega por la tarde).
     obtenida = (historia or {}).get("as_of")
     barras = [b for b in barras if pit.barra_disponible(b.get("ts"), ahora, obtenida)]
+    barras, dudoso = _barras_de_hoy(service, symbol, historia, barras, datos.precio((quote or {}).get("price")))
     resumen = _price_summary(pd.Series([float(b["close"]) for b in barras], dtype="float64")) if barras else None
 
     if quote is not None and pit.descargado_a_tiempo(quote.get("as_of"), ahora) is False:
@@ -194,15 +222,16 @@ def seccion_mercado(service, symbol: str, ahora: datetime) -> tuple[dict, dict]:
             "motivo": None if barras else (fallo_h or "sin histórico"),
         },
         # Servida redondeada, como cualquier nivel; el motor decide con la entera.
-        "sma200": datos.redondear_precio((resumen or {}).get("sma200")),
+        "sma200": None if dudoso else datos.redondear_precio((resumen or {}).get("sma200")),
         "vol_diaria_pct": (resumen or {}).get("daily_vol_pct"),
         "drawdown_pct": (resumen or {}).get("drawdown_pct"),
         "cambio_pct": (quote or {}).get("change_pct"),
     }
     bloque = {
         "last": precio,
-        "sma200": (resumen or {}).get("sma200"),
-        "above_sma200": (resumen or {}).get("above_sma200"),
+        # En otra escala que el precio, quizá: la tendencia no se sabe, que no es «perdida».
+        "sma200": None if dudoso else (resumen or {}).get("sma200"),
+        "above_sma200": None if dudoso else (resumen or {}).get("above_sma200"),
         "daily_vol_pct": seccion["vol_diaria_pct"],
         "drawdown_pct": seccion["drawdown_pct"],
         "estado": estado,
@@ -799,8 +828,10 @@ def analizar(
 
     mercado, bloque_precio = seccion_mercado(service, symbol, ahora)
     financials, fallo_f = _traer(service, "financials", symbol=symbol)
-    splits = desdoblamientos.de_servicio(service, symbol) if financials else None
-    fund = seccion_fundamentales(desdoblamientos.ajustar_cuentas(financials, splits), fallo_f, ahora)
+    escala = desdoblamientos.consultar(service, symbol) if financials else desdoblamientos.Consulta()
+    splits = escala.splits
+    fund = seccion_fundamentales(
+        desdoblamientos.ajustar_cuentas(financials, splits, al_dia=escala.al_dia), fallo_f, ahora)
     base = _base_de_acciones(service, symbol, fund, mercado, ahora)
     if fund.get("desdoblamientos_sin_comprobar") and base["estado"] == "cuadra":
         # La marca se queda: de los ejercicios anteriores sigue sin saberse (`cambios`).

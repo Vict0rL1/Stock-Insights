@@ -197,7 +197,7 @@ def _cuentas(service: MarketDataService, symbol: str) -> dict:
     """Los estados financieros con el BPA y las acciones en la escala del precio, y la
     misma en todos los ejercicios (`app/desdoblamientos.py`)."""
     financials = _fetch(service, "financials", symbol=symbol)
-    return desdoblamientos.ajustar_cuentas(financials, desdoblamientos.de_servicio(service, symbol))
+    return desdoblamientos.cuentas_de_hoy(service, symbol, financials)
 
 
 @router.get("/{symbol}/financials")

@@ -442,7 +442,11 @@ COMPARABLES = {"8-K": ("8-K",), "10-Q": ("10-Q", "10-K"), "10-K": ("10-Q", "10-K
 
 
 def _anterior_comparable(session: Session, symbol: str, actual: EarningsAnalysis) -> EarningsAnalysis | None:
-    """El reporte analizado inmediatamente anterior del mismo tipo, si lo hay."""
+    """El reporte analizado inmediatamente anterior del mismo tipo, si lo hay. De un 8-K
+    del que solo se leyó la portada, ninguno: se pagaba la llamada para que «desaparecieran»
+    todas las previsiones y los riesgos."""
+    if not se_leyo_su_comunicado(actual):
+        return None
     anteriores = session.execute(
         select(EarningsAnalysis)
         .where(
@@ -456,7 +460,6 @@ def _anterior_comparable(session: Session, symbol: str, actual: EarningsAnalysis
     return next((r for r in anteriores if se_leyo_su_comunicado(r)), None)
 
 
-
 # Decía «Analiza el reporte previo y la comparación aparecerá sola», y no aparecía:
 # el previo, al analizarlo después, solo se compara con el suyo (24 dic).
 SIN_ANTERIOR = (
@@ -466,6 +469,14 @@ SIN_ANTERIOR = (
     "el primer trimestre de una serie no tiene contra qué compararse, y "
     "fingir un cambio necesita dos puntos."
 )
+SOLO_LA_PORTADA = (
+    "De este 8-K solo se leyó la portada (se analizó antes de que la app buscara el comunicado de "
+    "resultados), así que no hay nada que comparar. Si es de resultados, vuelve a analizarlo."
+)
+
+
+def _sin_comparacion(actual: EarningsAnalysis) -> str:
+    return SIN_ANTERIOR if se_leyo_su_comunicado(actual) else SOLO_LA_PORTADA
 
 
 def _prompt_de_comparacion(anterior: EarningsAnalysis, actual: EarningsAnalysis) -> str:
@@ -486,7 +497,7 @@ def _comparar_con_anterior(
     """
     anterior = _anterior_comparable(session, symbol, actual)
     if anterior is None:
-        return {"disponible": False, "nota": SIN_ANTERIOR}
+        return {"disponible": False, "nota": _sin_comparacion(actual)}
 
     try:
         resultado = llm.extract(SYSTEM, _prompt_de_comparacion(anterior, actual), Comparacion)
@@ -546,7 +557,7 @@ def coste_de_comparar(
     actual = _ya_analizado(session, symbol, accession_no)
     anterior = _anterior_comparable(session, symbol, actual)
     if anterior is None:
-        raise HTTPException(status_code=409, detail=SIN_ANTERIOR)
+        raise HTTPException(status_code=409, detail=_sin_comparacion(actual))
     return {
         "symbol": symbol,
         "actual": _referencia(actual),
@@ -589,17 +600,23 @@ def historial(symbol: SimboloRuta, session: Session = Depends(get_session)):
         .order_by(EarningsAnalysis.filed_at.desc(), EarningsAnalysis.id.desc())
     ).scalars().all()
 
+    # Una comparación vale mientras valga el texto con que se hizo: al releer un 8-K por su
+    # comunicado, la que se hizo con la portada seguía saliendo debajo del análisis bueno.
+    leido = {r.accession_no: r.doc_hash for r in filas if r.kind == "extraccion" and se_leyo_su_comunicado(r)}
     extracciones = []
     for r in filas:
         if r.kind == "extraccion":
             # Con cuál se puede comparar: la pantalla lo ofrece si no es el de la
             # comparación que ya tiene.
             anterior = _anterior_comparable(session, symbol, r)
-            extracciones.append({**_serializar(r), "comparable_con": _referencia(anterior) if anterior else None})
+            extracciones.append({**_serializar(r), "comparable_con": _referencia(anterior) if anterior else None,
+                                 # Como en `/disponibles`: el de una portada se puede volver a analizar.
+                                 "analizado": se_leyo_su_comunicado(r)})
     return {
         "symbol": symbol,
         "extracciones": extracciones,
-        "comparaciones": [_serializar_comparacion(r) for r in filas if r.kind == "comparacion"],
+        "comparaciones": [_serializar_comparacion(r) for r in filas
+                          if r.kind == "comparacion" and leido.get(r.accession_no) == r.doc_hash],
         "trimestres": len(extracciones),
         "serie_guidance": _serie_guidance(extracciones),
         "nota": (

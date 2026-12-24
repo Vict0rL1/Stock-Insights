@@ -266,9 +266,14 @@ SIN_SABER_LA_ESCALA = "porque no se pudo comprobar si la acción se ha desdoblad
 
 def _trimestres(service, symbol: str, ahora: datetime, splits: list[dict] | None) -> list[dict]:
     """Los trimestres publicados, con el BPA en la escala de hoy: el del año anterior
-    como se presentó daba, tras un 10×1, una estimación interna diez veces mayor."""
+    como se presentó daba, tras un 10×1, una estimación interna diez veces mayor.
+
+    Sin las escisiones, como lo que se esperaba (`ev.en_la_escala_del_real`): dividido por
+    la de FedEx, un BPA publicado de 5,00 se guardaba como 4,03 en una fila que no se
+    corrige (revisión de las costuras, 24 dic)."""
     try:
-        fin = desdoblamientos.ajustar_cuentas(service.get("financials", symbol=symbol), splits)
+        fin = desdoblamientos.ajustar_cuentas(
+            service.get("financials", symbol=symbol), desdoblamientos.solo_desdoblamientos(splits))
     except (DataNotFoundError, AllProvidersFailedError):
         return []
     obtenido = fin.get("as_of")

@@ -152,7 +152,7 @@ def _cimientos(service: MarketDataService, symbol: str) -> dict:
         )
     # El precio viene ajustado por los desdoblamientos y las cuentas, como se
     # presentaron: se llevan a la misma escala antes de cruzarlos.
-    financials = desdoblamientos.ajustar_cuentas(financials, desdoblamientos.de_servicio(service, symbol))
+    financials = desdoblamientos.cuentas_de_hoy(service, symbol, financials)
     quote = _traer(service, "quote", symbol=symbol)
     base = base_de_acciones(financials, quote, _traer(service, "profile", symbol=symbol))
     # Con otra acción en las cuentas, ni sus acciones ni su BPA sirven con este precio.
@@ -443,6 +443,9 @@ def valorar(
         ),
         **({"aviso_orden": aviso_orden} if aviso_orden else {}),
         **({"aviso_financiera": aviso_financiera} if aviso_financiera else {}),
+        # Suelto además de en la nota: la ficha pinta el rango sin ella, y un ADR salía
+        # «dentro del rango» sin decir que el rango quizá sea por acción ordinaria.
+        **({"aviso_acciones": a} if (a := " ".join(n for n in (nota_escala, accion["aviso"]) if n)) else {}),
         "disclaimer": (
             "Aquí no hay ningún precio objetivo, y no por estilo: no existe en el "
             "código un campo donde quepa uno. Los escenarios dan rangos, los "

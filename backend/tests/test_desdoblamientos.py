@@ -65,9 +65,9 @@ class _Servicio:
 
 
 def test_no_saberlo_no_es_que_no_hubiera():
-    assert de.de_servicio(_Servicio({"splits": NVDA}), "NVDA") == NVDA
-    assert de.de_servicio(_Servicio(DataNotFoundError("x")), "X") == []
-    assert de.de_servicio(_Servicio(AllProvidersFailedError("splits", {"yfinance": "HTTP 503"})), "X") is None
+    assert de.consultar(_Servicio({"splits": NVDA}), "NVDA") == de.Consulta(NVDA, True)
+    assert de.consultar(_Servicio(DataNotFoundError("x")), "X") == de.Consulta([], True)
+    assert de.consultar(_Servicio(AllProvidersFailedError("splits", {"yfinance": "HTTP 503"})), "X") == de.Consulta()
 
 
 @pytest.mark.parametrize("ahora, sesion", [

@@ -113,6 +113,7 @@ export function ResumenDcf({ datos, symbol }: { datos: ResumenValoracion; symbol
       )}
 
       <AvisoFinanciera texto={datos.aviso_financiera} />
+      <AvisoFinanciera texto={datos.aviso_acciones} />
 
       {g ? (
         <div>

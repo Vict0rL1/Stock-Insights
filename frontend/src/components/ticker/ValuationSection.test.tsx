@@ -50,6 +50,15 @@ describe('la pestaña Valoración de la ficha', () => {
     expect(await screen.findByText(AVISO)).toBeInTheDocument()
   })
 
+  it('dice junto al rango si no se pudo comprobar que la acción sea la de las cuentas (un ADR, 24 dic)', async () => {
+    const AVISO = 'No se pudo comprobar que la acción que cotiza sea la misma que la de las cuentas (en un ADR no lo es): …'
+    const acme = structuredClone(empresaCompleta) as unknown as Escenario
+    Object.assign(valoracionDe(acme), { aviso_acciones: AVISO })
+    servir(acme.rutas)
+    render(<MemoryRouter><ValuationSection symbol="ACME" /></MemoryRouter>)
+    expect(await screen.findByText(AVISO)).toBeInTheDocument()
+  })
+
   it('es un resumen del módulo: un rango por escenario, sin precio objetivo, y el enlace al análisis completo', async () => {
     const acme = empresaCompleta as Escenario
     const pedidas = servir(acme.rutas)
