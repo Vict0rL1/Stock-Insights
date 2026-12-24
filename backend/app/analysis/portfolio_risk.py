@@ -492,6 +492,19 @@ def _tramo(puntos: list[tuple[date, float]], desde: date, hasta: date) -> list[t
     return [(d, v) for d, v in puntos if desde <= d <= hasta]
 
 
+# Cuántos días naturales puede faltar en cada extremo de la crisis: un puente, no
+# los cinco primeros meses de la caída.
+MARGEN_EXTREMOS_DIAS = 10
+
+
+def _cubre_la_crisis(tramo: list[tuple[date, float]], c: dict) -> bool:
+    if len(tramo) < 20:
+        return False
+    fechas = [d for d, _ in tramo]
+    return ((min(fechas) - c["desde"]).days <= MARGEN_EXTREMOS_DIAS
+            and (c["hasta"] - max(fechas)).days <= MARGEN_EXTREMOS_DIAS)
+
+
 def estres_en_crisis(
     posiciones: list[dict],
     series: dict[str, list[tuple[date, float]]],
@@ -514,9 +527,11 @@ def estres_en_crisis(
         cubiertas, sin_datos = [], []
         for p in posiciones:
             tramo = _tramo(series.get(p["symbol"]) or [], c["desde"], c["hasta"])
-            # Se exige cubrir el tramo casi entero: unas pocas sesiones sueltas
-            # dentro de una caída de un año no describen esa caída.
-            if len(tramo) >= 20:
+            # Se exige cubrir el tramo ENTERO: con una acción de Visa (salió a bolsa
+            # en marzo de 2008) la caída de toda la cartera se medía desde entonces,
+            # −45 % en vez de −55 %, y decía «cubre la cartera entera» comparándose
+            # con el índice medido desde octubre de 2007 (revisión del 24 dic).
+            if _cubre_la_crisis(tramo, c):
                 cubiertas.append((p, sorted(tramo)))
             else:
                 sin_datos.append(p["symbol"])

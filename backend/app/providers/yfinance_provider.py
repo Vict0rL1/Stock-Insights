@@ -160,13 +160,20 @@ def _traducir(exc: Exception, symbol: str, que: str) -> Exception:
     existe»: solo un «no existe» permite callar un dato sin reintentarlo."""
     if isinstance(exc, (DataNotFoundError, ProviderError)):
         return exc
-    from yfinance.exceptions import YFRateLimitError, YFTickerMissingError
+    from yfinance.exceptions import YFRateLimitError, YFTickerMissingError, YFTzMissingError
 
     estado = getattr(getattr(exc, "response", None), "status_code", None)
     if isinstance(exc, YFRateLimitError) or estado == 429:
         return RateLimitError(f"yfinance: Yahoo pide esperar ({exc})")
-    if isinstance(exc, YFTickerMissingError) or estado == 404:
+    if estado == 404:
         return DataNotFoundError(f"yfinance: sin {que} para {symbol}")
+    if isinstance(exc, YFTickerMissingError) and not isinstance(exc, YFTzMissingError):
+        # yfinance usa el mismo error para «no existe» y para un 500 de Yahoo; lo
+        # que los separa es el motivo que dio Yahoo («No data found, symbol may be
+        # delisted» frente a «Internal Server Error»).
+        motivo = getattr(exc, "yahoo_reason", None)
+        if motivo is None or "not found" in motivo.lower() or "no data found" in motivo.lower():
+            return DataNotFoundError(f"yfinance: sin {que} para {symbol}")
     return ProviderError(f"yfinance: {exc}")
 
 
@@ -202,23 +209,28 @@ def _multiplos_creibles(metrics: dict, info: dict) -> dict:
     - El P/S de una empresa que cotiza en una moneda y publica en otra: Yahoo divide
       dólares entre yenes. Con datos reales (24 dic), Sony salía con un P/S de 0,012
       y Toyota de 0,005, los más baratos de cualquier lista.
-    - Su P/B, solo si no cuadra con su PER y su ROE (o no hay con qué cotejarlo). El
-      valor contable sí lo convierte Yahoo casi siempre, pero no siempre: ASML salía
-      con un P/B de 1.172. Quitarlo en todas borraba el bueno de TD y Shopify.
+    - El P/B de una empresa extranjera, solo si no cuadra con su PER y su ROE. El valor
+      contable sí lo convierte Yahoo, pero no siempre tiene en cuenta cuántas acciones
+      hay en cada ADR: ASML salía con un P/B de 1.172, TSM con 67 y HSBC (en dólares
+      las dos cosas) con 6,2 en vez de 1,6. Quitarlo en todas borraba el bueno de TD y
+      Shopify.
     - Un P/B por debajo de `PB_MINIMO_CREIBLE`.
     - Un margen bruto de exactamente 0: es como Yahoo escribe «no aplica» en los
       bancos (JPM, RY, TD), y se leía como que no ganan nada antes de gastos.
     """
     limpias = dict(metrics)
     pb = limpias.get("pb")
-    if not _misma_moneda(info):
+    otra_moneda = not _misma_moneda(info)
+    if otra_moneda:
         limpias["ps_ttm"] = None
+    if pb is not None and (otra_moneda or info.get("country") not in (None, "United States")):
         per, roe = limpias.get("pe_ttm"), limpias.get("roe")
         esperado = per * roe if per is not None and roe is not None else None
-        if pb is not None and not (
-            esperado is not None and esperado > 0
-            and esperado / PB_FACTOR_COHERENTE <= pb <= esperado * PB_FACTOR_COHERENTE
-        ):
+        if esperado is not None and esperado > 0:
+            cuadra = esperado / PB_FACTOR_COHERENTE <= pb <= esperado * PB_FACTOR_COHERENTE
+        else:
+            cuadra = not otra_moneda  # nada con qué cotejarlo: solo se duda si hay dos monedas
+        if not cuadra:
             pb = limpias["pb"] = None
     if pb is not None and 0 < pb < PB_MINIMO_CREIBLE:
         limpias["pb"] = None
@@ -246,6 +258,20 @@ class YFinanceProvider(DataProvider):
 
     def _ticker(self, symbol: str):
         return _yf().Ticker(con_guion(symbol))
+
+    @staticmethod
+    def _fallo_del_historico(ticker, exc: Exception, symbol: str, que: str) -> Exception:
+        """Pidiendo el histórico entero, yfinance dice lo mismo («no timezone found»)
+        de un símbolo que no existe y de Yahoo caído. Un histórico corto los separa."""
+        from yfinance.exceptions import YFTzMissingError
+
+        if isinstance(exc, YFTzMissingError):
+            try:
+                if ticker.history(period="5d", interval="1d").empty:
+                    return DataNotFoundError(f"yfinance: sin {que} para {symbol}")
+            except Exception as otro:  # noqa: BLE001 — su motivo es el bueno
+                return _traducir(otro, symbol, que)
+        return _traducir(exc, symbol, que)
 
     def _info(self, symbol: str, que: str) -> dict:
         """El bloque `info` de Yahoo, o el motivo real por el que no llega.
@@ -322,12 +348,13 @@ class YFinanceProvider(DataProvider):
 
     def get_price_history(self, symbol: str, interval: str, outputsize: int) -> dict:
         yf_interval = _INTERVAL_MAP.get(interval, "1d")
+        ticker = self._ticker(symbol)
         try:
-            df = self._ticker(symbol).history(
+            df = ticker.history(
                 period="max", interval=yf_interval, auto_adjust=True
             )
         except Exception as exc:
-            raise _traducir(exc, symbol, "histórico") from exc
+            raise self._fallo_del_historico(ticker, exc, symbol, "histórico") from exc
         if df is None or df.empty:
             raise DataNotFoundError(f"yfinance: sin histórico para {symbol}")
         df = df.tail(outputsize)
@@ -358,12 +385,13 @@ class YFinanceProvider(DataProvider):
         son ~8000 barras; para una salida a bolsa de 2021, unas 1000 — y esa
         diferencia ES el dato que necesita el estrés de 2008.
         """
+        ticker = self._ticker(symbol)
         try:
-            df = self._ticker(symbol).history(
+            df = ticker.history(
                 period="max", interval="1d", auto_adjust=True
             )
         except Exception as exc:
-            raise _traducir(exc, symbol, "histórico") from exc
+            raise self._fallo_del_historico(ticker, exc, symbol, "histórico") from exc
         if df is None or df.empty:
             raise DataNotFoundError(f"yfinance: sin histórico para {symbol}")
         bars = [
@@ -380,10 +408,11 @@ class YFinanceProvider(DataProvider):
         }
 
     def get_splits(self, symbol: str) -> dict:
+        ticker = self._ticker(symbol)
         try:
-            df = self._ticker(symbol).history(period="max", interval="1d", auto_adjust=False, actions=True)
+            df = ticker.history(period="max", interval="1d", auto_adjust=False, actions=True)
         except Exception as exc:
-            raise _traducir(exc, symbol, "desdoblamientos") from exc
+            raise self._fallo_del_historico(ticker, exc, symbol, "desdoblamientos") from exc
         return {
             "symbol": symbol.upper(),
             "splits": _lista_de_splits(df["Stock Splits"]) if "Stock Splits" in getattr(df, "columns", []) else [],

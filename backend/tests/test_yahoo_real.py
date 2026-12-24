@@ -308,6 +308,44 @@ def test_los_desdoblamientos_del_ano_vienen_con_la_descarga_masiva(monkeypatch):
     assert r["splits"] == {"BKNG": [{"fecha": dias[70].strftime("%Y-%m-%d"), "factor": 25.0}]}
 
 
+def test_un_500_de_yahoo_no_es_que_el_simbolo_no_exista(monkeypatch):
+    """yfinance lanza el mismo error para los dos; los separa el motivo que da Yahoo."""
+    from yfinance.exceptions import YFPricesMissingError, YFTzMissingError
+
+    def con(primero, corto=None):
+        def history(period, **_):
+            raise primero if period in ("max", "1mo") else corto
+        monkeypatch.setattr("yfinance.Ticker", lambda _: SimpleNamespace(history=history, history_metadata={}))
+        return YFinanceProvider()
+
+    caido = YFPricesMissingError("KO", "", yahoo_reason="Internal Server Error")
+    no_hay = YFPricesMissingError("KO", "", yahoo_reason="No data found, symbol may be delisted")
+    for pedir, error, espera in [
+        (lambda p: p.get_quote("KO"), caido, ProviderError), (lambda p: p.get_quote("KO"), no_hay, DataNotFoundError),
+    ]:
+        with pytest.raises(espera) as exc:
+            pedir(con(error))
+        assert isinstance(exc.value, DataNotFoundError) is (espera is DataNotFoundError)
+    # Con el histórico entero solo dice «no timezone found», pase lo que pase.
+    for corto, existe in [(caido, True), (no_hay, False), (ConnectionError("sin red"), True)]:
+        for pedir in (lambda p: p.get_price_history_long("KO"), lambda p: p.get_price_history("KO", "1day", 10),
+                      lambda p: p.get_splits("KO")):
+            with pytest.raises((ProviderError, DataNotFoundError)) as exc:
+                pedir(con(YFTzMissingError("KO"), corto))
+            assert isinstance(exc.value, DataNotFoundError) is not existe
+
+
+def test_el_pb_de_un_adr_en_dolares_tambien_se_coteja(monkeypatch):
+    # HSBC en Nueva York: precio y cuentas en dólares, cinco acciones por ADR.
+    hsbc = _metricas(monkeypatch, currency="USD", financialCurrency="USD", country="United Kingdom",
+                     trailingPE=13.1, returnOnEquity=0.121, priceToBook=6.16)
+    assert hsbc["pb"] is None
+    # Una de EE. UU. no se coteja: con recompras, el P/B y el ROE se disparan juntos o no.
+    ko = _metricas(monkeypatch, currency="USD", financialCurrency="USD", country="United States",
+                   trailingPE=10.0, returnOnEquity=0.05, priceToBook=9.0)
+    assert ko["pb"] == 9.0
+
+
 def test_unas_pocas_sin_precio_no_tiran_la_descarga():
     from app import validacion
 

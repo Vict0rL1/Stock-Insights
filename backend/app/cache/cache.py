@@ -112,7 +112,9 @@ class CacheStore:
 
     def margen_de_rescate(self, data_type: str) -> float:
         ttl = self.ttls.get(data_type, 300)
-        return min(ttl * FACTOR_RESCATE, TECHO_RESCATE_SEGUNDOS)
+        # Al menos otro TTL entero: lo que vive siete días (el histórico largo, la
+        # composición de un ETF) caducaba y dejaba de poder rescatarse a la vez.
+        return min(ttl * FACTOR_RESCATE, max(TECHO_RESCATE_SEGUNDOS, 2 * ttl))
 
     def limpiar(self, ahora: datetime | None = None) -> int:
         """Borra lo caducado que ya ni siquiera sirve como rescate.
