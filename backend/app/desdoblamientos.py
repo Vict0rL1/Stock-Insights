@@ -14,6 +14,8 @@ se corrija corrige también lo que se ve.
 
 Las cifras por acción se DIVIDEN por el factor y los números de acciones se
 MULTIPLICAN; el importe total no cambia. Un agrupamiento (1×10) es un factor 0,1.
+Una escisión viene en la misma columna y solo mueve el precio: por eso son dos
+factores (`factor_desde` y `factor_de_acciones_desde`).
 """
 
 from __future__ import annotations
@@ -88,14 +90,30 @@ def abrio_despues(sesion: date, momento) -> bool:
 
 
 def factor_desde(splits, momento) -> float:
-    """Por cuánto se ha multiplicado una acción desde `momento`: 10,0 tras un 10×1.
+    """Por cuánto se ha dividido el PRECIO de una acción desde `momento`: 10,0 tras un
+    10×1, y 6,665 tras la escisión de Corteva. Para un precio, un coste o un stop; las
+    acciones que tienes, con `factor_de_acciones_desde`.
 
     Cuentan los que abrieron después (`abrio_despues`). Sin `momento` no se puede
     saber: 1,0, que deja la cifra como está; quien llama decide si eso merece un
     aviso."""
+    return _producto(splits, momento, lambda _: True)
+
+
+def factor_de_acciones_desde(splits, momento) -> float:
+    """Por cuánto se ha multiplicado el NÚMERO de acciones desde `momento`.
+
+    Solo los desdoblamientos de verdad (`es_desdoblamiento`): cien Corteva siguen siendo
+    cien tras separar una filial, y con el factor del precio salían 666,5; al vender las
+    cien quedaban 566,5 fantasmas en cartera (revisión de las costuras, 24 dic). En un
+    canje sí cambian y no se sabe a cuántas: `describir` pide comprobarlo."""
+    return _producto(splits, momento, es_desdoblamiento)
+
+
+def _producto(splits, momento, cuenta) -> float:
     total = 1.0
     for cuando, factor in lista(splits):
-        if abrio_despues(cuando, momento):
+        if cuenta(factor) and abrio_despues(cuando, momento):
             total *= factor
     return total
 
@@ -106,7 +124,7 @@ def por_accion(valor: float | None, factor: float) -> float | None:
 
 
 def acciones(numero: float | None, factor: float) -> float | None:
-    """Un número de acciones en la escala de hoy."""
+    """Un número de acciones en la escala de hoy (`factor_de_acciones_desde`)."""
     return None if numero is None else numero * factor
 
 

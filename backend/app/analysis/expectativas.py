@@ -246,7 +246,9 @@ def en_la_escala_del_real(exp: dict, real: dict | None) -> dict:
         return exp
     splits = ((real or {}).get("detalle") or {}).get("desdoblamientos")
     cuando = exp.get("informacion_hasta") if exp.get("fuente_tipo") == "guidance" else exp.get("registrado_en")
-    factor = desdoblamientos.factor_desde(splits, cuando)
+    # El BPA publicado no baja porque se separe una filial, y el precio sí: cuentan las
+    # acciones. Con el factor del precio, Corteva «sorprendía» con 6,7 veces lo esperado.
+    factor = desdoblamientos.factor_de_acciones_desde(splits, cuando)
     if factor == 1.0:
         return exp
     return {**exp, **{k: desdoblamientos.por_accion(datos.numero(exp.get(k)), factor) for k in ("valor", "bajo", "alto")},

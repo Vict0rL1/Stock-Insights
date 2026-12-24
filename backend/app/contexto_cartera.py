@@ -61,8 +61,10 @@ class Lote:
     opened_at: datetime
     closed_at: datetime | None
     registrado_en: datetime | None
-    # Lo que hay que multiplicar las acciones guardadas (y dividir coste y stop).
+    # Entre lo que se dividen el coste y el stop guardados, y por lo que se multiplican
+    # las acciones: solo difieren tras una escisión (`desdoblamientos.es_desdoblamiento`).
     factor: float = 1.0
+    factor_acciones: float = 1.0
     # «se desdobló 10×1 el 10 jun 2024», para decirlo en la fila. None: ninguno.
     desdoblamiento: str | None = None
     # No se pudo comprobar si hubo alguno: van las cifras con los que se conocen, y se
@@ -89,15 +91,15 @@ def _se_sabe_la_escala(lote) -> bool:
     return lote.registrado_en is not None or bool(lote.opened_at.microsecond)
 
 
-def _factor_mas_protector(splits: list[dict] | None, desde: date) -> float:
-    """De todas las escalas en que pudo escribirse un lote, el factor de la que deja el
+def _escala_mas_protectora(splits: list[dict] | None, desde: date) -> date:
+    """De todas las escalas en que pudo escribirse un lote, el día de la que deja el
     stop más alto. Por encima de ese stop, lo está en cualquiera de ellas.
 
     Cien NVDA a 39,77 con el stop en 35, compradas en 2023 y anotadas ya tras el 10×1:
     ajustadas otra vez eran mil a 3,977 con el stop en 3,50, y a 30 salían «por encima»
     y ganando un 654 % (24 dic)."""
     dias = [desde, *(d for d, _ in desdoblamientos.lista(splits) if d > desde)]
-    return min(desdoblamientos.factor_desde(splits, d) for d in dias)
+    return min(dias, key=lambda d: desdoblamientos.factor_desde(splits, d))
 
 
 # --- Preguntar por los desdoblamientos --------------------------------------------------
@@ -228,29 +230,40 @@ def _sin_ruido(valor: float | None) -> float | None:
 def lote_de_hoy(lote: Position, symbol: str, consulta: Consulta) -> Lote:
     """`lote` en la escala de hoy: el único sitio que ajusta una posición. Puro."""
     desde, splits = escala_de(lote), consulta.splits
-    factor, dicho = desdoblamientos.factor_desde(splits, desde), desdoblamientos.describir(splits, desde)
-    dudosa = None
+    dicho, dudosa = desdoblamientos.describir(splits, desde), None
     if dicho and not _se_sabe_la_escala(lote):
-        factor, dudosa = _factor_mas_protector(splits, desde), f"{dicho} y no se sabe si la anotaste antes o después"
+        desde, dudosa = _escala_mas_protectora(splits, desde), f"{dicho} y no se sabe si la anotaste antes o después"
+    factor = desdoblamientos.factor_desde(splits, desde)
+    de_acciones = desdoblamientos.factor_de_acciones_desde(splits, desde)
     quantity, coste, stop, provisional = lote.quantity, lote.cost_basis, lote.stop, lote.stop_provisional
     if factor != 1.0:
         if provisional is None:
             # Si un lote antiguo es provisional se deduce de que su stop sea EXACTAMENTE
             # el punto medio de su clase: ajustado, un redondeo lo volvería «fijado».
             provisional = stop_guardado(stop, coste, clase_del_simbolo(symbol))["provisional"]
-        quantity = _sin_ruido(desdoblamientos.acciones(quantity, factor))
+        quantity = _sin_ruido(desdoblamientos.acciones(quantity, de_acciones))
         coste = _sin_ruido(desdoblamientos.por_accion(coste, factor))
         stop = _sin_ruido(desdoblamientos.por_accion(stop, factor))
     return Lote(
         id=lote.id, quantity=quantity, cost_basis=coste, stop=stop, stop_provisional=provisional,
         opened_at=lote.opened_at, closed_at=lote.closed_at, registrado_en=lote.registrado_en, factor=factor,
-        desdoblamiento=f"{dudosa}: comprueba las acciones y el precio de compra" if dudosa else dicho,
+        factor_acciones=de_acciones,
+        desdoblamiento=(f"{dudosa}: comprueba las acciones y el precio de compra" if dudosa else
+                        f"{dicho}: tus acciones siguen como las anotaste, compruébalas en tu broker"
+                        if dicho and de_acciones != factor else dicho),
         desdoblamientos_sin_comprobar=not consulta.al_dia, escala_dudosa=dudosa,
     )
 
 
 def leer_lote(service, lote: Position, symbol: str, *, insistir: bool = False) -> Lote:
     return lote_de_hoy(lote, symbol, desdoblamientos_desde(service, symbol, escala_de(lote), insistir=insistir))
+
+
+def leer_lote_guardado(service, lote: Position, symbol: str) -> Lote:
+    """El lote con los desdoblamientos que ya se conocen, sin preguntar por más: para los
+    vendidos, que no se vigilan y son uno por cada venta que se anotó nunca."""
+    copia = _copia_guardada(service, symbol)
+    return lote_de_hoy(lote, symbol, Consulta(list((copia or {}).get("splits") or []), copia is not None))
 
 
 # Lo que del bloque `price` de una señal va en la escala de la acción; lo demás son

@@ -270,6 +270,11 @@ def _linea_posicion(fila: dict, posicion: dict | None, decision: dict | None) ->
     else:
         estado = f"stop sin comprobar ({fila.get('motivo') or 'sin motivo'}): {precio}, {stop}"
     partes.append(estado)
+    # Como el correo: un «perforado» puede ser solo un desdoblamiento que no se conoce.
+    if fila.get("desdoblamientos_sin_comprobar") and fila["estado"] != "sin_comprobar":
+        partes.append("no se pudo comprobar si se ha desdoblado desde que se anotó: el stop podría ir en otra escala")
+    if fila.get("escala_dudosa"):
+        partes.append(f"{fila['escala_dudosa']}: su stop es el más alto de los posibles")
     if decision and decision.get("owned"):
         partes.append(f"la regla de la lista dice: {decision.get('label') or etiqueta(decision.get('action'))}")
     return "- " + "; ".join(partes) + "."

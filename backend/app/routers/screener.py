@@ -10,6 +10,7 @@ total.
 from __future__ import annotations
 
 from collections import Counter
+from datetime import timedelta
 
 from fastapi import APIRouter, Body, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -17,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import desdoblamientos, descarga_masiva
+from app import punto_en_el_tiempo as pit
 from app.analysis.backtest import metrics_from_period
 from app.analysis.fundamentals import derive_ratio_series, growth_summary, salto_de_acciones
 from app.analysis.markets import DEFAULT_MARKET, list_markets, load_market
@@ -40,7 +42,7 @@ from app.datos import Estado
 from app.db.engine import get_session
 from app.db.models import ScreenerPreset
 from app.deps import get_service
-from app.formato import fmt_num, plural
+from app.formato import ZONA_MERCADO, fmt_fecha, fmt_num, plural
 from app.providers.base import DataNotFoundError
 from app.providers.router import AllProvidersFailedError, fallo_de_las_fuentes
 from app.simbolos import Simbolo
@@ -194,16 +196,25 @@ def _vol_anual_pct(precio: dict | None) -> float | None:
     return round(diaria * (SESIONES_ANO**0.5), 2) if diaria else None
 
 
-def _splits(service: MarketDataService, symbol: str, del_ano: dict[str, list[dict]]) -> list[dict] | None:
-    """Los desdoblamientos sin gastar una llamada por empresa: los de su ficha si se
-    abrió hoy (todos los que hubo) y, si no, los del año que trae la descarga masiva.
-    Con el año basta para el precio (el último 10-K es de hace menos); para el BPA de hace
-    cinco ejercicios, no: `salto_de_acciones`."""
-    guardados = service.cache.get("splits", {"symbol": symbol})
-    if guardados is not None:
-        return guardados.get("splits")
-    # Nada del símbolo: no se sabe, que no es «no hubo ninguno» (`descarga_masiva`).
-    return del_ano.get(symbol)
+def _splits(service: MarketDataService, symbol: str, bloque: dict) -> list[dict] | None:
+    """Los desdoblamientos sin gastar una llamada por empresa: los del año que trae la
+    descarga masiva y, si se abrió su ficha hace poco, los de antes.
+
+    Los recientes salen SIEMPRE de la descarga que trajo el precio: es la escala en que
+    está. Con la copia de la ficha por delante, una empresa abierta ayer y desdoblada
+    10×1 hoy salía con un PER de 2,5 donde la lista del día decía 25 (revisión de las
+    costuras, 24 dic). Con el año basta para el precio (el último 10-K es de hace menos);
+    para el BPA de hace cinco ejercicios, no: `salto_de_acciones`."""
+    recientes = bloque["splits"].get(symbol)
+    if recientes is None:  # no se sabe, que no es «no hubo ninguno» (`descarga_masiva`)
+        return None
+    dia = pit.dia_utc((bloque["precios"].get(symbol) or {}).get("as_of"))
+    if dia is None:
+        return recientes
+    # La descarga cubre un año de cierres; 360 días, por si el primero cae en un puente.
+    limite = (dia - timedelta(days=360)).isoformat()
+    guardados = (service.cache.get("splits", {"symbol": symbol}) or {}).get("splits") or []
+    return [g for g in guardados if str(g.get("fecha")) < limite] + recientes
 
 
 # Por qué una empresa se queda sin puntuar por un FALLO, no porque no tenga datos.
@@ -213,7 +224,8 @@ SIN_CUENTAS_POR_UN_FALLO = "sin cuentas porque EDGAR falló"
 def _reunir(service: MarketDataService, market_data: dict, budget: int) -> dict:
     """Todo lo que necesitan los seis factores, sin gastar una llamada de más.
 
-    Devuelve {empresas, sin_datos, pendientes, fallidas, viejas, sin_ellas, sin_configurar, series}.
+    Devuelve {empresas, sin_datos, pendientes, fallidas, viejas, precios_viejos,
+    sin_ellas, sin_configurar, series}.
     `series` guarda los ratios ejercicio a ejercicio de cada empresa: es lo que
     alimenta el percentil histórico, y sale del mismo `financials` que ya se
     descargó para los factores.
@@ -227,12 +239,14 @@ def _reunir(service: MarketDataService, market_data: dict, budget: int) -> dict:
     `viejas`: las que van con la última copia guardada porque EDGAR no contesta, y
     `sin_ellas`: las que EDGAR contestó que no tiene. Canadá salía ordenada solo por el
     precio, con «—» y «Cob. 35 %», sin una palabra de por qué (24 dic).
+    `precios_viejos`: {símbolo: desde cuándo} de las que van con el precio de una copia
+    rescatada porque Yahoo no contesta.
     """
     empresas: list[dict] = []
     sin_datos: list[dict] = []
     pendientes: list[str] = []
     fallidas: list[dict] = []
-    viejas: list[str] = []
+    precios_viejos: dict[str, str | None] = {}
     sin_ellas: list[str] = []
     sin_configurar = 0
     series: dict[str, list[dict]] = {}
@@ -269,7 +283,7 @@ def _reunir(service: MarketDataService, market_data: dict, budget: int) -> dict:
                 # Con el BPA y las acciones en la escala del precio, que viene ya
                 # dividido por los desdoblamientos (`desdoblamientos.py`).
                 financials = desdoblamientos.ajustar_cuentas(
-                    edgar.pedir(symbol), _splits(service, symbol, bloque["splits"]))
+                    edgar.pedir(symbol), _splits(service, symbol, bloque))
             except DataNotFoundError:
                 financials = None  # EDGAR contestó que no la tiene: no es un fallo
                 sin_ellas.append(symbol)
@@ -280,8 +294,8 @@ def _reunir(service: MarketDataService, market_data: dict, budget: int) -> dict:
                 financials = None
                 sin_configurar += 1
                 restante += 1  # sin clave no se descargó nada: no gasta
-            if (financials or {}).get("estado") == Estado.VIEJO.value:
-                viejas.append(symbol)
+            if precio.get("estado") == Estado.VIEJO.value:
+                precios_viejos[symbol] = precio.get("as_of")
 
             metrics: dict = {}
             crecimiento: dict = {}
@@ -330,7 +344,7 @@ def _reunir(service: MarketDataService, market_data: dict, budget: int) -> dict:
             )
 
     return {"empresas": empresas, "sin_datos": sin_datos, "pendientes": pendientes,
-            "fallidas": fallidas, "viejas": viejas, "sin_ellas": sin_ellas,
+            "fallidas": fallidas, "viejas": edgar.viejas, "precios_viejos": precios_viejos, "sin_ellas": sin_ellas,
             "sin_configurar": sin_configurar, "series": series}
 
 
@@ -355,6 +369,11 @@ def _nota_de_cobertura(reunido: dict) -> str:
         n = len(reunido["viejas"])
         partes.append(f"{fmt_num(n, 0)} {plural(n, 'empresa va', 'empresas van')} con las últimas cuentas guardadas, "
                       "de hace más de un día: EDGAR no responde ahora.")
+    if reunido["precios_viejos"]:
+        n, dias = len(reunido["precios_viejos"]), sorted(filter(None, reunido["precios_viejos"].values()))
+        partes.append(f"{fmt_num(n, 0)} {plural(n, 'empresa va', 'empresas van')} con el precio "
+                      f"{f'del {fmt_fecha(dias[0], zona=ZONA_MERCADO)}' if dias else 'de una copia guardada'}: "
+                      "Yahoo no responde ahora.")
     if reunido["sin_configurar"]:
         partes.append(
             f"{fmt_num(reunido['sin_configurar'], 0)} empresas van sin cuentas porque falta EDGAR_USER_AGENT en "
@@ -453,7 +472,8 @@ def run_multifactor(
         "fallidas": reunido["fallidas"],
         # Con las cuentas de ayer porque EDGAR no contesta: están, pero no son las de hoy.
         "cuentas_viejas": reunido["viejas"],
-        "completo": not (reunido["pendientes"] or reunido["fallidas"] or reunido["viejas"] or reunido["sin_configurar"]),
+        "precios_viejos": sorted(reunido["precios_viejos"]),
+        "completo": not any(reunido[k] for k in ("pendientes", "fallidas", "viejas", "precios_viejos", "sin_configurar")),
         "nota_cobertura": _nota_de_cobertura(reunido),
         "nota_coste": (
             "Este screener no gasta ni una llamada más que la lista diaria: "

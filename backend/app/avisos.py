@@ -37,7 +37,6 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import punto_en_el_tiempo as pit
 from app import desdoblamientos, vigilancia
 from app.analysis import alertas as al
 from app.analysis.decision import stop_perforado
@@ -64,8 +63,9 @@ CIERRE = time(16, 0)
 # La pasada de las 16:15 todavía revisa: la cotización de las 16:00 es la del
 # cierre, y es la que decide si un stop terminó el día perforado.
 MARGEN_TRAS_EL_CIERRE = timedelta(minutes=20)
-# El resumen, con la primera pasada a partir de aquí: con el cierre ya publicado.
-HORA_DEL_RESUMEN = pit.CIERRE_PUBLICADO
+# El resumen, con la primera pasada a partir de aquí: diez minutos para que las
+# fuentes publiquen el cierre.
+HORA_DEL_RESUMEN = time(16, 10)
 # Con el mercado abierto y nadie mirando una alerta más de esto, el resumen no puede
 # decir que no saltó: el precio pudo cruzarla y volver. Son las tres pasadas perdidas
 # del umbral de los atascos; con dos, el hueco es de 45 minutos justos, y los cinco de

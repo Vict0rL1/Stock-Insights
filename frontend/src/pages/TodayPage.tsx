@@ -1600,6 +1600,12 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
           universo…» los minutos de una pasada. Ahora enseña la guardada con su
           antigüedad, o la primera pasada corta, y dice cómo va el resto. */}
       <ProgresoAnalisis lista={lista} onSeguir={lista.seguirCompletando} instantaneas={data?.instantaneas} />
+      {Boolean(data?.cuentas_viejas) && (
+        <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          {fmtNum(data?.cuentas_viejas, 0)} {plural(data?.cuentas_viejas ?? 0, 'empresa va', 'empresas van')} con las últimas
+          cuentas guardadas: EDGAR, el registro de donde salen, no responde ahora.
+        </p>
+      )}
 
       {error && <ErrorDeCarga que="la lista de hoy" error={error.mensaje} reintentar={error.reintentar} />}
 

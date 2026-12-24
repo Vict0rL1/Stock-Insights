@@ -569,6 +569,65 @@ def _alerta(factory, precio=900.0, creada=datetime(2024, 5, 6, tzinfo=UTC), op="
         s.commit()
 
 
+# Corteva separó una filial: Yahoo lo apunta en la columna de desdoblamientos.
+ESCISION = [{"fecha": "2026-10-01", "factor": 6.665}]
+EN_JUNIO = datetime(2026, 6, 2, 15, 0, tzinfo=UTC)
+
+
+def test_una_escision_baja_el_precio_y_deja_las_mismas_acciones(cartera):
+    """Cien Corteva salían 666,5 en la fila, los pesos y el tamaño de las ideas, y al
+    vender las cien quedaban 566,5 abiertas y vigiladas."""
+    c, servicio, factory = cartera
+    servicio.cotiza("CTVA", 12.0, splits=ESCISION)
+    pid = _lote(factory, "CTVA", 100.0, 75.0, 60.0, registrado=EN_JUNIO, abierta=EN_JUNIO)
+    (p,) = c.get("/api/portfolio").json()["positions"]
+    assert (p["quantity"], p["cost_basis"], p["market_value"]) == (100.0, pytest.approx(75 / 6.665), 1200.0)
+    assert p["stop"] == 9.01 and p["stop_estado"] == "por_encima"  # el stop sí va en la escala del precio
+    assert p["desdoblamiento"].endswith("tus acciones siguen como las anotaste, compruébalas en tu broker")
+    r = c.post(f"/api/portfolio/positions/{pid}/close", json={"exit_price": 12.0, "quantity": 40}).json()
+    assert r["restante"] == 60.0
+    assert c.post(f"/api/portfolio/positions/{pid}/close", json={"exit_price": 12.0, "quantity": 60}).json()["restante"] == 0.0
+    assert c.get("/api/portfolio").json()["positions"] == []
+
+
+def test_anotar_hoy_una_compra_de_antes_de_una_escision_guarda_sus_acciones(cartera):
+    c, servicio, factory = cartera
+    # El histórico viene ya dividido: aquel día cerró a 75.
+    servicio.cotiza("CTVA", 12.0, [(date(2026, 9, 1), 75 / 6.665), (date(2026, 12, 1), 12.0)], ESCISION)
+    r = c.post("/api/portfolio/positions", json={
+        "symbol": "CTVA", "quantity": 100, "cost_basis": 75, "opened_at": "2026-09-01"}).json()
+    assert "100 acciones a 75,00 son hoy 100 a 11,25" in r["aviso_desdoblamiento"]
+    with factory() as s:
+        assert s.get(Position, r["id"]).quantity == 100.0
+
+
+def test_lo_vendido_se_ensena_con_las_acciones_que_se_vendieron(cartera):
+    """Se anotaba la venta de 40 y «Posiciones cerradas» decía «4 acciones»."""
+    c, servicio, factory = cartera
+    pid = _lote(factory)
+    c.post(f"/api/portfolio/positions/{pid}/close", json={"exit_price": 140.81, "quantity": 40})
+    servicio.cache.set("splits", {"symbol": "NVDA"}, {"splits": NVDA})  # la que dejó la propia venta
+    servicio.llamadas.clear()
+    (x,) = c.get("/api/portfolio").json()["closed_positions"]
+    assert (x["quantity"], x["cost_basis"]) == (40.0, 39.77)
+    # Sin copia no se pregunta por ella: sale como se anotó, que es el mismo dinero.
+    servicio.cache = CacheFalsa()
+    (x,) = c.get("/api/portfolio").json()["closed_positions"]
+    assert (x["quantity"], x["cost_basis"]) == (4.0, 397.7)
+
+
+@pytest.mark.parametrize("fallo, detalle, dice", [
+    (vigilancia.VIEJO, "de hace 11 min", "solo hay un precio viejo para MSFT (de hace 11 min"),
+    (vigilancia.NO_COTIZA, "no ha vuelto a cotizar desde el 30 oct 2026", "ya no puede saltar"),
+])
+def test_no_saber_si_se_desdoblo_no_tapa_por_que_no_vale_el_precio(fallo, detalle, dice):
+    alerta = Alert(id=1, condition={"op": "gt", "price": 500.0}, active=True, created_at=ANTES, consecutive_errors=0)
+    v = vigilancia.evaluar_y_registrar(alerta, "MSFT", 490.0, fallo, detalle, datetime.now(UTC), Consulta())["veredicto"]
+    assert v["evaluable"] is False and dice in v["motivo"]
+    assert v["motivo"].endswith("Tampoco se pudo comprobar si MSFT se ha desdoblado desde que la pusiste.")
+    assert detalle in alerta.last_error
+
+
 def test_una_alerta_de_antes_no_salta_por_el_desdoblamiento(cartera):
     c, servicio, factory = cartera
     _alerta(factory)

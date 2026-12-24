@@ -437,6 +437,8 @@ export interface PortfolioPosition {
   /** «se desdobló 10×1 el 10 jun 2024», si pasó después de comprarla: las acciones,
    *  el coste y el stop de la fila van ya en la escala de hoy. */
   desdoblamiento?: string | null
+  /** No se pudo comprobar si hubo otro: la fila podría no ir en la escala del precio. */
+  desdoblamientos_sin_comprobar?: boolean
   /** `viejo` = precio rescatado de caché porque todas las fuentes fallaron. */
   precio_estado?: 'valido' | 'viejo' | 'desconocido'
   precio_antiguedad_segundos?: number | null
@@ -1059,6 +1061,8 @@ export interface TodayResponse {
   fallidas?: number
   /** Nada pendiente ni fallido: la lista cubre el mercado. */
   complete: boolean
+  /** Cuántas van con la última copia de sus cuentas porque EDGAR no responde. */
+  cuentas_viejas?: number
   fetched_now: number
   data_meta: UniversesMeta | Record<string, never>
   /** Las que no se pudieron puntuar. Sin `name` en una lista guardada de antes: quien
@@ -1169,6 +1173,11 @@ export interface StopDePosicion {
   /** Todos los precios que se miraron, el más reciente primero. */
   precios?: PrecioDelStop[]
   moneda: string | null
+  /** No se pudo comprobar si se ha desdoblado desde que se anotó: sus cifras podrían no ir
+   *  en la escala del precio. */
+  desdoblamientos_sin_comprobar?: boolean
+  /** Se ha desdoblado y no se sabe si se anotó antes o después: la frase que lo dice. */
+  escala_dudosa?: string
   /** El más alto de los de sus lotes (`portfolio.stop_del_lote`, el del Portafolio). */
   stop: number | null
   stop_fijado_al_abrir: boolean
@@ -1644,6 +1653,8 @@ export interface MultifactorResult {
   fallidas: { symbol: string; motivo: string }[]
   /** Con las últimas cuentas guardadas, ya caducadas: EDGAR no responde. */
   cuentas_viejas?: string[]
+  /** Con el precio de una copia guardada: Yahoo no responde. */
+  precios_viejos?: string[]
   /** Nada pendiente, fallido ni con cuentas viejas, y con EDGAR configurado. */
   completo: boolean
   nota_cobertura: string

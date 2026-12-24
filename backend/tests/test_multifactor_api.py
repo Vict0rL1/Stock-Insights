@@ -343,3 +343,39 @@ def test_sin_saber_los_desdoblamientos_no_hay_multiplos(client):
     mercado = {"sectors": {"Materials": [{"symbol": "CTVA", "name": "CTVA"}]}}
     (e,) = _reunir(service, mercado, 500)["empresas"]
     assert e["metrics"]["pe_ttm"] is None and e["market_cap"] is None and e["metrics"]["roe"] is not None
+
+
+def test_los_desdoblamientos_recientes_son_los_de_la_descarga_del_precio():
+    """Abierta ayer la ficha y desdoblada 10×1 hoy, la copia de ayer decía «ninguno» y el
+    PER salía 2,5 donde la lista del día decía 25."""
+    from types import SimpleNamespace
+
+    from app.routers.screener import _splits
+
+    viejo, hoy = {"fecha": "2020-08-31", "factor": 4.0}, {"fecha": "2026-12-24", "factor": 10.0}
+
+    def con(guardados, del_bloque):
+        cache = SimpleNamespace(get=lambda *_: None if guardados is None else {"splits": guardados})
+        bloque = {"splits": {} if del_bloque is None else {"X": del_bloque},
+                  "precios": {"X": {"last": 150.0, "as_of": "2026-12-24T15:00:00+00:00"}}}
+        return _splits(SimpleNamespace(cache=cache), "X", bloque)
+
+    assert con([viejo], [hoy]) == [viejo, hoy]
+    # Al revés: el precio se bajó antes de abrir y la ficha después. Va en la escala del precio.
+    assert con([viejo, hoy], []) == [viejo]
+    assert con(None, [hoy]) == [hoy]
+    assert con([viejo], None) is None  # el bloque no los trae: no se sabe
+
+
+def test_con_el_precio_de_una_copia_no_dice_universo_completo(client):
+    from app.datos import Estado
+
+    c, service = client
+    sano = service.get
+    service.get = lambda tipo, **kw: (
+        {**sano(tipo, **kw), "estado": Estado.VIEJO.value, "as_of": "2026-12-19T21:00:00+00:00"}
+        if tipo == "bulk_momentum" else sano(tipo, **kw))
+    d = _correr(c, budget=500)
+    assert d["completo"] is False and "Universo completo" not in d["nota_cobertura"]
+    assert "con el precio del 19 dic 2026: Yahoo no responde ahora" in d["nota_cobertura"]
+    assert len(d["precios_viejos"]) == len(d["ranking"])

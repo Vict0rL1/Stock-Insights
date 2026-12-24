@@ -707,6 +707,14 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
                                         {p.desdoblamiento}
                                       </span>
                                     )}
+                                    {p.desdoblamientos_sin_comprobar && (
+                                      <span
+                                        className="mt-0.5 inline-block rounded bg-amber-100 px-1 text-[10px] text-amber-800"
+                                        title="No se ha podido comprobar si se ha desdoblado desde que la anotaste: las acciones, el precio de compra y el límite podrían no ir en la escala del precio."
+                                      >
+                                        ¿desdoblada? sin comprobar
+                                      </span>
+                                    )}
                                   </td>
                                   <td className="px-2 py-1.5">
                                     <Sparkline valores={p.spark} width={52} height={20} />

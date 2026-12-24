@@ -134,15 +134,21 @@ def condicion_de_hoy(alerta, splits: list[dict] | None) -> dict:
 
 
 def con_los_desdoblamientos(veredicto: dict, alerta, symbol: str, consulta: desdoblamientos.Consulta | None,
-                            condicion: dict) -> dict:
+                            condicion: dict, *, con_precio: bool = True) -> dict:
     """El veredicto, diciendo en qué escala está el umbral y sin dar por bueno lo que no
     se pudo comprobar. `consulta` a None: quien llama no preguntó.
 
     Con Yahoo caído, «NVDA sube de 1.000» puesta antes del 10×1 (hoy, 100) decía «no se
     cumple, NVDA a 140,81» como si se hubiera comprobado (24 dic). Un «se cumple» avisa
-    igual, y lo dice; un «no se cumple» queda sin comprobar, como con un precio viejo."""
-    if consulta is None or not veredicto.get("evaluable"):
+    igual, y lo dice; un «no se cumple» queda sin comprobar, como con un precio viejo. Si
+    ya lo estaba por su precio, esto se añade a su motivo y no lo tapa."""
+    if consulta is None:
         return veredicto
+    if not veredicto.get("evaluable"):
+        if consulta.al_dia or not con_precio:
+            return veredicto
+        return {**veredicto, "motivo": f"{veredicto['motivo'].rstrip('.')}. Tampoco se pudo comprobar si {symbol} se ha "
+                                       "desdoblado desde que la pusiste."}
     if condicion != (alerta.condition or {}):
         veredicto = {**veredicto, "motivo": (
             f"{veredicto['motivo']} (pusiste {fmt_precio(alerta.condition['price'])}; {symbol} "
@@ -181,7 +187,6 @@ def evaluar_y_registrar(
     veredicto = alertas.evaluar(
         entrada, precio, ahora, error=detalle if fallo == ERROR else None
     )
-    veredicto = con_los_desdoblamientos(veredicto, alerta, symbol, consulta, condicion)
     # Lo que se guarda en `last_error` se lee solo: «Última causa:» del correo, la
     # línea del resumen, la etiqueta de Mi cartera. El detalle de un precio viejo es
     # nada más que su antigüedad, y el resumen decía «- MSFT (alerta): de hace 11 min.».
@@ -213,6 +218,10 @@ def evaluar_y_registrar(
                     "minutos pudo cruzar el umbral."
                 ),
             }
+    # Lo último, después de juzgar el precio: antes, de un precio de hace 11 minutos se
+    # leía «MSFT a 490,00» sin decir que era viejo, y de una que ya no cotiza, que no se
+    # sabía si se había desdoblado (revisión de las costuras, 24 dic).
+    veredicto = con_los_desdoblamientos(veredicto, alerta, symbol, consulta, condicion, con_precio=precio is not None)
     nueva = alertas.es_nueva(entrada, veredicto)
 
     if alerta.active:

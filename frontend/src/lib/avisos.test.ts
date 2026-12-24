@@ -335,6 +335,15 @@ describe('vender', () => {
     )
   })
 
+  it('perforado sin saber si se ha desdoblado: vender, y que lo compruebes antes (24 dic)', () => {
+    // AVGO a 1.700 con el stop en 1.400, frente a una cotización ya dividida.
+    const a = avisoDe({ stop: posicion({ precio: 170, stop: 1400, estado: 'perforado', desdoblamientos_sin_comprobar: true }) })
+    expect(a.tipo).toBe('vender')
+    expect(a.pasos[0]).toMatch(/^No se ha podido comprobar si se ha desdoblado .* antes de actuar\.$/)
+    const dudosa = avisoDe({ stop: posicion({ precio: 30, stop: 35, estado: 'perforado', escala_dudosa: 'se desdobló 10×1 el 10 jun 2024 y no se sabe si la anotaste antes o después' }) })
+    expect(dudosa.pasos[0]).toMatch(/^Se desdobló 10×1 el 10 jun 2024 y no se sabe .*: su límite es el más alto de los posibles\./)
+  })
+
   it('perforado con un precio viejo o solo por el cierre de la lista: se dice, con las dos cifras', () => {
     const a = avisoDe({
       stop: posicion({

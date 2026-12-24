@@ -227,7 +227,7 @@ function NotaDeCobertura({ data }: { data: MultifactorResult }) {
   if (!data.nota_cobertura) return null
   if (data.completo) return <p className="text-xs leading-relaxed text-slate-600">{data.nota_cobertura}</p>
   // Incompleto sin nada pendiente es que falló algo o falta la clave: relanzarlo no lo completa.
-  const fallo = Boolean(data.fallidas?.length || data.cuentas_viejas?.length) || data.pendientes.length === 0
+  const fallo = Boolean(data.fallidas?.length || data.cuentas_viejas?.length || data.precios_viejos?.length) || data.pendientes.length === 0
   return (
     <p
       role={fallo ? 'alert' : undefined}

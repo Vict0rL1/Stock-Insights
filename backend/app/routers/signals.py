@@ -814,7 +814,9 @@ def _score_symbols(
                 raw_by_symbol[symbol] = build_raw_factors(
                     metrics_edgar, momentum_map.get(symbol), None
                 )
-                context[symbol] = {"source": fuente_edgar or "edgar"}
+                context[symbol] = {"source": fuente_edgar or "edgar",
+                                   # Queda también en la instantánea del día.
+                                   **({"cuentas_viejas": True} if symbol in edgar.viejas else {})}
                 continue
 
         if fundamentals is None:
@@ -1602,6 +1604,7 @@ def _today(
     # empresas en vez de 502 (revisión 15, H1). Con la fuente aún caída, la
     # pantalla encadena como mucho `MAX_PASADAS_AUTO` pasadas y luego lo dice.
     complete = not pending and not fallidas
+    con_cuentas_viejas = sum(1 for s in ranked if s["context"].get("cuentas_viejas"))
     nombres = {c["symbol"]: c["name"] for c in market_data["companies"]}
 
     payload = {
@@ -1648,6 +1651,9 @@ def _today(
         # se reintentan, y con alguna la lista no está completa.
         "fallidas": len(fallidas),
         "complete": complete,
+        # Puntuadas con la última copia de sus cuentas porque EDGAR no contesta: el
+        # Multifactor lo decía y la lista, con los mismos datos, no (24 dic).
+        **({"cuentas_viejas": con_cuentas_viejas} if con_cuentas_viejas else {}),
         "fetched_now": fetch_budget.spent,
         # Con su nombre: Explorar también busca por él, y de «Marsh» decía que no
         # está en el S&P 500 con MMC sin puntuar (revisión del 24 dic).
@@ -1670,6 +1676,10 @@ def _today(
             f" {_sin_datos_por_un_fallo(len(fallidas))}: se reintentan en la pasada siguiente "
             "(«Seguir completando»)."
             if fallidas else ""
+        )
+        + (
+            f" {fmt_num(con_cuentas_viejas, 0)} van con las últimas cuentas guardadas: EDGAR no responde ahora."
+            if con_cuentas_viejas else ""
         ),
         "disclaimer": _aviso_de_la_lista(_frase_validacion(reglas)),
     }

@@ -216,5 +216,7 @@ describe('una alerta que ya saltó', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Crear alerta' }))
     expect(await screen.findByText('Ya tenías esa alerta de KO, y sigue vigilada.')).toBeVisible()
     await waitFor(() => expect(screen.getByPlaceholderText('Ticker')).toHaveValue(''))
+    // Y se puede crear otra: el botón se quedaba en «Creando…» para siempre (24 dic).
+    expect(screen.getByRole('button', { name: 'Crear alerta' })).toBeEnabled()
   })
 })

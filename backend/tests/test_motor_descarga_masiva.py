@@ -235,8 +235,8 @@ def test_una_empresa_que_ya_no_cotiza_sale_con_su_motivo_y_sin_precio(session_fa
     ("2026-12-24T10:14:35+00:00", True, False),   # Bitcoin: le quedan 14 horas de día
     ("2026-12-25T00:00:01+00:00", True, True),
     ("2026-12-24T18:00:00+00:00", False, False),  # 13:00 ET
-    ("2026-12-24T21:05:00+00:00", False, False),  # 16:05 ET: el cierre aún se está publicando
-    ("2026-12-24T21:10:00+00:00", False, True),
+    ("2026-12-24T21:19:00+00:00", False, False),  # 16:19 ET: el cierre aún se está publicando
+    ("2026-12-24T21:20:00+00:00", False, True),
     ("2026-12-25T03:00:00+00:00", False, True),   # las 22:00 ET del mismo día
     ("2026-12-27T10:00:00+00:00", False, True),
     ("2026-12-24", False, None), (None, False, None),  # sin hora no se puede saber
@@ -597,6 +597,10 @@ def test_con_edgar_caido_se_puntua_con_las_cuentas_de_ayer_sin_gastar_presupuest
     # A la tercera empresa se deja de preguntar por todas, y se vuelve a probar a las
     # cinco siguientes: 4 de 18, no 18 (cada una, tres intentos y tres segundos).
     assert len(set(caido.pedidos)) == 4
+    # Y se dice: el Multifactor lo decía y la lista, con las mismas cuentas, no.
+    assert d["cuentas_viejas"] == d["scored"] == 18
+    assert "18 van con las últimas cuentas guardadas" in d["note"]
+    assert all(s["context"]["cuentas_viejas"] for s in d["signals"])
 
 
 def test_edgar_que_se_recupera_a_mitad_se_vuelve_a_usar(session_factory):

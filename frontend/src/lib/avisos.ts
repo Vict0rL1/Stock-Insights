@@ -464,6 +464,13 @@ export function notasDelStop(p: StopDePosicion): string[] {
   const porClase = p.lotes_por_clase ?? 0
   const provisionales = p.lotes_provisionales ?? 0
   const notas: string[] = []
+  // Un «perforado» puede ser solo un desdoblamiento que no se conoce: diez AVGO a 1.700
+  // con el stop en 1.400, frente a una cotización ya dividida de 170. El correo lo decía
+  // y ninguna pantalla lo leía (revisión de las costuras, 24 dic). «Sin comprobar» ya lo
+  // trae en su motivo.
+  if (p.desdoblamientos_sin_comprobar && p.estado !== 'sin_comprobar')
+    notas.push('No se ha podido comprobar si se ha desdoblado desde que la anotaste: mira en tu broker cuántas acciones tienes antes de actuar.')
+  if (p.escala_dudosa) notas.push(`${p.escala_dudosa[0].toUpperCase()}${p.escala_dudosa.slice(1)}: su límite es el más alto de los posibles. Comprueba tus acciones y su precio de compra.`)
   if (p.stop === null) return notas
   const deQue =
     p.stop_provisional && p.stop_por_clase

@@ -32,6 +32,8 @@ class CuentasDeEdgar:
         self._seguidos = 0
         self._motivos: dict[str, str] = {}
         self._saltadas, self._espera = 0, PRIMERA_ESPERA
+        # Las servidas con una copia caducada: quien enseña el resultado lo dice.
+        self.viejas: list[str] = []
 
     @property
     def caida(self) -> bool:
@@ -51,6 +53,12 @@ class CuentasDeEdgar:
 
     def pedir(self, symbol: str) -> dict:
         """Como `service.get("financials")`, con sus mismos errores."""
+        cuentas = self._pedir(symbol)
+        if cuentas.get("estado") == Estado.VIEJO.value:
+            self.viejas.append(symbol)
+        return cuentas
+
+    def _pedir(self, symbol: str) -> dict:
         guardadas = self._guardadas(symbol)
         if guardadas is not None:
             return guardadas

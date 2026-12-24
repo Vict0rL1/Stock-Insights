@@ -110,3 +110,16 @@ def test_los_grupos_por_correlacion_no_se_numeran():
                                    [{"symbol": s, "peso": 0.3} for s in ("NVDA", "SPY", "KO")])
     grupos = [g for g in salida if g["dimension"] == "correlacion"]
     assert [(g["etiqueta"], g["miembros"]) for g in grupos] == [("Se mueven juntas", ["NVDA", "SPY"])]
+
+
+def test_berkshire_se_anota_como_la_escribe_la_lista(session_factory):
+    """«BRK-B» en cartera no casaba con el «BRK.B» de la lista del día, que podía decir
+    «Comprar» de algo que ya tenías."""
+    with session_factory() as s:
+        assert rp.get_or_create_instrument(s, "BRK-B").symbol == "BRK.B"
+        assert rp.get_or_create_instrument(s, "brk.b").id == rp.get_or_create_instrument(s, "BRK-B").id
+        # La que ya estaba de la otra forma se usa, no se duplica; y un par de cripto no es una clase.
+        s.add(Instrument(symbol="BF-B"))
+        s.commit()
+        assert rp.get_or_create_instrument(s, "BF.B").symbol == "BF-B"
+        assert rp.get_or_create_instrument(s, "BTC-USD").symbol == "BTC-USD"

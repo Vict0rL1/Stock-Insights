@@ -209,27 +209,18 @@ def sin_cotizar(ultimo_precio, ahora) -> bool:
     return dias is not None and dias > DIAS_SIN_COTIZAR
 
 
-# Desde qué hora (ET) la barra diaria de hoy trae ya el cierre: las 16:00 y diez
-# minutos para que las fuentes lo publiquen.
-CIERRE_PUBLICADO = time(16, 10)
-
-
 def sesion_cerrada(dia, descargado_en, todo_el_dia: bool = False) -> bool | None:
     """¿Había acabado la sesión de `dia` cuando se descargó su barra diaria?
 
     La última barra de una descarga es la del día en curso mientras se negocia, con el
     precio de ese momento. El 24 dic, a las 10:14 UTC, la lista escribía «cierre del 24
     dic» de Bitcoin con catorce horas de día por delante. `todo_el_dia`: lo que se
-    negocia sin parar (cripto), cuyo día acaba a las 00:00 UTC. Una bolsa que cierra
-    antes que Nueva York, o una media sesión, tardan más en darse por cerradas: es el
-    lado seguro. None si no se sabe el día o la hora de la descarga."""
+    negocia sin parar (cripto). Cuándo acaba, `cierre_de_la_barra`. None si no se sabe el
+    día o la hora de la descarga."""
     d, m = marca(dia), marca(descargado_en)
     if d is None or m is None or not m[1]:
         return None
-    if todo_el_dia:
-        return _dia(m[0]) > _dia(d[0])
-    local = m[0].astimezone(ZoneInfo(ZONA_MERCADO))
-    return local.date() > _dia(d[0]) or (local.date() == _dia(d[0]) and local.time() >= CIERRE_PUBLICADO)
+    return m[0] >= cierre_de_la_barra(_dia(d[0]), todo_el_dia)
 
 
 def barra_disponible(ts, decision, obtenido_en=None) -> bool:

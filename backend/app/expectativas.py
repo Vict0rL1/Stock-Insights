@@ -300,7 +300,7 @@ def _sale_en_la_fecha(evento: CatalystEvent, fin: str) -> bool:
     EDGAR (Home Depot, que lo llama por el año en que empieza). Sin fecha, no se sabe."""
     if not evento.fecha_prevista:
         return True
-    return 0 <= (date.fromisoformat(evento.fecha_prevista) - date.fromisoformat(fin)).days <= 120
+    return 0 <= (date.fromisoformat(evento.fecha_prevista) - date.fromisoformat(fin)).days <= ev.MAXIMO_DESDE_EL_CIERRE_DIAS
 
 
 def _fin_objetivo(evento: CatalystEvent, trimestres: list[dict]) -> str | None:

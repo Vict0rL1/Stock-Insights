@@ -58,8 +58,8 @@ def historico(service, symbol: str) -> dict:
 
     El que guardó una versión anterior no lo trae y vive seis horas: con él, el
     backtest volvería a ver los dividendos futuros y se guardaría como vigente. Se pide
-    otra vez, y si no llega se queda fuera. A Twelve Data no se le exige: se le pide sin
-    ajuste por dividendos (sin comprobar qué contesta: aquí está bloqueada)."""
+    otra vez, y si no llega se queda fuera. A Twelve Data no se le exige: no dice
+    cómo ajusta sus cierres y aquí está bloqueada, así que está sin comprobar (TODO.md)."""
     params = {"symbol": symbol, "interval": "1day", "outputsize": 5000}
     h = _pedir(service, "price_history", SIN_DATOS, **params)
 

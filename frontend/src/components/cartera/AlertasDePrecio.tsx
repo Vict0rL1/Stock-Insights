@@ -204,6 +204,8 @@ export function AlertasDePrecio() {
       setForm({ symbol: '', op: 'lt', price: '' })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error')
+    } finally {
+      setGuardando(false)
     }
   }
 
@@ -216,8 +218,6 @@ export function AlertasDePrecio() {
       await pedir({ symbol: a.symbol, op, price })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error')
-    } finally {
-      setGuardando(false)
     }
   }
 

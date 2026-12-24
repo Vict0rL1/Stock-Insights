@@ -53,7 +53,7 @@ from app.etiquetas import lista_en_texto, nombre_de_pais
 from app.formato import decimales_precio, fmt_dinero, fmt_fecha, fmt_frente, fmt_num, fmt_precio, plural
 from app.providers.base import DataNotFoundError
 from app.providers.router import AllProvidersFailedError
-from app.simbolos import Simbolo, validar_simbolo
+from app.simbolos import Simbolo, con_guion, con_punto, validar_simbolo
 
 router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
 watchlist_router = APIRouter(prefix="/api/watchlist", tags=["watchlist"])
@@ -63,14 +63,19 @@ watchlist_router = APIRouter(prefix="/api/watchlist", tags=["watchlist"])
 
 def get_or_create_instrument(session: Session, symbol: str, service=None) -> Instrument:
     """Busca el instrumento; si no existe lo crea, enriqueciéndolo con el
-    perfil si está en caché o disponible (sin romper si la API falla)."""
+    perfil si está en caché o disponible (sin romper si la API falla).
+
+    Una clase de acción se da de alta como la escribe la lista del día («BRK.B»): con
+    «BRK-B» en cartera, la lista no la reconocía y podía decir «Comprar» de algo que ya
+    tienes (24 dic). La que ya esté anotada de la otra forma se usa tal cual."""
     symbol = validar_simbolo(symbol)
-    instrument = session.execute(
-        select(Instrument).where(Instrument.symbol == symbol)
-    ).scalar_one_or_none()
+    formas = [symbol, con_punto(symbol), con_guion(symbol)]
+    anotadas = {i.symbol: i for i in session.execute(select(Instrument).where(Instrument.symbol.in_(formas))).scalars()}
+    instrument = next((anotadas[f] for f in formas if f in anotadas), None)
     if instrument is not None:
         return instrument
 
+    symbol = con_punto(symbol)
     instrument = Instrument(symbol=symbol)
     if service is not None:
         _rellenar_perfil(instrument, service)
@@ -906,8 +911,8 @@ def _cierre_de_entonces(service: MarketDataService, symbol: str, dia: date) -> f
 
 def _escala_de_lo_tecleado(
     service: MarketDataService, symbol: str, momento: datetime | date, precio: float, cantidad: float | None
-) -> tuple[float, str | None, bool]:
-    """(factor, aviso, comprobado) para llevar a la escala de hoy una operación de un día
+) -> tuple[float, float, str | None, bool]:
+    """(factor, factor de las acciones, aviso, comprobado) para llevar a la escala de hoy una operación de un día
     pasado. `momento`: el día, o el instante si se escribió con hora. `cantidad`, solo
     para el aviso; None, el lote entero. `comprobado` a False si pudo haber otro
     desdoblamiento que aún no se conoce: lo dice quien guarda.
@@ -921,6 +926,8 @@ def _escala_de_lo_tecleado(
     consulta = desdoblamientos_desde(service, symbol, momento, insistir=True)
     dia = pit.dia_utc(momento)
     factor, aviso = desdoblamientos.factor_desde(consulta.splits, momento), None
+    # Una escisión baja el precio y deja las mismas acciones.
+    de_acciones = desdoblamientos.factor_de_acciones_desde(consulta.splits, momento)
     if factor != 1.0:
         que = f"{symbol} {desdoblamientos.describir(consulta.splits, momento)}"
         sin_ajustar = tecleado_sin_ajustar(precio, _cierre_de_entonces(service, symbol, dia), factor)
@@ -928,14 +935,14 @@ def _escala_de_lo_tecleado(
             aviso = f"{que}: {fmt_precio(precio)} por acción son hoy {fmt_precio(desdoblamientos.por_accion(precio, factor))}."
         elif sin_ajustar:
             aviso = (f"{que}: {_cuantas_acciones(cantidad)} a {fmt_precio(precio)} son hoy "
-                     f"{fmt_num(desdoblamientos.acciones(cantidad, factor), 6, ceros=False)} a "
+                     f"{fmt_num(desdoblamientos.acciones(cantidad, de_acciones), 6, ceros=False)} a "
                      f"{fmt_precio(desdoblamientos.por_accion(precio, factor))}.")
         else:
-            factor = 1.0
+            factor = de_acciones = 1.0
         if sin_ajustar is None:
             aviso = (f"{que}, y {fmt_precio(precio)} no se puede casar con el precio de aquel día: se guarda tal "
                      "cual, como acciones y precio de hoy. Si son de antes, bórrala y anótala con las de hoy.")
-    return factor, aviso, consulta.al_dia
+    return factor, de_acciones, aviso, consulta.al_dia
 
 
 def _momento_tecleado(valor: str | None, momento: datetime) -> datetime | date:
@@ -968,7 +975,7 @@ def create_position(
     opened_at = _fecha_de_apertura(body.opened_at) or datetime.now(timezone.utc)
     # Se guarda en la escala de hoy, la de `registrado_en`: es la que se supone al leer.
     comprada = _momento_tecleado(body.opened_at, opened_at)
-    factor, aviso_desdoblamiento, comprobado = _escala_de_lo_tecleado(
+    factor, de_acciones, aviso_desdoblamiento, comprobado = _escala_de_lo_tecleado(
         service, instrument.symbol, comprada, body.cost_basis, body.quantity)
     if not comprobado:
         # Aquí se da por escrita en la escala de hoy: si hubo otro, ya no se ajustará.
@@ -976,7 +983,7 @@ def create_position(
             f"No se pudo comprobar si {instrument.symbol} se ha desdoblado{' otra vez' if factor != 1.0 else ''} desde el "
             f"{fmt_fecha(pit.dia_utc(comprada))}: se guarda {'así' if factor != 1.0 else 'como lo has escrito'}. Si lo "
             "ha hecho, tiene que ir con las acciones y el precio de hoy.")]))
-    cantidad = desdoblamientos.acciones(body.quantity, factor)
+    cantidad = desdoblamientos.acciones(body.quantity, de_acciones)
     coste = desdoblamientos.por_accion(body.cost_basis, factor)
 
     # El stop se fija AHORA, con la volatilidad de hoy, y no se vuelve a
@@ -1153,10 +1160,10 @@ def close_position(
             raise HTTPException(status_code=422, detail=(
                 f"La venta ({fmt_fecha(cerrada_en.date())}) no puede ser anterior a la compra ({fmt_fecha(abierta.date())})."))
         # Una venta de antes de un desdoblamiento, con el precio de aquel día.
-        factor, aviso_desdoblamiento, comprobado = _escala_de_lo_tecleado(
+        factor, de_acciones, aviso_desdoblamiento, comprobado = _escala_de_lo_tecleado(
             service, symbol, cerrada_en, body.exit_price, body.quantity)
         precio = desdoblamientos.por_accion(body.exit_price, factor)
-        vendidas = lote.quantity if body.quantity is None else desdoblamientos.acciones(body.quantity, factor)
+        vendidas = lote.quantity if body.quantity is None else desdoblamientos.acciones(body.quantity, de_acciones)
         sin_saber = (f"No se pudo comprobar si {symbol} se ha desdoblado desde que la anotaste"
                      if lote.desdoblamientos_sin_comprobar or not comprobado else
                      f"{symbol} {lote.escala_dudosa}" if lote.escala_dudosa else None)
@@ -1176,7 +1183,7 @@ def close_position(
         else:
             # Las cantidades, en la escala de la fila: las dos comparten `registrado_en`.
             cerrada = Position(
-                instrument_id=position.instrument_id, quantity=vendidas / lote.factor, cost_basis=position.cost_basis,
+                instrument_id=position.instrument_id, quantity=vendidas / lote.factor_acciones, cost_basis=position.cost_basis,
                 opened_at=position.opened_at, stop=position.stop, stop_provisional=position.stop_provisional,
             )
             session.add(cerrada)
@@ -1247,7 +1254,7 @@ def get_portfolio(
     service: MarketDataService = Depends(get_service),
 ):
     """Portafolio con P&L no realizado, pesos y exposición sectorial."""
-    from app.contexto_cartera import leer_lotes
+    from app.contexto_cartera import leer_lote_guardado, leer_lotes
 
     rows = leer_lotes(session, service, lambda p: p.closed_at is None)
     _completar_perfiles(session, service, [i for _, i in rows])
@@ -1287,16 +1294,18 @@ def get_portfolio(
             }
         )
 
-    # Las cerradas, como se anotaron: su resultado ya está en `realized_pnl`, y
-    # preguntar por los desdoblamientos de todo lo que se vendió alguna vez costaría
-    # una llamada por símbolo al día para no cambiarlo. Después de las abiertas: la
-    # cotización de estas enseña la moneda del instrumento.
+    # Las cerradas, en la escala de hoy con lo que ya se sabe (al vender se acaba de
+    # consultar): se anotaba la venta de 40 y aquí decía «4 acciones». Sin preguntar por
+    # más, que sería una llamada al día por cada símbolo vendido alguna vez; su resultado
+    # ya está en `realized_pnl`. Después de las abiertas: la cotización de estas enseña la
+    # moneda del instrumento.
     closed = [
         {
             "id": position.id,
             "symbol": instrument.symbol,
-            "quantity": position.quantity,
-            "cost_basis": position.cost_basis,
+            "quantity": (lote := leer_lote_guardado(service, position, instrument.symbol)).quantity,
+            "cost_basis": lote.cost_basis,
+            **({"desdoblamiento": lote.desdoblamiento} if lote.desdoblamiento else {}),
             "realized_pnl": position.realized_pnl,
             "opened_at": _utc_iso(position.opened_at),
             "closed_at": _utc_iso(position.closed_at),
