@@ -2595,7 +2595,7 @@
      "guardado_en": null,
      "medido": null,
      "n_operaciones": null,
-     "version_metodo": 3,
+     "version_metodo": 4,
      "vigente": null
     }
    },
@@ -5144,7 +5144,7 @@
      "guardado_en": null,
      "medido": null,
      "n_operaciones": null,
-     "version_metodo": 3,
+     "version_metodo": 4,
      "vigente": null
     }
    },
@@ -7696,7 +7696,7 @@
      "guardado_en": null,
      "medido": null,
      "n_operaciones": null,
-     "version_metodo": 3,
+     "version_metodo": 4,
      "vigente": null
     }
    },

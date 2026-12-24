@@ -64,9 +64,8 @@ Hace falta tu ordenador, tus claves o tu criterio.
 - **El registro de aciertos no calcula significación.** Con pocas observaciones manda el azar.
 
 ### Del motor
-- **Con patrimonio negativo, las más endeudadas puntúan como las de menos deuda** (McDonald's,
-  Boeing): deuda/capital y ROE cambian de signo. La ficha y el informe ya lo dicen; quitarlos de
-  la puntuación mueve la lista del día y espera la decisión de Victor.
+- **El patrimonio negativo no resta en la puntuación**, solo deja sin valor el ROE y la
+  deuda/capital: la carga de la deuda la mide la cobertura de intereses (`docs/MOTOR.md`).
 - **Las reglas son razonables, no están demostradas** hasta que el backtest diga algo.
 - **Sesgo de supervivencia**: el universo son empresas que existen hoy.
 - **El sentimiento no está validado.** Solo entra en Señales, si marcas la casilla; nunca en la
