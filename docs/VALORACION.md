@@ -13,17 +13,44 @@ partir de datos** (EDGAR + precios cacheados); la narrativa en prosa es un
 botón aparte, opcional, y va etiquetada como IA.
 
 La pieza que no existía en ningún otro sitio de la app es **valoración frente
-a su propia historia**: series de P/E, P/B y FCF yield reconstruidas mes a mes
+a su propia historia**: series de P/E, P/B y rentabilidad por FCF reconstruidas mes a mes
 con disciplina point-in-time (cada punto usa el ejercicio que ya estaba
 publicado en esa fecha), y el percentil donde cae el múltiplo actual dentro de
-su propio rango de 10 años. Responde a "¿está cara o barata frente a sí
-misma?", que suele informar más que compararla con el mercado.
+su propio rango. Responde a "¿está cara o barata frente a sí
+misma?", que suele informar más que compararla con el mercado. Cada múltiplo dice
+desde cuándo hay historia (`desde` y `hasta`, «15 observaciones desde el 22 oct
+2025») y `years_covered` es lo medido, no lo pedido: EDGAR da como mucho ocho
+ejercicios, y una empresa con quince meses en bolsa se rotulaba «10 años».
 
-Va con dos advertencias que el módulo no esconde: los múltiplos usan el EPS
+Los precios de esa serie son los que hubo, sin restarles los dividendos repartidos
+después, como en los backtests (`close_sin_dividendos`; `docs/MOTOR.md`,
+«Point-in-time de verdad»): con ellos restados, Verizon parecía hoy cara frente a su
+historia (percentil 89; con el cierre de verdad, 62). Si Yahoo solo dejó en la caché
+los ajustados, `caveats` lo avisa.
+
+Va con dos advertencias que el módulo no esconde: los múltiplos usan el BPA
 anual publicado (no TTM trimestral), así que la serie es más rugosa que la de
 un terminal profesional; y **cotizar barato frente a su historia no implica
 estar infravalorada** — una empresa en declive estructural se abarata de forma
 permanente. Esa es la trampa de valor clásica, y la app la nombra.
+
+**El crecimiento de hoy acaba en el último ejercicio.** Si ese ejercicio no trae una
+partida, no hay crecimiento de esa partida y `motivos` dice por qué
+(`fundamentals.growth_summary`, el mismo para el DCF y los puntos de tesis): medido
+hasta el último que la tuviera, unos ingresos sin leer desde 2020 daban «crecimiento
+fuerte» a favor. Los años se cuentan por las fechas de cierre, no por posiciones.
+
+**Un ratio con el denominador negativo no tiene lectura, y eso es peor que un ratio
+alto, no un dato que falta.** Con el patrimonio neto en cero o por debajo, el ROE y la
+deuda/capital van sin cifra, y con el capital invertido (patrimonio más deuda menos
+efectivo) en cero o por debajo, el ROIC (`sin_lectura` en cada ejercicio de
+`fundamentals.derive_ratio_series`, con el motivo; la clave solo existe cuando pasa).
+McDonald's, con 40 mil M de deuda y −1,8 mil M de patrimonio, salía «Deuda/capital
+−22,33 (bajo)» y sin riesgos. En el informe es un riesgo alto, «Patrimonio negativo»,
+la casilla dice por qué va vacía (`deuda_capital_motivo`) y no se nombra como «falta».
+Con un solo ejercicio así tampoco hay tendencia del endeudamiento: los años que quedan
+se saltan justo el peor. La puntuación de la lista del día aún no lo hace
+(`docs/MOTOR.md`).
 
 La sección **Lectura conjunta** sintetiza qué dicen los datos con su postura
 (constructiva / mixta / cautelosa), lo que juega a favor y en contra, y —
@@ -68,6 +95,41 @@ identificado» con el calendario caído (revisión 13). Es contexto para
 entender la empresa, no la decisión: quien dice comprar o vender es el motor de
 decisión (`docs/MOTOR.md`), con sus reglas y sus niveles.
 
+## Las cuentas y el precio: la misma escala y la misma acción
+
+Un PER o un valor por acción divide dos cifras de sitios distintos, y puede fallar de
+dos maneras sin que nada lo delate.
+
+**La escala.** El precio viene ajustado por los desdoblamientos y EDGAR da el BPA y las
+acciones como se presentaron. Se llevan a la escala del precio al leerlos, con los
+desdoblamientos de Yahoo (`desdoblamientos.cuentas_de_hoy`), contando desde el día en
+que se presentó cada cifra, y las acciones de cada ejercicio salen de su propio 10-K
+(`docs/DATOS.md`): con las del anterior, el DCF de Netflix (10×1 en noviembre de 2025)
+salía entre 224 y 1.020 con el precio en 64,75; son 22,7–104. Cuando se ha ajustado algo
+se dice: `nota_escala` en `GET /api/stocks/{s}/financials`, al final de `nota_supuestos`
+en el módulo («…la acción se desdobló 25×1 el 6 abr 2026») y en `caveats` del informe. La
+ficha y el informe la pintan junto al rango (`aviso_acciones`) y bajo las cifras clave.
+
+Tras una **escisión** posterior a las cuentas, el beneficio y la caja del filing aún incluyen
+lo que se separó: se da el valor con un aviso que lo dice, y la capitalización se contrasta con
+las acciones que se presentaron, no con las llevadas a la escala del precio.
+
+**La acción.** Un ADR reúne varias acciones ordinarias, y las del filing son las
+ordinarias: PDD (1 = 4) salía con un PER de 38, y es 10. `valuation.base_de_acciones`
+contrasta el precio por las acciones del filing con la capitalización del perfil, en la
+misma moneda:
+
+| Contraste | Qué se da |
+|---|---|
+| Se separan 1,5 veces como mucho (`MARGEN_DE_CAPITALIZACION`) | Todo. En ese margen caben un año de recompras o de ampliaciones |
+| Se separan más: un ADR, otra clase de acción o una ampliación grande | Ni PER, ni rentabilidad por FCF, ni DCF, ni múltiplos históricos, y el motivo lleva las dos cifras. En el módulo es un 422, y con las acciones que escribas tú, en la escala del precio, sí valora |
+| No se puede contrastar: el perfil no llegó, es de otra fecha, no trae la capitalización o la da en otra moneda | Todo, con un aviso que dice cuál de las causas fue. «No se pudo comprobar» no es «cuadra» |
+| No se sabe si la acción se ha desdoblado (Yahoo no contestó, o solo queda una lista de antes de la última apertura) | Nada por acción, salvo que la capitalización cuadre con un margen de 1,2 (`SALTO_DE_ACCIONES`, que no deja pasar un 3×2): entonces vale el último ejercicio. Los anteriores no, así que tampoco hay múltiplos históricos, ni crecimiento del BPA, ni la señal «sin nuevas acciones» de Piotroski |
+
+Con tus acciones no se contrasta nada: mandan las tuyas. En qué moneda da Finnhub la
+capitalización de un ADR está sin comprobar: si no es en dólares, saldrá con el aviso, no
+sin PER.
+
 ## Módulo de valoración: rangos, no precios objetivo
 
 Cuatro piezas que contestan preguntas distintas, y ninguna basta sola.
@@ -106,6 +168,13 @@ descuenta un 14 %» como si fuera un hecho medido sería exactamente la falsa
 precisión que esta app existe para evitar, así que lo que se devuelve es la curva
 entera.
 
+La búsqueda va de una caída del 50 % a un crecimiento del 60 % anual, y un descuento
+que se sale dice por qué lado (`texto` en su punto: «más del 60 %», «una caída de más
+del 50 %»). La nota y el resumen nombran qué descuentos se midieron y qué pide el resto:
+a 120 veces el FCF se leía «46 %–58 % según la tasa que uses» cuando al 10, 11 y 12 % ni
+un 60 % anual basta. «En todo el rango» se dice solo si es verdad, y la frontera con el
+histórico (`wacc_de_cruce`) puede caer en un descuento sin solución por arriba.
+
 El margen implícito, en cambio, tiene **solución cerrada**: el valor de empresa es
 proporcional al margen de FCF, así que despejarlo es una división, no una
 búsqueda numérica. Separa las dos palancas — un precio se justifica creciendo
@@ -125,7 +194,9 @@ múltiplo predicho sea una predicción fuera de muestra.
 Con seis pares y dos regresores quedan **tres grados de libertad**, así que
 cualquier predicción puntual sería una ficción estadística. Se devuelve el
 intervalo de predicción, que es lo matemáticamente correcto y además ancho, que
-es lo honesto. Tres guardianes lo protegen:
+es lo honesto. Se sirve cortado en cero: por debajo la muestra no pone límite, y se
+escribe «hasta 34,66» en vez de «−0,34–34,66» (tampoco hay un precio negativo). El
+ajuste y su R² no cambian. Cuatro guardianes lo protegen:
 
 - **Muy pocos pares** (< 5) → no se regresa, se cae a los cuartiles crudos y se
   declara que NO están ajustados.
@@ -134,6 +205,10 @@ es lo honesto. Tres guardianes lo protegen:
   suelen crecer, así que crecimiento y calidad van de la mano; `inv()` no falla en
   ese caso, **devuelve basura**. Se comprueba el índice de condición de Belsley
   sobre las columnas escaladas, y por encima de 30 se rehúsa a ajustar.
+- **Un múltiplo negativo** → si el ajuste es fiable pero el intervalo entero queda bajo
+  cero, no hay `precio_implicito`, y la nota dice por qué: el objetivo se parece demasiado
+  poco a sus pares. No se cae a los cuartiles crudos, que quedan para cuando el ajuste no
+  es fiable: achacárselo a un ajuste con R² de 0,99 cambiaba la acción de lado.
 
 La t crítica va tabulada en vez de traer scipy: con tres grados de libertad usar
 1,96 estrecharía el intervalo casi a la mitad — justo el error que el módulo
@@ -196,7 +271,7 @@ Lo que tenía cada uno:
 | Resultado | Un rango por escenario (±2 pp de crecimiento, ±1 pp de WACC, tres cifras significativas), rango global y qué supuesto manda | Un valor por escenario (tres precios objetivo) y la matriz WACC × crecimiento | Un valor por escenario |
 | Deuda neta desconocida | 422 que lo dice | Campo vacío que hay que escribir | Cada escenario «indeterminado» |
 | Deuda parcial (Ronda 2) | `deuda_parcial` y `nota_deuda` | `deuda_parcial` y `nota_deuda` | No la leía (`total_debt`) |
-| Sin acciones | 422 | Valor total de la empresa en vez de por acción, también en la matriz «valor/acción» (M4) | No se precargaba |
+| Sin acciones | 422, también si las del filing no son las de la acción que cotiza (arriba) | Valor total de la empresa en vez de por acción, también en la matriz «valor/acción» (M4) | No se precargaba |
 | Entradas editables | Por API sí; en pantalla solo los escenarios | FCF, deuda neta, acciones y años | No |
 
 Lo que se portó al módulo: los campos **Tus entradas** (deuda neta, FCF de partida,
@@ -262,7 +337,8 @@ prosa no entra en el canon):
   alcista que se usan sean los propuestos e intercambiados (FCF negativo), no solo
   sin cuerpo: «Recalcular» tras escribir la deuda neta la borraba.
 - **Un 422 de un dato que falta lleva la cabecera `X-Dato-Que-Falta`** con el campo
-  del cuerpo (`base_fcf`, `net_debt` o `shares_outstanding`); el `detail` no cambia.
+  del cuerpo (`base_fcf`, `net_debt` o `shares_outstanding`, también cuando las del
+  filing no son las de la acción que cotiza); el `detail` no cambia.
   Con ella, el campo vacío de «Tus entradas» dice «sin dato en el filing» en vez de
   prometer «la del filing» junto al 422 que dice que no la trae.
 - Un fallo que no es un dato que falta (un 502 de EDGAR) al recalcular la misma
@@ -275,13 +351,23 @@ prosa no entra en el canon):
   recorridos son 0 %) y lo dice, un centro de cero es un valor (no «no producen un
   valor»), y la nota del rango de cada escenario dice que es un solo punto.
 - **El `dcf` del informe completo lleva `disponible`.** Con el FCF de partida no
-  positivo, sin FCF o sin acciones el informe no lo precarga (Victor decidió que se
+  positivo, sin FCF, sin acciones o con las de otra acción el informe no lo precarga (Victor decidió que se
   quede así), pero ya no calla: `{"disponible": false, "motivo": …}`, y el informe lo
   pinta con el enlace al módulo (`rutaValoracion`), que sí lo valora. Antes era
   `null` y la sección desaparecía.
 - En la ficha, la pulsación de «Qué cambió» vale para la visita, no solo para el
   símbolo: buscar la misma empresa desde su ficha y volver «atrás» a
   `?pestana=novedades` ya no lo monta ni congela otra vez.
+
+**El DCF de un banco avisa** (`aviso_financiera`, junto al rango en el módulo, en la
+ficha y en el `dcf` del informe; solo cuando pasa). El flujo operativo de una financiera
+mueve préstamos, depósitos y reservas, no caja libre, y Capital One salía «379 – 1.270»
+con el precio en 170,83, tan seguro como cualquier otra. No basta con el sector: Visa y
+Mastercard también lo son y su DCF tiene sentido. Lo que las separa es el balance, que en
+un banco o una aseguradora no distingue el activo corriente
+(`valuation.aviso_de_financiera`). No bloquea ni cambia el cálculo, y con tu propio FCF
+de partida no sale. La rentabilidad por FCF, la conversión a caja y el DCF inverso de la
+ficha siguen sin avisarlo.
 
 **La moneda de las entradas** (decisión de Victor del 30 nov; golden `dcf_modulo`
 con su visto bueno del 1 dic). `entradas.moneda` en `POST /api/valuation/{s}` y en el
@@ -296,8 +382,8 @@ de la empresa en el resto de la app; sin moneda, sin código. Las acciones no so
 importe y van sin ella.
 
 **`GET /api/stocks/{s}/valuation/defaults` y `POST /api/stocks/{s}/valuation/dcf`
-son alias obsoletos durante una versión**: responden lo de siempre (el golden
-`dcf_ficha` lo congela) y, desde el 30 nov, los valores de partida llevan `moneda`,
+son alias obsoletos durante una versión**: responden lo de siempre, con las acciones en
+la escala del precio (el golden `dcf_ficha` lo congela) y, desde el 30 nov, los valores de partida llevan `moneda`,
 la de los estados financieros (EDGAR la declara: solo lee hechos en USD), para
 rotular el FCF y la deuda con su código; sin ella, `null` y no se supone, van marcados `deprecated` en OpenAPI y con las cabeceras
 `Deprecation: true` y `Link: </api/valuation/{s}>; rel="successor-version"`, y su

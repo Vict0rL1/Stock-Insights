@@ -48,17 +48,17 @@ en declive se nombra por lo que es: la trampa de valor clásica.
 
 Las demás vistas siguen ahí: **Todas las que califican**, **Vigilar**, **Mi
 cartera** y **Todas**. No hay que elegir universo ni configurar nada — se
-filtra por sector o se busca por ticker, y cada fila se despliega para ver los
-niveles concretos y de dónde sale la puntuación.
+filtra por sector o se busca por ticker o nombre, y cada fila se despliega para
+ver los niveles concretos y de dónde sale la puntuación.
 
 ### Mercados
 
 | Mercado | Empresas | Por qué así |
 |---|---|---|
 | **EE. UU. — S&P 500** | 502 | Los componentes del índice, por sector GICS. Todas reportan a la SEC, así que EDGAR cubre sus fundamentales gratis. |
-| **NASDAQ — grandes cotizadas** | 310 | Las mayores del NASDAQ por bolsa y tamaño. **No se presenta como el índice Nasdaq-100**: no hay fuente pública de su composición que se pueda automatizar, y afirmar que lo es sería atribuirle una precisión que el dato no tiene. |
+| **NASDAQ — grandes cotizadas** | 276 | Las mayores del NASDAQ por bolsa y tamaño, sin preferentes, warrants, fondos ni símbolos que ya no existen. **No se presenta como el índice Nasdaq-100**: no hay fuente pública de su composición que se pueda automatizar, y afirmar que lo es sería atribuirle una precisión que el dato no tiene. |
 | **Cripto — grandes por capitalización** | 20 | **Sin estados financieros no hay valor ni calidad: la puntuación es momentum y nada más.** La app lo avisa en pantalla antes de enseñar ninguna idea, y el motor de convicción penaliza sola una idea sostenida por un factor único. Lista curada por capitalización y liquidez — no viene de un índice publicado, a diferencia de los mercados de acciones. |
-| **Canadá — cotizadas en EE. UU.** | 44 | Grandes canadienses con cotización en NYSE/NASDAQ. **Se usan sus tickers estadounidenses a propósito**: esas empresas presentan formulario 40-F ante la SEC, así que tienen los mismos datos que una estadounidense. Con los tickers de Toronto habría que bajar a yfinance, que el proyecto solo admite como respaldo. |
+| **Canadá — cotizadas en EE. UU.** | 44 | Grandes canadienses con cotización en NYSE/NASDAQ. **Se usan sus tickers estadounidenses a propósito**: esas empresas presentan formulario 40-F ante la SEC, así que tienen los mismos datos que una estadounidense. Con los tickers de Toronto habría que bajar a yfinance, que el proyecto solo admite como respaldo. Emera (EMA) sale sin puntuar: es la única eléctrica y no hay con quién compararla. |
 
 **Los sectores, en español** (decisión de Victor, 30 nov). Los universos traen el nombre GICS
 en inglés («Health Care», «Information Technology») y así se guarda, se sirve (`sector_name`,
@@ -79,11 +79,16 @@ respaldo pero no como fuente única de un mercado entero. La vista **Acciones**
 sí analiza cualquier ticker que la fuente reconozca, esté o no en los universos.
 
 **Nada queda inalcanzable.** Las vistas por acción son un filtro, no un recorte:
-**Todas** lleva el universo entero —favorables, neutrales y a evitar— con
-buscador por ticker o nombre. Casi la mitad del S&P 500 cae en la franja neutral,
-y si no se pudiera consultar, buscar una empresa concreta y no encontrarla
-parecería que el modelo no la cubre cuando en realidad la ha puntuado y ha salido
-del montón.
+**Todas** lleva el universo entero —favorables, neutrales y a evitar—. Casi la
+mitad del S&P 500 cae en la franja neutral, y si no se pudiera consultar, buscar
+una empresa concreta y no encontrarla parecería que el modelo no la cubre cuando
+en realidad la ha puntuado y ha salido del montón. Se busca desde cualquier vista
+(`docs/PLAN_NAVEGACION.md`), por nombre y por símbolo, con punto o con guion
+(«BRK.B», «BRK-B»), también entre las que no se pudieron puntuar. **«No está en
+EE. UU. — S&P 500» solo se dice si es verdad**: cuando la lista da cuenta de todas
+las del mercado, puntuadas o en `unavailable` (`symbol`, `name` y `reason`). Si no,
+dice si está en otra vista, si está sin puntuar y por qué, o que la lista va a
+medias.
 
 **Los mercados son vistas, no particiones.** El NASDAQ se solapa con el S&P 500
 (unas 150 empresas) y eso es correcto: se mira un mercado cada vez, y una
@@ -97,11 +102,29 @@ caro que un z-score global (uno por sector en vez de uno solo) pero es la única
 forma honesta de producir una lista única: comparar el P/E de un banco con el
 de una tecnológica premiaría a sectores enteros por tener múltiplos
 estructuralmente bajos. Un sector con menos de 3 empresas puntuables se
-descarta entero en vez de contaminar la lista con z-scores sin sentido.
+descarta entero en vez de contaminar la lista con z-scores sin sentido, y sus
+empresas van a `unavailable` con el motivo que toque: no hay con quién
+compararlas, o falló una fuente y se reintenta en la pasada siguiente.
+
+**Las cuentas van en la escala del precio.** El precio de la descarga masiva
+viene ya dividido por los desdoblamientos, y EDGAR da el BPA y las acciones como
+se presentaron: Booking (25×1 en abril de 2026, tras su último 10-K) salía con un
+PER de 0,9 en vez de 23 y pasaba del puesto 34 al 4 de su sector. Se ajustan con
+los `splits` de esa misma descarga (un año, sin gastar ninguna llamada:
+`desdoblamientos.ajustar_cuentas`); si no se sabe si hubo alguno, no hay PER, P/B
+ni rentabilidad por FCF. Cómo se hace en la ficha y en el DCF está en
+`docs/VALORACION.md`.
+
+**Con patrimonio negativo, la puntuación aún lee dos ratios del revés.** El P/B
+queda sin valor, pero el ROE y la deuda/capital salen con el signo cambiado, así
+que McDonald's (40 mil M de deuda, −1,8 mil M de patrimonio) puntúa entre las de
+menos deuda. Pasa igual en el Multifactor y en los dos backtests; el informe, las
+tesis y el percentil histórico ya no los leen. Quitarlos mueve la lista del día:
+espera la decisión de Victor (`backtest.metrics_from_period`).
 
 ### Precio y minigráfico gratis
 
-Cada fila muestra el último cierre, la variación del día y un minigráfico del
+Cada fila muestra el último precio, la variación del día y un minigráfico del
 último año; al desplegarla, el rango de 52 semanas y en qué percentil de ese
 rango cotiza. **No cuesta ninguna llamada adicional**: la descarga masiva que
 el momentum ya hacía por sector trae un año de cierres diarios y solo usaba dos
@@ -109,8 +132,17 @@ puntos. Pedir una cotización por empresa serían ~500 llamadas contra un tier d
 60/min — inviable; derivarlas de lo ya descargado es gratis.
 
 El precio hereda la frescura de esa descarga (caché de 6 h, fuente yfinance), y
-la UI lo dice: la fila desplegada muestra fuente y antigüedad. Es un cierre
-reciente, no una cotización en tiempo real, y la app no finge lo contrario.
+la fila desplegada lo dice con su fuente y su día. «Cierre del 23 dic 2026» solo
+si ese día había acabado al descargarlo (`sesion_cerrada`: las 16:20 de Nueva
+York o, en cripto, las 00:00 UTC); si no, «precio del 24 dic 2026, hace 3 h». De
+Bitcoin se escribía «cierre del 24 dic» con catorce horas de día por delante.
+
+**Lo que ya no cotiza no tiene precio de hoy.** Yahoo sigue contestando de una
+empresa comprada o excluida con su último cruce: Warner Bros. (WBD) salía a 30,95,
+su cierre del 5 de octubre, como precio del 24 de diciembre. Con más de diez días
+sin un cierre (`punto_en_el_tiempo.DIAS_SIN_COTIZAR`, más que el puente más largo
+de una bolsa) no se puntúa, porque movería la nota de las que sí cotizan, y queda
+en `unavailable` como «sin cotizar desde el 5 oct 2026».
 
 ### Cobertura incremental
 
@@ -134,18 +166,28 @@ presupuesto. Lo guardado de cada fuente se mira por separado: con los
 fundamentales de Finnhub guardados y sin los de EDGAR (EDGAR falló un rato), la
 empresa se puntúa con los de Finnhub y no se vuelve a pedir su companyfacts hasta
 que caducan; antes salía gratis pero bajaba EDGAR sin contarlo (con 40 de
-presupuesto, 80 descargas). Y una empresa que **ninguna fuente tiene** (EDGAR y
-Finnhub contestaron que no) se recuerda 24 h (`signals.SIN_FUNDAMENTALES`, como
-`RECORDAR_FALLO` con las cotizaciones): antes gastaba una unidad en cada pasada.
+presupuesto, 80 descargas). **Con EDGAR caída la lista avanza igual**
+(`app/cuentas_edgar.py`): tras tres fallos seguidos deja de preguntar por cada
+empresa y usa la copia guardada de sus cuentas, de como mucho una semana, sin
+gastar presupuesto; de vez en cuando vuelve a probar, cada vez más espaciado. La
+que no tiene copia se pide a Finnhub. Sin eso cada pasada gastaba el presupuesto
+en las mismas empresas y la lista no pasaba de las 120 primeras. Y una empresa que
+**ninguna fuente tiene** (EDGAR y Finnhub contestaron que no) se recuerda 24 h
+(`signals.SIN_FUNDAMENTALES`, como `RECORDAR_FALLO` con las cotizaciones): antes
+gastaba una unidad en cada pasada.
+
 Un fallo de las fuentes (caídas, sin cuota) no se recuerda: se reintenta en la
 pasada siguiente, y mientras quede alguna empresa así la lista **no está
 completa** (`fallidas` en la respuesta y en cada sector; `complete = pending == 0
-y fallidas == 0`). Antes contaba como «sin fundamentales en ninguna fuente» y una
-lista con un sector caído salía completa (revisión 15). Una cadena sin ninguna
-fuente configurada no es un fallo: no hay a quién volver a preguntar. La UI
-muestra la barra de cobertura, cuántas quedan sin analizar por un fallo, y un
-botón para continuar. Los
-nombres de las empresas salen del propio archivo del universo: pedirlos al API
+y fallidas == 0`). Cuenta lo mismo que falte por las cuentas que por el precio:
+la descarga masiva se lee en `app/descarga_masiva.py`, que separa lo que Yahoo no
+pudo dar de lo que no tiene, y en la pasada siguiente pide solo lo que faltó.
+Antes contaba como «sin fundamentales en ninguna fuente» y una lista con un
+sector caído salía completa (revisión 15; con Yahoo limitando justo al pedir
+Tecnología, sin esas 74 empresas, 24 dic). Una cadena sin ninguna fuente
+configurada no es un fallo: no hay a quién volver a preguntar. La UI muestra la
+barra de cobertura, cuántas quedan sin analizar por un fallo, y un botón para
+continuar. Los nombres de las empresas salen del propio archivo del universo: pedirlos al API
 costaría otras 500 llamadas por información puramente cosmética.
 
 ### La primera carga, sin bloquear
@@ -212,7 +254,8 @@ cabecera de Explorar («Calculado hace 3 h») usa esa misma fecha
 el precio de cada stop; y pasado un minuto, el «nada urgente» lleva la edad de su
 repaso («nada urgente · repaso de hace 3 h»). Antes la cabecera se quedaba en
 «hace 5 min» y, con la copia caducada, decía una edad distinta de la línea de
-progreso (revisión 15).
+progreso (revisión 15). Inicio y Mi cartera siguen la misma regla
+(`docs/PLAN_NAVEGACION.md`).
 
 ### De dónde salen las listas
 
@@ -228,12 +271,25 @@ cd backend && python scripts/refresh_universes.py
 - **S&P 500:** [datasets/s-and-p-500-companies](https://github.com/datasets/s-and-p-500-companies) (Open Data Commons PDDL).
 - **NASDAQ y Canadá:** [JerBouma/FinanceDatabase](https://github.com/JerBouma/FinanceDatabase) (MIT), filtrando por bolsa, tamaño y país.
 
-El script descarta lo que no es acción ordinaria (warrants tipo `CVE-WT`,
-preferentes, notas), deduplica contra el S&P 500 y lleva una lista corta de
-defectos conocidos de la fuente, cada uno con su motivo: `AQNB` son notas
-subordinadas de Algonquin y no su acción, e `IOT` (Samsara) es estadounidense
-pese a figurar como canadiense. `universes_meta.json` guarda la procedencia y
-la fecha, y la UI muestra cuándo se actualizó el universo.
+El script descarta lo que no es acción ordinaria: por el nombre y la forma del
+ticker (warrants tipo `CVE-WT`, preferentes, notas, ETF, «when issued») y, en el
+NASDAQ, por la quinta letra, que dice qué es (las cuatro preferentes de AGNC
+puntuaban como cuatro inmobiliarias más con las cuentas de la ordinaria). Lleva
+además dos listas cortas de defectos de la fuente, cada uno con su motivo:
+`KNOWN_BAD` (`AQNB` son notas de Algonquin y no su acción; `IOT`, Samsara, es
+estadounidense pese a figurar como canadiense; `STRC`, `STRD`, `STRF` y `STRK`
+son preferentes de Strategy, y la lista llegó a decir «Comprar» de una) y
+`SECTOR_CORREGIDO` (Fiserv, Wise y PayPay figuraban como inmobiliarias; Brookfield,
+como la única de consumo básico de Canadá, y no se puntuaba nunca). Canadá se
+deduplica contra el S&P 500.
+
+FinanceDatabase no quita lo que deja de cotizar (Cerner y Xilinx, compradas en
+2022, seguían ahí), así que lo que sale de ella se comprueba contra Yahoo: hace
+falta red hacia GitHub y hacia Yahoo. Las que Yahoo no pudo dar se quedan y se
+dicen; si corta a mitad, el script se para sin escribir ningún archivo.
+`universes_meta.json` guarda la procedencia y la fecha, y la UI muestra cuándo se
+actualizó el universo. El archivo del NASDAQ se corrigió el 24 dic con estas
+reglas sin volver a descargarlo, por eso su fecha sigue siendo el 6 ago 2026.
 
 ## Motor de decisión: qué comprar, a qué precio y cuándo vender
 
@@ -256,8 +312,17 @@ escondido.
 | Puntuación ≥ +0,35 pero por debajo de la media de 200 + 2 % | **Vigilar** — buena empresa sin la tendencia a favor (bajo la media o aún dentro de la banda) |
 | Entre ambos umbrales | **Sin acción** |
 | Tocaría comprar, pero presenta resultados en los próximos 7 días | **Vigilar** — entrar dos días antes es cara o cruz: se aplaza, no se descarta |
+| Tocaría comprar, pero no se pudo consultar el calendario de resultados | **Comprar**, con el aviso de comprobarlo antes de entrar |
 | Tocaría comprar, pero el precio es viejo (las fuentes fallaron) | **Vigilar** — no se compra sobre un precio que no es de ahora |
+| Tocaría comprar, pero ya no cotiza (más de diez días sin un cruce) | **Vigilar**, sin zona de compra ni disparadores — «hoy no se puede comprar» |
 | Falta el precio o la puntuación | **Sin datos** — no se decide, y se dice qué falta |
+
+**No saber si presenta resultados no es «no presenta».** El calendario solo lo da
+Finnhub: caído o sin su clave, la regla queda «desconocido» en vez de «no cumple»,
+la compra lleva la razón a la vista (y la marca `sin_calendario`, que viaja también
+en las filas sin traza) y la confianza cuenta un punto débil. No aplaza la compra.
+En cripto no hay resultados que presentar y la regla no cambia nada. Antes salía
+«Comprar» sin una palabra la víspera de unos resultados.
 
 El filtro de la media de 200 sesiones es el que evita el error caro de este
 tipo de modelo: comprar algo *barato porque sigue cayendo*. Una empresa puede
@@ -295,6 +360,12 @@ tendencia, no para el montón.
 | Precio ≤ stop calculado sobre **tu precio de coste** | **Vender** |
 | Cierra en o por debajo de su media de 200 sesiones − 1 % | **Reducir** |
 | Resto | **Mantener**, con tu P&L sobre el precio de compra |
+
+Un precio viejo no cambia la acción sobre lo que ya tienes: callar un stop perforado
+por no tener un precio fresco sería el error caro. Se dice, y se manda a comprobarlo
+en tu bróker. De lo que ya no cotiza (Kenvue, comprada en octubre) se dice desde
+cuándo: la acción y tu stop siguen a la vista, pero sin «cuándo actuar» ni qué la
+cambiaría, porque ningún nivel puede saltar ya.
 
 ### Los niveles: stop, objetivo y tamaño
 
@@ -370,9 +441,11 @@ El repaso mira lo mismo que el Portafolio (revisión 13):
   `por_encima` solo con una cotización válida; un precio viejo por encima del
   stop es `sin_comprobar`, con su antigüedad, y sin ninguna cotización el último
   cierre de la lista también: «solo el último cierre de la lista, X el D: sin
-  cotización de ahora» (decisión de Victor, 30 nov). Cada fila dice de dónde y de cuándo es su
-  precio (`precio_fuente`, `precio_proveedor`, `precio_fecha`; todos los mirados
-  en `precios`).
+  cotización de ahora» (decisión de Victor, 30 nov), o «solo un precio de la lista de
+  antes del cierre… (hace 3 h)» si se descargó a media sesión. De una cotización con
+  más de diez días se dice «no ha vuelto a cotizar desde el D», no que fallaran las
+  fuentes. Cada fila dice de dónde y de cuándo es su precio (`precio_fuente`,
+  `precio_proveedor`, `precio_fecha`; todos los mirados en `precios`).
 - **Stop:** el de CADA lote, con la misma función que el Portafolio
   (`portfolio.stop_del_lote`: el fijado al abrir, leído en la rejilla, o, sin él
   o si es provisional, el recalculado desde el coste de ese lote). Un símbolo está
@@ -380,7 +453,7 @@ El repaso mira lo mismo que el Portafolio (revisión 13):
   lotes lo recalculan (`lotes`, `lotes_recalculados`, `lotes_por_clase`,
   `lotes_provisionales`, `lotes_sin_stop`; `stop_provisional` del servido).
 - **Coste:** una cotización por posición y petición, de la caché; con las
-  fuentes caídas, el fallo se recuerda un minuto (ver «TTL por tipo de dato»).
+  fuentes caídas, el fallo se recuerda un minuto (`docs/DATOS.md`).
 - **Con tu cartera de ahora (M3, decisión de Victor del 30 nov):** la lista sigue
   cacheada 6 h —la puntuación del universo es lo caro—, pero al servirla (vigente,
   recién calculada o la caducada de `vencida=aceptar`) se recalcula lo que depende
@@ -458,7 +531,14 @@ backtest sobre 40 empresas del mismo sector mide ese sector, no las reglas. El
 resultado se guarda igual que desde la interfaz, así que al terminar la lista del
 día, la ficha y Señales dejan de decir «sin calibrar».
 
-El segundo es el que valida lo que la app realmente ejecuta, y es una
+El script y los dos endpoints leen lo mismo de cada empresa (`app/datos_de_backtest.py`:
+cuentas, histórico y desdoblamientos), y la que no se puede leer entera se queda
+fuera y se nombra. El script espera si se agota la cuota propia (60 llamadas por
+minuto a Yahoo) y, si más de un tercio de las empresas se queda fuera por un fallo
+de las fuentes, no se ejecuta: lo medido no sería el universo pedido (de 110 salía
+con 72, sin avisar). Con `--no-guardar` se ve igual, sin que cuente como validación.
+
+El de reglas es el que valida lo que la app realmente ejecuta, y es una
 **simulación por eventos**: en cada fecha se puntúa el universo con datos
 point-in-time, se abre posición en las que cumplen las reglas (la misma
 tendencia que el motor, con su banda: media + 2 %), y cada operación se sigue
@@ -492,10 +572,13 @@ vieja; después, una copia sin actualizar pudo usarla igual). Por eso el criteri
 es la versión, no la fecha. Ninguna fila se borra ni se reescribe: uno de otro
 método llega a la decisión sin sus cifras —ni «calibrada», ni «refutada», ni
 escenarios— y la pantalla dice «sin calibrar», por qué (qué cambió, y lo que salió
-entonces) y cómo volver a ejecutarlo. Si cambia algo de lo que el backtest simula
-(la puntuación, la entrada, la forma de medir el stop), se sube
-`rule_backtest.VERSION_METODO`; la banda, el umbral y los números del stop y del
-objetivo (`decision.TOPES_STOP`, `STOP_VOLATILIDADES`, `CIERRES_VOL`,
+entonces) y cómo volver a ejecutarlo. La versión de ahora es la 3: las cuentas en la
+escala del precio, los múltiplos con el cierre sin restarle los dividendos (los dos,
+en «Point-in-time de verdad», abajo) y ninguna entrada cuyo resultado se mida dentro
+del holdout. Lo medido con la 2 está «sin calibrar» hasta relanzarlo. Si cambia algo
+de lo que el backtest simula (la puntuación, la entrada, la forma de medir el stop),
+se sube `rule_backtest.VERSION_METODO`; la banda, el umbral y los números del stop y
+del objetivo (`decision.TOPES_STOP`, `STOP_VOLATILIDADES`, `CIERRES_VOL`,
 `RATIO_OBJETIVO`) se comprueban solos: moverlos invalida lo medido con los de
 antes. El objetivo simulado es el del motor (`RATIO_OBJETIVO`), no un 2 escrito
 aparte.
@@ -535,12 +618,37 @@ anteriores y comprueba después: reentrenamiento en cada paso. Ese número será
 peor que el in-sample, y **si sale igual es señal de que algo no se está
 midiendo bien**.
 
+La probabilidad que llevan las filas de la lista y de Señales sale de la primera
+tabla, y su nota lo dice: son las mismas observaciones con que se calculó, así que no
+está comprobada fuera de muestra. La segunda viaja aparte
+(`calibracion_fuera_de_muestra`, en la respuesta de `POST /api/signals/backtest`).
+Cada tabla guardada lleva su versión (`backtest.VERSION_CALIBRACION`, la 2), y una
+anterior no publica probabilidades. Se mide con acciones puntuadas en valor, calidad
+y momentum, así que en cripto, que solo tiene momentum, no se enseña.
+
 **Point-in-time de verdad, no solo por fecha de filing.** EDGAR devuelve las
 cifras **reexpresadas**: puntuar 2021 con un dato corregido en 2023 es
 look-ahead aunque se respete la fecha de publicación. Ahora se conserva el valor
 tal como se reportó **la primera vez**, junto con la fecha real en que ese dato
 concreto se publicó — más precisa que el retardo de 90 días que había que
 suponer. La disponibilidad se degrada, nunca se adelanta.
+
+Los precios también traen el futuro dentro, porque Yahoo reescribe todo el histórico
+con lo que pasa después:
+
+- **Los desdoblamientos posteriores lo dividen.** NVIDIA salía en abril de 2021 con un
+  PER de 2 (era 80) por el 40×1 que vino luego, y una empresa se desdobla porque subió:
+  las reglas compraban a las que luego subirían. El BPA y las acciones se llevan a la
+  escala del precio.
+- **Los dividendos posteriores se restan.** Verizon cerró a 59,09 el 1 abr 2019 y su
+  histórico dice 38,14: parecía un 35 % más barata de lo que estaba. Los múltiplos usan
+  el cierre sin restarlos (`close_sin_dividendos`, `backtest.cierre_para_multiplos`);
+  el momentum, la media, el stop y el rendimiento siguen con el ajustado, porque cobrar
+  un dividendo no es una caída.
+
+Si de una empresa no se puede comprobar alguna de las dos cosas, no entra. Eso vale
+para Yahoo: cómo ajusta Twelve Data su histórico está sin comprobar, y con su clave
+puesta una parte puede salir de ahí.
 
 Siempre se compara contra **comprar el universo entero a ciegas** en las mismas
 fechas. Un 55 % de aciertos no significa nada si no hacer nada daba más — y en
@@ -614,6 +722,12 @@ Y avisa del error más caro al montar una cartera de ETFs: **dos fondos que se
 solapan al 60 % no son dos ideas, son una repetida.** Se compran tres creyendo
 que se diversifica y los tres llevan dentro las mismas diez empresas, así que la
 cartera concentra justo lo que creía repartir.
+
+De los fondos cuya composición Yahoo no publica (el oro de GLD, los bonos de BND) el
+solapamiento es desconocido, no un 0 %, y se dice de cuál; de las posiciones
+compartidas sin peso, cuáles quedan sin contar. Si no se pudo leer ninguno de los
+fondos pedidos, la respuesta es un 502 con el motivo de cada uno cuando falló la
+fuente, y un 422 cuando no existen.
 
 Lo que **no** hace: predecir qué sector irá mejor. Elegir entre salud y energía
 es una apuesta sectorial, y esa decisión es tuya.
@@ -795,15 +909,16 @@ pantalla.
 
 Seis exposiciones estándar, normalizadas dentro de cada sector, con los pesos en
 manos de quien mira. Es una herramienta distinta del compuesto de la lista
-diaria: aquella tiene cuatro familias con pesos fijos y está backtesteada; esta
-tiene seis y sirve para explorar.
+diaria: aquella tiene tres familias (valor, calidad y momentum) con pesos fijos y el
+backtest de reglas la mide, con el resultado que sea (calibrada, refutada o sin
+calibrar); esta tiene seis, no la mide ninguno y sirve para explorar.
 
 | Familia | Se construye con | Evidencia |
 |---|---|---|
-| **value** | E/P, B/P, FCF yield | Sólida y muy replicada. Se paga con rachas malas largas |
+| **value** | E/P, B/P, rentabilidad por FCF | Sólida y muy replicada. Se paga con rachas malas largas |
 | **quality** | ROE, ROIC (con un impuesto supuesto del 21 %: `aviso_roic`, en pantalla), margen operativo, cobertura de intereses, apalancamiento invertido | Sólida, la más estable |
 | **momentum** | 12-1 (saltándose el último mes) | Sólida. Se desploma en los giros de mercado |
-| **growth** | CAGR de ingresos, EPS y FCF | **Débil como factor de retorno.** Pagar por crecimiento pasado tiende a restar; lo que funciona en la literatura es rentabilidad + inversión, no ventas pasadas |
+| **growth** | CAGR de ingresos, BPA y FCF | **Débil como factor de retorno.** Pagar por crecimiento pasado tiende a restar; lo que funciona en la literatura es rentabilidad + inversión, no ventas pasadas |
 | **low volatility** | Volatilidad anualizada, invertida | Real pero discutida: buena parte se explica por calidad, y aquí se solapa con el dimensionador |
 | **size** | −log(capitalización) | **La más erosionada.** En un universo de grandes cotizadas «pequeña» significa 30.000 millones: no es el factor académico |
 
@@ -829,6 +944,34 @@ descarga masiva por sector; los fundamentales, de EDGAR, que es gratis. Un
 screener de seis factores sobre 500 empresas suele ser imposible con tiers
 gratuitos — aquí sale gratis porque reaprovecha lo que ya está cacheado.
 
+**Lo que ese ahorro no ve se queda sin dato.** La descarga masiva solo trae los
+desdoblamientos del último año, y son los que mandan: van en la escala del precio que
+llegó con ellos. De la copia de la ficha, si la hay, solo se usan los anteriores.
+Basta para el último ejercicio, pero no para el BPA de hace cinco: si el número de
+acciones que se deduce de él salta ×1,2 o más entre dos ejercicios
+(`fundamentals.salto_de_acciones`), el crecimiento del BPA no se mide. Con ese margen
+se ve hasta el 3×2 de una empresa que recompra (W. R. Berkley, ×1,47, salía con un BPA
+cayendo un 3,4 % anual cuando crece un 10,6 %); a cambio, quien amplíe capital más de
+un 20 % en un año se queda sin él. Y tras una escisión, que Yahoo apunta en la misma
+columna que los desdoblamientos, no se sabe cuántas acciones hay y falta el tamaño
+(Corteva capitalizaba 6,7 veces lo que vale).
+
+**Qué cubre el ranking se dice siempre** (`nota_cobertura`, también con el mercado
+completo). Cada petición descarga como mucho 60 cuentas nuevas (`budget`) y la
+siguiente sigue por donde iba. Con EDGAR caída tira de la copia guardada, como la
+lista del día, pero sin respaldo de Finnhub:
+
+| Empresas | Qué pasa con ellas |
+|---|---|
+| `pendientes` | No cupieron en el presupuesto: vuelve a lanzarlo. |
+| `fallidas` (`{symbol, motivo}`) | Una fuente no pudo dar su precio o sus cuentas: fuera del ranking. Entraban solo con momentum y volatilidad, y las cinco primeras del S&P 500 eran financieras sin una cuenta leída. |
+| `cuentas_viejas` | Van con la copia guardada de sus cuentas, de como mucho una semana, porque EDGAR no contesta. |
+| `precios_viejos` | Van con el precio de una copia guardada, porque Yahoo no contesta. La nota dice de qué día. |
+| Sin `EDGAR_USER_AGENT` | Van sin cuentas: solo momentum, volatilidad y lo que no sale de ellas. |
+| Las que EDGAR no tiene | Van sin valor, calidad ni crecimiento. No quita el `completo`: no hay a quién volver a preguntar. |
+
+`completo` es falso con cualquiera de las cuatro primeras.
+
 ### El percentil histórico: lo que el corte transversal no puede ver
 
 La parte que casi ningún screener enseña, y la que cambia lecturas.
@@ -837,21 +980,28 @@ Un z-score dice quién va mejor **ahora mismo**: una empresa con ROE del 18 %
 puntúa bien contra su sector. Lo que no dice es que ese mismo negocio venía del
 30 % y lleva tres años cayendo. El z-score la sigue premiando mientras se
 deteriora, porque compara hacia los lados y no hacia atrás. Y al revés: un margen
-en su máximo de diez años puntúa como excelencia cuando puede ser un pico del
-ciclo a punto de revertir.
+en el máximo de toda su historia puntúa como excelencia cuando puede ser un pico
+del ciclo a punto de revertir.
 
-Por eso cada empresa del ranking trae sus métricas situadas **frente a sus
-propios ejercicios**: valor de hoy, mediana, rango y percentil, calculados desde
-los estados que la empresa presentó a la SEC. Sale gratis, porque esos estados ya
-están descargados para puntuar los factores.
+Por eso cada empresa de las 40 que enseña la pantalla (`con_historia`) trae sus métricas
+situadas **frente a sus propios ejercicios** (ocho como mucho): valor de hoy,
+mediana, rango y percentil, calculados desde los estados que la empresa presentó a
+la SEC. Sale gratis, porque esos estados ya están descargados para puntuar los
+factores. Al mover los pesos puede subir alguna que no la trae: se marca «historia sin
+mirar», que no es «sin histórico», y hay que recalcular.
 
-Dos detalles que evitan leerlo al revés:
+Tres detalles que evitan leerlo al revés:
 
 - **El valor actual no entra en la serie contra la que se compara.** Compararse
   consigo mismo arrastra el percentil hacia el centro.
 - **Cada métrica lleva su orientación.** Estar en el percentil 90 de deuda es la
   peor lectura posible, no la mejor, y `percentil_favorable` es lo único que se
   puede colorear sin equivocarse.
+- **Un ratio que deja de tener lectura se avisa.** Si en el último ejercicio el
+  patrimonio (ROE, deuda/capital) o el capital invertido (ROIC) no es positivo, la
+  métrica lleva `sin_lectura: true` con su `motivo`, y `avisos` trae uno de tipo
+  `sin_lectura`, en ámbar, también con pocos ejercicios. Antes desaparecía de la
+  tabla sin decir nada, justo el año en que empeora.
 
 ### Un bug que este trabajo destapó en el motor de la lista diaria
 
@@ -872,6 +1022,18 @@ pasaba por casualidad. La comparación ahora es relativa a la escala del dato, y
 la función vive en `factors.py` — o sea que **el fallo estaba también en la lista
 diaria**, no solo en el screener nuevo.
 
+### El screener por filtros
+
+`POST /api/screener/run` (en Explorar › Con mis propios filtros, junto al Multifactor)
+no puntúa: mira si cada empresa de las que le das cumple tus límites. Un dato que
+falta ni aprueba ni suspende (`sin_comprobar`), y **un múltiplo negativo no es un
+múltiplo bajo**: un P/E, P/B, P/S o deuda/capital negativo frente a un «≤» también
+queda sin comprobar, con su `motivo` (con un P/B de −586, McDonald's pasaba «P/B ≤ 3»).
+La misma regla
+(`screener.multiplo_sin_lectura`) vale en la comparativa con pares de la ficha
+(`GET /api/stocks/{s}/peers`): el percentil sale solo de los múltiplos no negativos,
+con tres como mínimo, y el de una empresa con el suyo en negativo no existe.
+
 ## Contra los baselines: ¿bate esto a lo simple?
 
 La pregunta que ordena todo lo demás, y la única cuya respuesta puede hacer que
@@ -879,17 +1041,25 @@ el resto sobre. Un sistema puede tener esperanza positiva y aun así ser peor qu
 comprar el índice y no mirarlo — y entonces puntuar, filtrar y rebalancear no
 solo no aporta: cuesta comisiones y atención.
 
-`analysis/baselines.py` compara la estrategia con tres alternativas tontas:
+`analysis/baselines.py` compara la estrategia con tres alternativas tontas y un índice:
 
 1. **Comprar el universo y no tocarlo.**
 2. **Equiponderada con rebalanceo periódico** (paga la rotación).
 3. **Momentum de 12 meses**, top N rebalanceado.
+4. **El índice externo** (SPY; en cripto, Bitcoin), si se puede bajar: la única vara
+   que no comparte el sesgo de supervivencia del universo.
 
-**Un solo motor, cuatro selectores.** Las cuatro carteras se simulan con el
-mismo código y solo difieren en una función: *dado este mes, ¿qué tengo?*
+**Un solo motor, un selector por cartera.** Todas las carteras se simulan con el
+mismo código y solo difieren en una función: *dado este día, ¿qué tengo?*
 Comparar implementaciones distintas es como se cuelan las ventajas ficticias —
 una paga costes y otra no, una mira un dato que la otra no tiene. Aquí eso es
 imposible por construcción.
+
+**La estrategia opera en las fechas de sus operaciones, y con todas ellas.** Se
+compara mes a mes, pero compra y vende el día que toca: mirando solo las fechas
+mensuales, doce operaciones a −20 % que saltaban el stop dentro del mes dejaban la
+curva en 1,0, sin costes. Lo vendido queda en liquidez hasta la siguiente entrada.
+Los retornos que se comparan son netos de costes en todas.
 
 **Curvas de capital, no listas de operaciones.** Volatilidad, Sharpe y drawdown
 son propiedades de una serie de patrimonio; una media de trades sueltos no puede
@@ -928,9 +1098,11 @@ y nadie lleva la cuenta, porque las variantes descartadas se olvidan enseguida.
 sin las otras tres.
 
 **1· El registro.** Cada ejecución guarda hipótesis, parámetros, periodo,
-universo y resultado. Se escribe **siempre, salga bien o mal**: registrar solo
+universo y resultado, también las que se lanzan desde Señales: el backtest de reglas
+y el del modelo. Se escribe **siempre, salga bien o mal**: registrar solo
 los aciertos es justo lo que rompe el descuento, porque el recuento sale corto y
-todo parece mejor de lo que es.
+todo parece mejor de lo que es. La excepción es el script con `--no-guardar`, que no
+anota nada: lo que mires así falta en el recuento.
 
 ```bash
 .venv/bin/python scripts/run_rule_backtest.py --hipotesis "El filtro de tendencia aporta"
@@ -950,16 +1122,26 @@ DSR solo es tan honesto como el recuento: las variantes que pruebes sin registra
 lo inflan, y la salida lo dice cada vez.
 
 **3· Corrección por comparaciones múltiples.** Bonferroni y Benjamini-Hochberg
-sobre los tres baselines, porque responden a preguntas distintas: Bonferroni
-controla la probabilidad de *un solo* falso positivo (muy estricto), BH controla
-la *proporción* de falsos entre los declarados — lo adecuado cuando buscas
-candidatos que luego vas a verificar por separado.
+sobre las comparaciones con los baselines, porque responden a preguntas
+distintas: Bonferroni controla la probabilidad de *un solo* falso positivo (muy
+estricto), BH controla la *proporción* de falsos entre los declarados — lo adecuado
+cuando buscas candidatos que luego vas a verificar por separado.
 
-**4· Holdout bloqueado.** El tramo final del periodo queda reservado y ningún
-experimento lo toca. El corte se fijó una vez (`experiments.corte_fijo`) y no se
+**4· Holdout bloqueado.** El tramo final del periodo (el 30 %) queda reservado y
+ningún experimento de desarrollo lo toca. El corte se fija una vez, con la ventana
+mensual de las reglas (`experiments.corte_fijo`), y no se
 mueve con los datos nuevos; es **cronológico**, porque partir al azar dejaría
 un holdout que comparte régimen de mercado con el desarrollo y no sería
 información nueva.
+
+No basta con que la entrada sea anterior al corte: una operación abierta dos semanas
+antes se sigue hasta un año dentro del tramo reservado. Por eso quedan fuera de los
+dos lados las entradas cuyo resultado se mediría ahí: en el de reglas, las de los 371
+días anteriores (`experiments.DIAS_DE_SEGUIMIENTO`, 252 sesiones con sus festivos; la
+respuesta las cuenta en `particion.fechas_purgadas`), y en el del modelo, las de su
+propio horizonte. Sin fechas suficientes antes del corte, los dos endpoints responden
+422 y piden más años. Lo ejecutado antes del 24 de diciembre de 2026 sí miró dentro,
+y eso no se deshace.
 
 No se puede impedir por código que alguien mire —siempre se puede editar el
 código—, pero sí que mire **sin dejar huella**. Abrirlo exige una frase exacta
@@ -985,7 +1167,8 @@ ajustado mirándolo, aunque haya sido sin querer. Trátalo como desarrollo.
 Puntúa un universo de empresas **unas contra otras** (z-score transversal, no
 umbrales absolutos) combinando cuatro familias de factores: valor (30 %),
 calidad (30 %), momentum (30 %) y sentimiento de noticias (10 %). Horizonte
-6-12 meses.
+6-12 meses. El sentimiento solo entra aquí y si marcas la casilla; la lista del día
+puntúa las otras tres.
 
 **La regla que gobierna el módulo: una probabilidad solo se publica si sale de
 un backtest con muestra suficiente** (≥ 30 observaciones en su rango). Sin
@@ -998,7 +1181,9 @@ los backtests caseros es el sesgo de anticipación: puntuar enero de 2023 con
 el balance del ejercicio 2023, publicado en 2024. Aquí cada fecha de
 rebalanceo usa solo estados financieros cuya **fecha de filing** es anterior
 (con retardo conservador de 90 días si no se conoce), y el resultado se mide
-hacia delante contra la mediana del universo. El factor de sentimiento queda
+hacia delante contra la mediana del universo. Solo recorre fechas de desarrollo,
+trimestrales, con la misma partición que el de reglas («Holdout bloqueado»), y
+queda anotado como un experimento más. El factor de sentimiento queda
 **excluido del backtest** porque las APIs gratuitas no dan histórico de
 noticias — fingir que sí lo dan sería peor que omitirlo.
 

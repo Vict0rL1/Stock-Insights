@@ -75,6 +75,9 @@ Cómo quedó (fase B):
 - «Explícamelo con IA» (solo con la IA encendida) abre «Más detalle › Informe completo» y pide
   su narrativa una vez. Los términos se explican con `components/Termino.tsx`, con las
   definiciones en `frontend/src/lib/glosario.ts`.
+- La cabecera no dice «hoy» de lo que pasó ayer: el cambio va rotulado «sobre el cierre
+  anterior» y el máximo y el mínimo, «En la sesión del 23 dic 2026», con el día de Nueva York.
+  El retraso de la fuente («~15 min») solo sale si la cotización tiene menos de 60 minutos.
 
 ### Redirecciones (las rutas viejas siguen funcionando)
 
@@ -83,11 +86,20 @@ Cómo quedó (fase B):
 | `/hoy` | `/` |
 | `/dashboard` | `/avanzado/mercado` |
 | `/ticker`, `/ticker/:symbol` | `/explorar`, `/empresa/:symbol` (la pestaña vieja se traduce a la nueva) |
-| `/screener`, `/multifactor` | `/explorar?filtros=abiertos` |
+| `/screener`, `/multifactor` | `/explorar?filtros=simples`, `/explorar?filtros=factores` |
 | `/etfs` | `/explorar?tipo=etfs` |
 | `/portafolio` | `/cartera` |
 | `/tesis`, `/vigilancia` | `/cartera?pestana=tesis` |
 | `/senales`, `/valoracion`, `/resultados`, `/noticias` | `/avanzado/senales`, `/avanzado/valoracion`, `/avanzado/resultados`, `/avanzado/noticias` |
+
+**Lo que se mira en Explorar también va en la dirección** (`frontend/src/lib/vistaDeLaLista.ts`):
+`?mercado=`, `?vista=` (`ideas`, `comprar`, `vigilar`, `evitar`, `cartera`, `todas`), `?sector=` y
+`?buscar=`; en ETFs, `?simbolos=`. Con la vista en el estado de la pantalla, entrar en una ficha y
+pulsar «Atrás» volvía siempre al S&P 500: para mirar diez empresas canadienses había que elegir
+Canadá diez veces. Mercado y vista son un paso de «Atrás»; el sector y la búsqueda no, porque se
+recorrería lo escrito letra a letra. Con una búsqueda o un sector, «Mejores ideas» pasa a «Todas»:
+la lista corta no se filtra. Un mercado o una vista que no existen abren los de siempre. «Atrás» no
+recupera la fila que estaba desplegada.
 
 ## La primera carga, sin bloquear
 
@@ -114,6 +126,17 @@ Cómo quedó (fase B):
    Explorar («Calculado hace…») usa esa misma fecha y se repinta cada minuto, como la
    línea de progreso, el precio de cada stop y el «nada urgente» del repaso, que pasado
    un minuto lleva su edad (revisión 15).
+5. **Lo comprobado en Inicio y en Mi cartera, también.** Con la página abierta desde las 9:35
+   y KO caída por debajo de su límite, a las 14:05 seguía «Nada urgente». Pasado un minuto
+   (`REVALIDAR_TRAS_MS`, lo que vive una cotización), «nada urgente», «ninguna necesita
+   atención» y los precios de las alertas dicen cuándo se comprobaron («comprobado hace 3 h»).
+   Al volver a la pestaña o a la ventana, la cartera y las alertas se piden solas si tienen más
+   de un minuto; las tesis, si tienen más de 30, porque salen de cuentas trimestrales. El botón
+   «Volver a comprobar» hace lo mismo a mano, en todos los bloques a la vista, y reintenta lo que
+   falló. Lo que se ve sigue activo mientras llega lo nuevo (`revalidar` en
+   `lib/useDato.ts`; `refrescar` es para cuando algo ha cambiado): si no, el clic con que se
+   vuelve a la ventana caía en un botón que acababa de apagarse. Con la pantalla a la vista no
+   se repite sola, porque cada comprobación gasta cuota de cotizaciones (`lib/alVolver.ts`).
 
 ## La IA
 
@@ -127,8 +150,7 @@ Cómo quedó (fase B):
 
 ## Endpoints afectados
 
-- `/api/signals/today`: parámetro nuevo `vencida` (arriba). README y `docs/PORTFOLIO_RISK.md`
-  se actualizan en el mismo commit.
+- `/api/signals/today`: parámetro nuevo `vencida` (arriba; el contrato, en `docs/MOTOR.md`).
 - `/api/stocks/{s}/valuation/dcf` y `/api/stocks/{s}/valuation/defaults`: alias obsoletos
   durante una versión (3.3, hecho); la ficha pasa a `/api/valuation/{s}` y el módulo abre con
   `?simbolo=` (`rutaValoracion`, `components/valoracion/ruta.ts`; la redirección de
@@ -195,8 +217,13 @@ llegado a tu stop» si el repaso lo da por perforado o sin comprobar (costuras H
 Inicio, la tarjeta de idea y «Tu cartera» leen el mismo repaso (costuras H3). La cabecera cuenta
 como ideas de compra solo las que siguen siéndolo: una que ya tienes no (costuras H6). «Lo que NO
 comprar» pide también `avisoDeLaFila` (costuras H7). Explorar agrupa aparte las posiciones del
-mercado que una lista parcial aún no ha puntuado («Aún sin puntuar en…»), que no son «de fuera»
-(costuras H2).
+mercado que una lista parcial aún no ha puntuado («Aún sin puntuar en…») y las que no se pudieron
+puntuar («Sin puntuar en…», con su motivo): no son «de fuera» (costuras H2).
+
+Dos cosas que el aviso no calla. Si no se pudo consultar el calendario de resultados
+(`sin_calendario`), la compra lo advierte: podrían ser mañana. Y de lo que ya no cotiza —comprado,
+excluido o suspendido— dice «No ha vuelto a cotizar desde el…», no que fallaran las fuentes: si no
+lo tienes, que hoy no se puede comprar; si lo tienes, «Revisar», o «Vender» con el stop perforado.
 
 ## Cómo quedó
 
@@ -206,14 +233,14 @@ mercado que una lista parcial aún no ha puntuado («Aún sin puntuar en…»), 
 | Avisos de compra y venta | `5e1e03a` | En Explorar e Inicio |
 | Carga sin bloqueo | `2b49c66` | `vencida=aceptar`, `useListaDiaria`, `ProgresoAnalisis`; el presupuesto de descargas cuenta también EDGAR |
 | Mi cartera (3.1, 3.2) | `10ac2d2` | Posiciones · Riesgo · Tesis y vigilancia; se borran las cuatro páginas viejas |
-| Un solo DCF (3.3) | `c5a9806` | Comparación de supuestos en el README, «Un solo DCF» |
+| Un solo DCF (3.3) | `c5a9806` | Comparación de supuestos en `docs/VALORACION.md`, «Un solo DCF» |
 | Pregúntale a la IA | `da31da5` | `POST /api/ia/preguntar` y `/coste` |
 | Ficha en cuatro pestañas | `0fe65c2` | Pestañas viejas → nuevas en `lib/pestanasFicha.ts`; «Qué dice la app» con el mismo aviso que Inicio |
 
-Explorar › Acciones (revisión 14): filtros Mejores ideas, Todas las que califican, Vigilar,
-Evitar, Mi cartera y Todas; «Cómo se repartió el tamaño» y «Lo que NO comprar», plegados (el
-del tamaño se abre solo si hay un límite sin comprobar o una cartera sin valorar, y su resumen
-lo dice). Controles de 44 px a 390 px.
+Explorar › Acciones, «Ideas de la app» (se titulaba «Hoy»): filtros Mejores ideas, Todas las que
+califican, Vigilar, Evitar, Mi cartera y Todas; «Cómo se repartió el tamaño» y «Lo que NO comprar»,
+plegados (el del tamaño se abre solo si hay un límite sin comprobar o una cartera sin valorar, y su
+resumen lo dice). Controles de 44 px a 390 px.
 
 Diferencia con el plan: Inicio no tiene «las 3 mejores ideas en ETFs» porque la app no tiene un
 universo de ETFs que puntuar; la pestaña ETFs explica qué es un ETF y lleva al comparador con los

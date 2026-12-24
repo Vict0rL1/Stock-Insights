@@ -25,7 +25,7 @@ el término no es el de esta tabla o si su definición usa algo de la columna «
 | Postura escrita sobre una empresa | tesis | | Con puntos de invalidación medibles. |
 | Precio entre beneficio por acción | PER | | Precio de hoy / BPA del último ejercicio. En la ficha, «PER (precio / beneficio)». **Pendiente**: las tablas de Fundamentales básicos, Valoración e Informe aún dicen «P/E». |
 | Beneficio de la operación sobre las ventas | margen operativo | | Resultado operativo / ingresos. |
-| Precio medio de cierre de las últimas 200 sesiones | media de 200 sesiones | | La que mide la tendencia en el motor; en el gráfico, la línea «SMA 200». |
+| Precio medio de cierre de las últimas 200 sesiones | media de 200 sesiones | | La que mide la tendencia en el motor. En el gráfico, la línea «SMA 200» hasta 1Y; en 5Y y 10Y las barras son semanas y la línea también («SMA 200 semanas»). |
 | Crecimiento del FCF que justifica el precio | crecimiento que da por hecho el precio | | El DCF inverso: con supuestos fijos, no es una previsión. |
 | Valor en bolsa de la empresa | capitalización | | Precio por acciones en circulación. |
 | Calidad de la evidencia de una decisión | confianza | | Alta, media o baja; no es la probabilidad de acertar. |
@@ -34,7 +34,8 @@ el término no es el de esta tabla o si su definición usa algo de la columna «
 | Lista de valores seguidos | lista de seguimiento | | En Mi cartera › Tesis y vigilancia ya se llama así; quedan «watchlist» en textos de otras pantallas y del backend. |
 | Previsión que publica la propia empresa | guidance de la dirección | | Extraída por IA con cita verificada; nunca se presenta como dato calculado. |
 | Ganancia o pérdida | P&L | | «realizado» (posiciones cerradas) y «no realizado» (abiertas). |
-| Precio fuera de lo esperable | precio viejo | | Rescatado de caché porque todas las fuentes fallaron; siempre con su antigüedad. |
+| Precio que no es de ahora porque las fuentes fallan | precio viejo | | La última copia guardada; siempre con su antigüedad. |
+| Último precio de algo comprado, excluido o suspendido | ya no cotiza | | «No ha vuelto a cotizar desde el 30 oct 2026»: no falló ninguna fuente ni va a llegar uno más nuevo. El criterio, en `docs/PORTFOLIO_RISK.md`. |
 | Dato que falta | sin datos / desconocido | | Ausente ≠ cero: nunca se rellena con 0. |
 
 ## Sectores

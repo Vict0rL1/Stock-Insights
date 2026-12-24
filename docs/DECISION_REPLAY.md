@@ -25,6 +25,19 @@ ORM, triggers de SQLite (migración 0004) y huella SHA-256— con:
 - `origen = "analisis:HH:MM:SS"` (la lista diaria sigue siendo `hoy:<mercado>`);
 - `contexto = {esquema: 2, analisis, reglas, huella_material}`.
 
+El análisis lleva algunas claves solo cuando aplican, y por eso `ESQUEMA` sigue en 2 (una
+instantánea sin ellas se compara igual):
+
+| Clave | Cuándo está |
+|---|---|
+| `desdoblamientos` | La acción se ha desdoblado alguna vez: los que se conocían al congelar |
+| `fundamentales.nota_escala` | El BPA y las acciones no son los del filing tal cual, o no se sabe si deberían serlo |
+| `fundamentales.desdoblamientos_sin_comprobar` | No se pudo consultar si hubo alguno: el BPA va como se presentó |
+| `fundamentales.crecimiento_5a.motivos` | Al último ejercicio le falta una partida (o el BPA va sin escala), y sin ella no hay crecimiento que dar |
+| `valoracion.pe.motivo`, `valoracion.pe.nota` | No hay PER, o lo hay sin haber podido comprobar que la acción que cotiza sea la de las cuentas (`docs/VALORACION.md`) |
+| `mercado.precio.ya_no_cotiza` | El último cruce tiene más de diez días |
+| `calendario_sin_consultar` | No se pudo mirar el calendario: `resultados_proximos` en `null` no quiere decir que no presente |
+
 **Cuándo se crea una instantánea nueva.** La lista diaria congela la *primera*
 decisión del día (es un experimento de forward testing), y solo de una lista que
 cubre el mercado entero (`complete`: nada pendiente y nada que las fuentes no
@@ -34,9 +47,9 @@ dicen en `instantaneas.sin_congelar`: puntuaban el segundo sector contra una
 parte de sí mismo y lo que decían «evitar» era lo peor de 40, no de 502, y como
 la primera instantánea del día gana, ninguna pasada posterior lo corregía
 (revisión 14). Tampoco congela una lista con empresas que una fuente caída o sin
-cuota no pudo dar (`fallidas`, `signals._fallo_de_las_fuentes`): con EDGAR dando
-503 y Finnhub sin cuota para un sector entero, la lista salía `complete` y
-«evitar» salía de 442 empresas en vez de 502; FE quedaba congelado como «evitar»
+cuota no pudo dar, sus cuentas o su precio (`fallidas`, `router.fallo_de_las_fuentes`):
+con EDGAR dando 503 y Finnhub sin cuota para un sector entero, la lista salía `complete`
+y «evitar» salía de 442 empresas en vez de 502; FE quedaba congelado como «evitar»
 y, al volver las fuentes el mismo día, la lista entera decía A (revisión 15, H1).
 «No la tengo» no se arregla reintentando; una caída, sí. Un día sin lista
 completa no tiene instantánea de la lista, y Explorar lo dice junto a la
@@ -56,9 +69,29 @@ decide con lo que el análisis ya trae, sin volver a preguntar a las fuentes
 «no respondieron». Basta el precio o los estados para que se congele (VACIA, solo
 con estados de EDGAR, se congela). `./start.sh validar` lo cuenta como UNKNOWN.
 
-`evaluar_instantaneas.py` sigue midiendo solo **afirmaciones** (comprar, vender,
-reducir, evitar): un «mantener» se congela para poder reconstruirlo, pero no es
-una apuesta.
+### Cómo se mide lo que pasó después
+
+`scripts/evaluar_instantaneas.py` (una vez al día, por `cron`) mide solo **afirmaciones**
+(comprar, vender, reducir, evitar): un «mantener» se congela para poder reconstruirlo,
+pero no es una apuesta. Añade una fila de resultado por instantánea abierta; una cuenta
+cerrada (stop, objetivo u horizonte) no se vuelve a medir.
+
+- **Con el precio que se vio.** Los cierres van sin ajustar por dividendos y llevados a
+  la escala del día de la instantánea con los desdoblamientos posteriores
+  (`detalle.factor` y `detalle.desdoblamiento`). NFLX, congelada antes de su 10×1, se
+  cerraba al día siguiente como «stop, −90 %»; y MO «tocaba» el stop por los dividendos
+  cobrados después.
+- **Solo con cierres terminados** (las 16:00 de Nueva York y 20 minutos; en cripto, el
+  fin del día UTC). A las 10:00, 89,5 con el stop en 90 cerraba la cuenta aunque el día
+  acabara en 96.
+- **El horizonte se cierra cuando la serie llega hasta él**, no cuando llega el
+  calendario: una copia de hace seis días no ve un desplome posterior.
+- **Si las escalas no cuadran, no se mide**: cuando el precio congelado se separa más de
+  1,4 veces de los cierres de esos días (`snapshots.ESCALA_MAXIMA`), el resultado es
+  `sin_datos` con su motivo.
+
+Pide como mucho un histórico al día por símbolo con instantánea abierta, y solo si la
+copia guardada no llega al último cierre.
 
 ## La regla anti-anticipación
 
@@ -106,6 +139,11 @@ posteriores, que eran los dos sitios que aún leían el reloj de la máquina:
   `ahora`; la del mismo día, solo si la serie se descargó antes. Antes, `contexto_cartera`
   pedía la serie sin el momento y la servía hasta hoy.
 
+Los desdoblamientos sí entran todos, también los posteriores a `ahora`: el histórico de
+precios viene ya reescrito con ellos, y llevar las cuentas a su misma escala no es mirar el
+futuro. Y el perfil de hoy no dice nada de entonces, así que si la acción que cotiza es la
+de las cuentas queda sin comprobar, con el aviso de que el perfil es de otra fecha.
+
 En vivo nada cambia: la petición de noticias es la misma (sin `hasta`, la misma
 entrada de caché) y el tipo, la misma observación. El golden, que congela el reloj,
 sale igual.
@@ -124,7 +162,9 @@ Y desde la decisión 20 de Victor (30 nov), lo que dependía de lo que tú anota
   (`borrado_en`) en vez de borrar la fila; la tesis, las expectativas y el registro leen sus
   puntos con `analisis_empresa.puntos_de_la_tesis`: los creados ya y sin quitar todavía en
   `ahora` (`punto_en_el_tiempo.existia_en`). Antes un punto quitado desaparecía también de
-  las reconstrucciones de cuando existía. Los quitados antes de la 0013 no dejaron rastro.
+  las reconstrucciones de cuando existía. Los quitados antes de la 0013 no dejaron rastro
+  en la tesis; la regla que ya estuviera capturada en una expectativa sale en la lectura de
+  un día pasado y no en la de hoy (`docs/EXPECTATION_TRACKING.md`).
 
 Queda sin rastro lo que se sigue borrando o editando en su sitio: una posición borrada, una
 tesis borrada (sus puntos sí quedan marcados) y el stop subido con «Fijar stop», que una
@@ -186,8 +226,8 @@ Antes no había una puntuación válida (…) y el motor no podía decidir. Ahor
 `cambiaria` lista, para cada acción alternativa, las condiciones con su umbral y
 la distancia actual (en puntos o en %). Sale de los mismos umbrales que deciden.
 
-Se comprobó contra la versión anterior del motor con 60 000 casos aleatorios: la
-acción, las razones, los niveles y los disparadores son idénticos.
+Al añadir la traza se comprobó contra el motor que no la tenía con 60 000 casos
+aleatorios: la acción, las razones, los niveles y los disparadores eran idénticos.
 
 ## Materialidad
 
@@ -195,6 +235,15 @@ acción, las razones, los niveles y los disparadores son idénticos.
 (0,01 = 1 pp en una fracción) o relativo (0,03 = 3 %). Viaja versionado en cada
 diff y se puede sobrescribir por llamada. La aparición o la pérdida de un dato se
 enseñan siempre: perder un dato es un deterioro, no un «sin cambios».
+
+**Un desdoblamiento no es un cambio.** El precio y el BPA del análisis anterior se
+comparan en la escala de ahora: un 25×1 no es «el BPA cayó un 96 %». Cada BPA congelado va
+en la escala del día en que se presentó, o en la del último desdoblamiento que aquel
+análisis ya tenía aplicado, y las dos cosas están en la propia instantánea, también en las
+antiguas. Si entre los dos análisis hay cuentas nuevas y no se pudo consultar si la acción
+se desdobló, la fila del BPA es de tipo `no_comparable`, con su `nota`, y no se cuenta en
+`materiales`. Un precio que se mueve más de 1,2 veces sin poder consultarlo se enseña y se
+cuenta, con una `nota` que avisa de que puede ser un desdoblamiento.
 
 La tesis se lee en cuatro listas —confirmados, deteriorados, invalidaciones,
 riesgos nuevos— y, si entre los dos análisis se resolvió un evento de resultados,
@@ -211,7 +260,9 @@ frescura del precio y de los fundamentales, contraste entre proveedores,
 histórico, sensibilidad de la valoración al WACC, distancia a los umbrales,
 reglas sin evaluar, resultados inminentes, validación de las reglas). Regla:
 algún crítico → BAJA; ≥3 débiles o desconocidos → BAJA; 1–2 → MEDIA; ninguno →
-ALTA. Un factor desconocido cuenta como débil.
+ALTA. Un factor desconocido cuenta como débil. Sin poder consultar el calendario, el
+de los resultados es «desconocido», y su regla no se cuenta otra vez entre las que
+quedaron sin evaluar: un calendario caído es un punto débil, no dos.
 
 El dimensionador la usa como entrada **declarada**: evidencia baja = mitad del
 peso bruto, visible en `controles` y en los recortes (`FACTOR_EVIDENCIA_BAJA`,

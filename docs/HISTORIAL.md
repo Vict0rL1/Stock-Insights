@@ -1274,6 +1274,53 @@ no lea dirán «sin datos comparables»); 23, volver a ejecutar el backtest tras
 avisos por correo (`.env` y `./start.sh vigilancia instalar`, `probar`). Sin regla de permisos para
 las etiquetas de git: las crea Victor en GitHub.
 
+## Revisión a fondo del 24-dic-2026
+
+Victor pidió revisar toda la aplicación, arreglar lo que hiciera falta, quitar los documentos que ya
+no se usaban y mejorarla. Es la primera revisión hecha con **Yahoo de verdad**: hasta entonces todo se
+había probado con datos fabricados. EDGAR, FRED, Finnhub y Twelve Data siguen sin comprobar.
+
+**Cómo se hizo.** Nueve revisores, uno por zona, dieron 132 hallazgos; otros nueve los comprobaron uno
+a uno (131 confirmados). Cada zona la arregló un agente con sus tests, otro intentó romper el parche y
+se corrigió. Al juntar las nueve, cuatro revisores más miraron solo las costuras, y encontraron
+dieciocho fallos que ningún parche tenía por separado. El golden no se movió en ningún momento.
+
+PRs [11](https://github.com/Vict0rL1/Stock-Insights/pull/11) (Yahoo real, dependencias),
+[12](https://github.com/Vict0rL1/Stock-Insights/pull/12) (escala por acción, documentos) y
+[13](https://github.com/Vict0rL1/Stock-Insights/pull/13) (lo demás). El detalle de cada zona está en
+su commit; los comentarios del código citan esta revisión como «24 dic».
+
+**La causa que más fallos explica: la escala por acción.** Yahoo reescribe todo el histórico con cada
+desdoblamiento, y lo guardado y las cuentas de la SEC siguen en la de antes. Diez NVDA compradas antes
+del 10×1 salían con −64,6 %, «perforado» y «vende»; Booking, con un PER de 0,9 en vez de 23; una
+decisión sobre NFLX se cerraba para siempre como «stop −90 %»; NVIDIA tenía en el backtest un PER de 2
+en 2021. De ahí `app/desdoblamientos.py`, que ajusta al leer y no reescribe nada.
+
+**La segunda: un fallo que se daba por una ausencia.** Yahoo racionando se leía «JPM no cotiza
+opciones», «XIU.TO no es un ETF» o una lista del día completa sin 74 empresas, que además se congelaba.
+
+**Por zonas**, lo que cambió para quien usa la app:
+- *Motor*: lo que ya no cotiza (WBD, KVUE) se dice, en vez de dar su último cierre por el precio de hoy;
+  fuera del NASDAQ 34 filas que no eran empresas vivas (warrants, preferentes, excluidas). Los backtests
+  anteriores quedan sin calibrar: veían los desdoblamientos y los dividendos posteriores.
+- *Valoración*: cada ejercicio con las acciones de su propio 10-K; un ADR no se valora por acción
+  ordinaria; patrimonio y múltiplos negativos dejan de leerse como bajos; el DCF de un banco avisa.
+- *Cartera*: fecha de compra, venta parcial y de otro día, borrar un error, sin dobles envíos; los fondos
+  dentro de un ETF se abren un nivel; la correlación se empareja por fechas.
+- *Tesis y expectativas*: solo se mide con cierres terminados; «Registrar resultados» antes del 10-Q ya no
+  guarda el trimestre anterior; un 8-K se analiza por su comunicado y no por su portada.
+- *Avisos*: una alerta gastada se puede rearmar, y el resumen dice los ratos en que nadie miró.
+- *Opciones*: vencimientos elegidos por plazo y comparados entre los mismos («sube un 461 %» era el
+  mensual entrando en la ventana); con el mercado cerrado se dice.
+- *Pantallas*: de cuándo es la comprobación, buscar en Explorar desde cualquier vista, y «no está en el
+  S&P 500» solo cuando es verdad.
+
+**De las costuras**, dos que se veían mucho: una escisión multiplicaba tus acciones (cien Corteva, 666,5)
+y «Crear alerta» se quedaba en «Creando…». `tests/test_costuras.py` y los de cada zona.
+
+**Fuera a propósito**, a la espera de Victor: que ROE y deuda/capital no puntúen con patrimonio negativo,
+porque cambia recomendaciones.
+
 ## Informe del repaso de seguridad (0.9)
 
 | Punto | Estado | Detalle |

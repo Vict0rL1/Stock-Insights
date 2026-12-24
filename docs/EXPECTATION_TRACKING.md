@@ -31,14 +31,17 @@ Cada fuente tiene su columna en la lectura y su propia calibración.
 **El trimestre que estima el modelo interno** es el del evento (`_fin_objetivo`): el
 cierre del periodo si el evento lo trae; si el trimestre ya está publicado, su cierre;
 si no, el del último trimestre conocido más tantos trimestres fiscales como separen su
-periodo del del evento («2025-Q4» → «2026-Q2»: dos). Sin un periodo «AAAA-Qn», el
-último cierre trimestral anterior a la fecha prevista. Sin periodo ni fecha no se sabe
-qué trimestre es: no se estima y `sin_fuente` lo dice. Con fecha prevista pero sin que
-cierre otro trimestre antes de ella (el evento publicaría uno ya conocido), tampoco se
-estima, y `sin_fuente` da ese motivo con las dos fechas; antes decía «sin periodo
-legible ni fecha prevista» con la fecha puesta (revisión 13). Antes era siempre «el
-siguiente al último conocido»: con el 2026-Q1 sin publicar, el modelo estimó el
-trimestre que cierra el 31 de marzo para el evento del 2026-Q2 (revisión 12, visual).
+periodo del del evento («2025-Q4» → «2026-Q2»: dos). Los dos últimos solo valen si
+cierran entre 0 y 120 días antes de la fecha prevista (`_sale_en_la_fecha`): el
+calendario puede nombrar el ejercicio por otro año que EDGAR (Home Depot llama 2024 al
+que cierra en febrero de 2025), y uno que se llama igual y cerró un año antes es otro.
+Si no, o sin un periodo «AAAA-Qn», manda la fecha: el último cierre trimestral anterior
+a la prevista. Sin periodo ni fecha no se sabe qué trimestre es: no se estima y
+`sin_fuente` lo dice. Con fecha prevista pero sin que cierre otro trimestre antes de
+ella (el evento publicaría uno ya conocido), tampoco se estima, y `sin_fuente` da ese
+motivo con las dos fechas. Con «el siguiente al último conocido» a secas y el 2026-Q1
+sin publicar, el modelo estimó el trimestre que cierra el 31 de marzo para el evento
+del 2026-Q2 (revisión 12, visual).
 
 **El método corregido es otra fuente.** Las filas «app: modelo interno v1» capturadas
 antes del arreglo pueden ser de otro trimestre, y son inmutables. Con la restricción
@@ -68,19 +71,27 @@ registrarse con el último trimestre publicado de la misma métrica
 la banda, «escala dudosa»: no se registra y se dice por qué (un consenso en miles
 se leería como una sorpresa del −99,9 % y estropearía la calibración). Sin
 trimestre comparable, o con pérdidas en un lado, `sin_referencia`: se registra
-sin juzgar. El resultado de la comprobación viaja en `detalle.escala`.
+sin juzgar. El resultado de la comprobación viaja en `detalle.escala`. Los trimestres
+se leen con el BPA en la escala de hoy (`app/desdoblamientos.py`). Si no se puede
+comprobar si la acción se ha desdoblado (Yahoo caído, o solo hay una copia vieja), el
+modelo interno no estima el BPA y lo dice en `sin_fuente`: sale del de hace un año, y
+tras un 10×1 sería diez veces mayor en una fila que no se corrige.
 
 ## Sin información futura
 
 La validez se mide sobre `registrado_en` —la única prueba que tiene el sistema de
 cuándo conoció la expectativa— con la regla común (`punto_en_el_tiempo`). El corte
 del evento es la fecha prevista o la primera publicación de un resultado real, lo
-que llegue antes:
+que llegue antes. Los resultados guardados de otro trimestre (más abajo) no cuentan
+para el corte:
 
 - registrada después del corte → no cuenta, ni en la lectura ni en la calibración;
 - registrada **el mismo día** → no cuenta: los resultados salen antes de abrir o
   después de cerrar, y una fecha no dice cuál;
-- capturar con el evento ya conocido se **niega** (409);
+- capturar cuando el resultado se conoce, o **puede** conocerse, se **niega** (409).
+  «Ya se sabe» solo se dice si consta: hay resultados registrados, o el calendario ya
+  trae el real. Si lo único que consta es que la fecha prevista pasó, se niega igual,
+  pero se dice así y se manda a «Preparar próximos resultados», que busca la nueva;
 - `informacion_hasta` nunca es posterior a `registrado_en`. El calendario de
   Finnhub se descarga durante la propia captura y llega fechado segundos después
   de `ahora`: con el margen de lo descargado durante el cálculo
@@ -88,13 +99,26 @@ que llegue antes:
   `ahora`; más allá, la captura responde 422 y no registra nada. El margen es
   solo para lo descargado: una expectativa anotada a mano con la información
   fechada después de su registro, o con una fecha ilegible, es un 422;
-- un consenso que ya trae el resultado real en el calendario no se registra;
+- si el calendario ya trae el resultado real, se niega la captura entera, no solo el
+  consenso;
 - el resumen que entra en un análisis a una fecha (`resumen_para_analisis`) solo lee
   las expectativas, los resultados y los puntos de la tesis registrados entonces
   (`evaluar(..., ahora)`); un punto de la tesis añadido después tampoco fija una
   expectativa de «reglas» antes de existir, y uno quitado después sigue contando
   hasta que se quitó (`analisis_empresa.puntos_de_la_tesis`, migración 0013; decisión
-  de Victor, 30 nov). Sin `ahora`, la lectura de hoy, solo los no quitados.
+  de Victor, 30 nov). La lectura de hoy, también en el impacto en la tesis, solo trae
+  los no quitados. De los que se borraron antes de esa migración no se sabe cuándo: no
+  salen en la lectura de hoy y sí en la de un día pasado.
+
+**La fecha prevista sigue al calendario.** Las de Finnhub son estimadas y se mueven.
+Mientras el evento no tenga resultados, «Preparar» y «Capturar» lo llevan a la fecha
+que da hoy el calendario (`actualizar_fecha`) y guardan la anterior en `descripcion`.
+«Preparar» mira los próximos 90 días. «Capturar» busca a ±3 días de la prevista, luego
+a ±10 y, si la empresa no aparece, también 90 hacia delante; tan lejos cabe ya el
+trimestre siguiente, así que ahí solo vale el mismo periodo (o, si el evento no lleva
+periodo, una fecha a menos de medio trimestre). La fecha que escribió una persona no se
+mueve: se avisa de que el calendario dice otra (`aviso_fecha`). Un 409 que acaba de
+mover la fecha también lo dice.
 
 ## Resultados reales
 
@@ -105,9 +129,27 @@ formulario, número de acceso y fecha. Los trimestres conservan la cifra publica
 que los 10-Q dan solo acumulados, se derivan como acumulado − acumulado anterior;
 el cuarto como año − nueve meses. El BPA del cuarto trimestre no se deriva.
 
+**Qué trimestre es el del evento** (`es_el_trimestre_del_evento`): el que cerró entre 0
+y 120 días antes de la fecha prevista y se publicó, como mucho, 5 días antes de ella
+(45 si lleva el mismo periodo o cierre que el evento: se adelantó y el calendario no lo
+corrigió). JPM presenta el 14 de julio y su 10-Q llega a EDGAR en agosto: esa noche el
+último publicado es el del Q1, y no es el suyo. Si el del evento aún no está en EDGAR,
+no se registra nada (`registrados: []`, con su `motivo`). Los que ya se guardaron de
+otro trimestre no se tocan: al leer el evento no cuentan, y se listan en
+`reales_de_otro_trimestre`.
+
+**El BPA esperado se compara en la escala del publicado.** El real guarda los
+desdoblamientos del último año y medio, y al leer se lleva lo que se esperaba a esa
+escala (`en_la_escala_del_real`), también en la calibración: tras un 10×1, un consenso
+de 5,50 frente a un 0,55 publicado no es un «−90 %». Si no se puede comprobar si los
+hubo, el BPA no se registra todavía y la respuesta lo dice en `pendiente`; lo demás sí
+se guarda.
+
 La dirección del guidance (sube / baja / se mantiene / mixta) sale de la
 comparación entre trimestres ya hecha: cifras extraídas por IA con cita, variación
-calculada por código.
+calculada por código. Es la primera que traiga variaciones entre los reportes
+presentados de 5 días antes a 60 después de la fecha prevista: la del 8-K puede no
+decir nada y la del 10-Q sí.
 
 ## La lectura
 
@@ -161,12 +203,16 @@ porque la expectativa estimó otro trimestre.
 ```
 POST /api/expectativas/eventos                     crear evento
 POST /api/expectativas/{symbol}/proximos-resultados  evento desde el calendario + captura
-POST /api/expectativas/eventos/{id}/capturar       capturar (se niega si ya se conoce)
+POST /api/expectativas/eventos/{id}/capturar       capturar (409 si se conoce o puede conocerse)
 POST /api/expectativas/eventos/{id}/expectativas   expectativa manual
 POST /api/expectativas/eventos/{id}/resultados     reales desde EDGAR
 GET  /api/expectativas/eventos/{id}                lectura completa
 GET  /api/expectativas/calibracion                 calibración
 ```
+
+La captura, en las dos rutas, devuelve `fecha_prevista`, `fecha_anterior` (si el
+calendario la acaba de mover) y `aviso_fecha`; `proximos-resultados`, además, `creado`
+(`false` si el evento ya existía), y `resultados`, `pendiente`.
 
 `?symbol=` es opcional en `eventos` y `calibracion`: vacío (o solo espacios) significa «todos».
 Un ticker se recorta y se pasa a mayúsculas; uno con caracteres no válidos (o con más de 12)

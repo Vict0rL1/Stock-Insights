@@ -55,7 +55,10 @@ código nuevo, comentarios, mensajes de error, textos de UI, docs y commits.
 - **Escala por acción:** el histórico de precios viene reescrito con cada desdoblamiento; lo
   guardado por acción (coste, stop, alerta, precio congelado) y el BPA y las acciones de EDGAR, no.
   Se llevan a la escala de hoy AL LEERLOS con `app/desdoblamientos.py`, sin reescribir nada. No
-  cruzar un precio con una cifra por acción sin pasar por ahí.
+  cruzar un precio con una cifra por acción sin pasar por ahí: las posiciones, con
+  `contexto_cartera.leer_lotes`; las cuentas, con `cuentas_de_hoy`. Una escisión viene en la misma
+  lista y no cambia tus acciones (`factor_de_acciones_desde`). `Consulta.al_dia` a False es «no se
+  sabe», aunque haya copia.
 - **El motor de decisión** es una lista de reglas con prioridad; su traza
   (`reglas`, `cambiaria`) ES la explicación. No crear sistemas de explicación
   paralelos. El tamaño se decide en `analysis/sizing.py`, no en `decision.py`.

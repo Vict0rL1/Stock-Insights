@@ -40,6 +40,20 @@ final, así que su variación es lo más cercano a «hay más gente dentro que a
 que dan estos datos. Se publican tres lecturas —volumen contra su media, OI
 contra su media, y variación del OI desde la lectura anterior— sin fundirlas.
 
+**Solo se comparan los vencimientos que están en las dos lecturas.** Cada día uno
+caduca y entra otro, y sumarlos todos mide el calendario: el 24 dic el open interest
+de AAPL «subía un 461 %: se está montando algo» porque había entrado en la lectura el
+mensual de enero, con 1,63 millones de contratos frente a los 0,43 de los otros cinco
+juntos. La variación usa los comunes a hoy y a la lectura anterior; las dos medias, los
+comunes a hoy y a las diez últimas. Sin ninguno en común se dice que no se puede medir,
+que es lo que pasa casi siempre si abres el panel cada dos semanas o más.
+
+**Los dos recuentos son de la cadena entera, no de los contratos que pasan el filtro**:
+una horquilla ancha no quita ni pone contratos abiertos, y contando los filtrados un
+vencimiento con sus 4.000 de siempre se guardaba con volumen 0. El volumen, solo de los
+contratos que han cruzado en las dos últimas sesiones, porque Yahoo deja en cada strike el
+del último día que cruzó, aunque fuera hace tres semanas.
+
 Un detalle que apagaba la señal entera: la instantánea del día se escribe al
 final de cada consulta, así que a partir de la segunda visita del día la fila de
 hoy ya estaba en la base y la variación de OI daba **0 % siempre**. Hoy se
@@ -65,26 +79,68 @@ tabla `options_snapshots` guarda **una lectura por símbolo y día** —abrir el
 panel diez veces en una tarde no debe pesar diez veces en la media— y hasta
 tener diez, el panel dice que no tiene con qué comparar.
 
+La última lectura del día sustituye a la anterior, pero **nunca a peor**: Yahoo solo da la
+foto de ahora, y lo medido por la mañana no se puede volver a pedir. Si falla un vencimiento
+que ya se había leído, se conservan el suyo y las cifras del día; y un dato medido no se pisa
+con uno que falta. Con cada lectura va su desglose por vencimiento (`por_vencimiento`,
+migración 0014), y `iv_30d` y `prima` quedan vacías si la implícita de ese día no era a 30
+días. Las lecturas anteriores a la 0014 se conservan pero no cuentan: no dicen qué
+vencimientos sumaban ni a qué plazo era su implícita, y el panel dice cuántas son.
+
 ### Filtrar es tirar datos, y se dice cuántos
 
 Buena parte de una cadena gratuita es basura: strikes ilíquidos con IV de 300 %,
 precios de hace tres días, horquillas del 80 %. Una sola de esas IV arrastra
-cualquier media y convierte el panel en ruido con aspecto de señal. Se filtran
-por último cruce (≤2 días), horquilla (≤35 %) e IV (1 %–300 %), y la salida
-informa de cuántos contratos se descartaron y por qué. Con menos de seis
-utilizables no se calcula nada, y se distingue **una cadena que llegó fina** (la
-empresa casi no tiene mercado de opciones) de **una que se quedó en nada al
-filtrar** (el dato es malo): son causas distintas y el usuario necesita saber
-cuál.
+cualquier media y convierte el panel en ruido con aspecto de señal. Se descartan los que
+no tienen bid o ask, los que no cruzan desde hace más de dos sesiones (de lunes a viernes:
+un lunes vale lo que cruzó el viernes), los de horquilla mayor del 35 % y los de IV fuera de
+1 %–300 %, y la salida informa de cuántos fueron y por qué. Con menos de seis utilizables no
+se calcula nada, y se dice cuál de las tres causas es:
+
+- **La cadena llegó fina**: menos de seis contratos en total, a cualquier hora y tengan o
+  no horquilla. La empresa casi no tiene mercado de opciones.
+- **Se quedó en nada al filtrar**: el dato es malo.
+- **Yahoo no da horquillas**: a más del 75 % de los contratos les faltan bid y ask, los dos.
+  Es como sirve la cadena con el mercado cerrado: el 24 dic a las 3:54 ET les faltaban a
+  643 de los 650 de AAPL, y el panel lo achacaba a falta de liquidez.
+
+**La cadena sin horquillas no se guarda**, ni en la caché ni en `options_snapshots`: se
+enseña la última buena con su fecha, si aún se puede rescatar (30 veces lo que vive la
+copia, `cache.FACTOR_RESCATE`: 30 h), y si no, el motivo. Fuera de sesión se dice que el
+mercado está cerrado, con su horario (lunes a viernes, 9:30–16:00 ET); en sesión, solo que
+Yahoo no las da ahora: puede ser un fallo suyo, un festivo o que nadie las cotice, y con
+esto no se distingue. Tampoco se vuelve a pedir en cada visita: se recuerda hasta la
+próxima apertura o, en sesión, diez minutos.
+
+Y **«no cotiza opciones»** (un 404) solo se afirma si Yahoo devuelve la ficha del valor sin
+vencimientos. Cuando raciona contesta un 401 sin nada, yfinance lo da por una lista vacía y
+la pantalla decía «KO no cotiza opciones»; ahora es un fallo de la fuente, con su
+«Reintentar» o la última copia.
 
 ### Detalles que cambian el número
 
+- **Se leen seis vencimientos elegidos por plazo, no los seis primeros**
+  (`options.elegir_vencimientos`; cada uno es una petición a Yahoo). En las empresas
+  líquidas vencen varios por semana: el 24 dic, el sexto de AAPL estaba a 22 días y el de
+  SPY a 15, así que la «implícita a 30 días» era de otro plazo. Son los dos que abrazan 30
+  días, el primero tras los resultados, el más cercano, el último hasta 120 días y, si
+  queda sitio, los de alrededor de 60 y 90. El panel dice cuántos ha leído de los que
+  cotizan y si alguno falló.
 - **La IV a 30 días se interpola en varianza, no en volatilidad.** La varianza
   es lo que escala con el tiempo; hacerlo en vol da un número parecido y sesgado
   siempre en la misma dirección. Hay un test que exige que las dos formas
-  difieran de verdad en el caso probado.
+  difieran de verdad en el caso probado. Sin vencimientos utilizables a los dos
+  lados se usa el más cercano, rotulado con los días que mide: ni se compara con
+  las primas guardadas ni se guarda como una a 30 días.
 - **El movimiento implícito usa el primer vencimiento POSTERIOR a resultados.**
-  Un straddle que vence antes del anuncio no dice nada del anuncio.
+  Un straddle que vence antes del anuncio no dice nada del anuncio, y el que
+  vence el mismo día tampoco: casi todas las grandes publican tras el cierre. Si
+  falta, se dice cuál de las tres causas es: no cotiza ninguno, no se ha leído o
+  no tiene contratos que pasen el filtro.
+- **La fecha de resultados no forma parte de la clave de la copia.** Con ella
+  dentro, la mañana después de publicar, o con el calendario caído, no se
+  encontraba la última cadena buena. En una copia de ayer los resultados se miran
+  desde el día de la copia: los de anoche siguen siendo los próximos.
 - **El movimiento real se mide del cierre anterior al anuncio al siguiente**, y
   el calendario de Finnhub llega entero: se filtra por símbolo, porque devuelve
   también el de las demás empresas.
