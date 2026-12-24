@@ -18,10 +18,16 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import datos_de_backtest, descarga_masiva, desdoblamientos
+from app import calendario, datos_de_backtest, descarga_masiva, desdoblamientos
 from app import punto_en_el_tiempo as pit
 from app import snapshots
-from app.analysis.decision import BANDA_TENDENCIA_ENTRAR_PCT, BANDA_TENDENCIA_SALIR_PCT, decide
+from app.analisis_empresa import DIAS_RESULTADOS
+from app.analysis.decision import (
+    BANDA_TENDENCIA_ENTRAR_PCT,
+    BANDA_TENDENCIA_SALIR_PCT,
+    CALENDARIO_CAIDO,
+    decide,
+)
 from app.analysis.backtest import (
     VERSION_CALIBRACION,
     dias_del_horizonte,
@@ -552,31 +558,9 @@ def estado_del_backtest_de_reglas(
     return estado_de_las_reglas(_stored_rule_backtest(session, clase=clase), clase)
 
 
-def _proximos_resultados(service: MarketDataService, dias: int = 7) -> dict[str, str] | None:
-    """Símbolos que presentan resultados en los próximos `dias`; None si no se
-    pudo consultar.
-
-    Una sola llamada cubre el mercado entero y está cacheada 12 h, así que
-    aplicar este filtro a 500 empresas cuesta lo mismo que a una.
-
-    None y {} no son lo mismo: con Finnhub caído, o sin su clave, el {} se leía
-    como «nadie presenta» y la lista recomendaba comprar la víspera (24 dic).
-    """
-    hoy = date.today()
-    payload = _safe_get(
-        service,
-        "earnings_calendar",
-        start=hoy.isoformat(),
-        end=(hoy + timedelta(days=dias)).isoformat(),
-    )
-    if payload is None:
-        return None
-    salida: dict[str, str] = {}
-    for evento in payload.get("events") or []:
-        simbolo, fecha = evento.get("symbol"), evento.get("date")
-        if simbolo and fecha and simbolo not in salida:
-            salida[simbolo] = fecha
-    return salida
+def _proximos_resultados(service: MarketDataService) -> calendario.Calendario:
+    """Quién presenta resultados en los próximos días y, si no se sabe, por qué."""
+    return calendario.consultar(service, date.today(), DIAS_RESULTADOS)
 
 
 def _decision_segura(
@@ -584,11 +568,11 @@ def _decision_segura(
     position: dict | None,
     reglas: dict | None = None,
     clase: str = "accion",
-    resultados: dict[str, str] | None = None,
+    resultados: calendario.Calendario = calendario.Calendario(falta=calendario.NO_CONSULTADO),
 ) -> dict:
     """`decide()` acotado a su propia fila.
 
-    `resultados`: los de `_proximos_resultados` (None: no se pudo consultar).
+    `resultados`: los de `_proximos_resultados`.
 
     Una empresa con datos raros —un precio imposible, una posición con coste
     cero— no puede tumbar la lista entera de 500. Si su decisión falla, esa
@@ -603,8 +587,8 @@ def _decision_segura(
             desfavorable_max=UNFAVORABLE_MAX,
             reglas=reglas,
             clase=clase,
-            resultados_en=(resultados or {}).get(signal.get("symbol")),
-            sin_calendario=resultados is None,
+            resultados_en=resultados.fecha(signal.get("symbol")),
+            sin_calendario=resultados.falta,
         )
     except Exception as exc:  # noqa: BLE001 — se reporta, no se traga
         logger.exception("decide() falló para %s", signal.get("symbol"))
@@ -1323,7 +1307,7 @@ def _lista_guardada(market: str, service: MarketDataService) -> dict:
 
 def decisiones_con_la_cartera_de_ahora(
     senales: list[dict], posiciones: dict[str, dict], session: Session, service: MarketDataService,
-    clase: str = "accion",
+    clase: str = "accion", resultados: calendario.Calendario | None = None,
 ) -> list[dict]:
     """Las señales de una lista guardada, con la decisión de cada posición
     recalculada con tu cartera de ahora: las que tienes ahora y las que la
@@ -1336,7 +1320,8 @@ def decisiones_con_la_cartera_de_ahora(
     `_decision_segura` es la misma función pura de `_today`, con el precio y la
     puntuación que ya están en la señal: nada se descarga ni se vuelve a puntuar
     (decisión de Victor, 30 nov). El calendario de resultados (cacheado 12 h)
-    solo se pide si alguna dejó de ser tuya: lo usa la decisión de compra.
+    solo se pide si alguna dejó de ser tuya (lo usa la decisión de compra) y no lo
+    trae ya quien llama (`resultados`).
 
     El precio de las tuyas, en la escala de hoy, como tus lotes
     (`contexto_cartera.senal_de_hoy`).
@@ -1350,11 +1335,47 @@ def decisiones_con_la_cartera_de_ahora(
     if not tocadas:
         return senales
     reglas = _stored_rule_backtest(session, clase=clase)
-    resultados = _proximos_resultados(service) if tocadas - set(posiciones) else {}
+    if resultados is None:
+        resultados = (calendario.volver_a_consultar(service, date.today(), DIAS_RESULTADOS)
+                      if tocadas - set(posiciones) else calendario.Calendario())
     return [
         {**s, "decision": _decision_segura(s, posiciones.get(s["symbol"]), reglas, clase=clase,
                                            resultados=resultados)}
         if s.get("symbol") in tocadas else s
+        for s in senales
+    ]
+
+
+def _calendario_al_servir(payload: dict, senales: list[dict], service: MarketDataService) -> calendario.Calendario | None:
+    """El calendario de ahora, si alguna fila de la lista guardada se decidió sin él; si
+    no, None.
+
+    Un fallo de Finnhub de un minuto, justo al puntuar, dejaba todas las compras aplazadas
+    las 6 h de la caché —una semana, la caducada— mientras la ficha ya decía «Comprar». Si
+    nadie puede preguntar («Pregúntale a la IA» solo lee lo guardado), lo que ya sabía la
+    lista: con otra cosa, a la IA le llegaba «Comprar» lo que Explorar tenía aplazado."""
+    decididas_sin_el = [d for s in senales if (d := s.get("decision") or {}).get("sin_calendario")]
+    if not decididas_sin_el:
+        return None
+    cal = calendario.volver_a_consultar(service, date.today(), DIAS_RESULTADOS)
+    if cal.falta != calendario.NO_CONSULTADO:
+        return cal
+    aplazo = any(d.get("aplazada_por_calendario") for d in decididas_sin_el)
+    return calendario.Calendario(
+        cal.fechas, CALENDARIO_CAIDO if aplazo else calendario.SIN_CLAVE, payload.get("calendario_sin_consultar"))
+
+
+def _con_el_calendario_de_ahora(
+    senales: list[dict], cal: calendario.Calendario, reglas: dict | None, clase: str
+) -> list[dict]:
+    """Las filas que se decidieron sin calendario, decididas con lo que se sabe ahora.
+
+    Todas, no solo las compras: una de «Evitar» conservaba en «¿Qué la cambiaría?» «poder
+    consultar el calendario» horas después de haberlo consultado. Las tuyas no dependen de
+    él. Es la misma función pura, con el precio y la puntuación de la lista."""
+    return [
+        {**s, "decision": _decision_segura(s, None, reglas, clase=clase, resultados=cal)}
+        if (d := s.get("decision") or {}).get("sin_calendario") and not d.get("owned") else s
         for s in senales
     ]
 
@@ -1403,7 +1424,9 @@ def con_la_cartera_de_ahora(payload: dict, session: Session, service: MarketData
     la caducada (`vencida=aceptar`). La puntuación, los precios y las demás
     decisiones siguen en caché. Coste: una lectura de la cartera, una del
     efectivo, una decisión por posición y el tamaño de la lista corta; nada del
-    universo.
+    universo. La excepción: si la lista se puntuó sin calendario de resultados, se
+    vuelve a preguntar y se deciden otra vez las filas que esperaban por él
+    (`_calendario_al_servir`).
 
     Lo congelado no cambia: las instantáneas del día se toman al calcular la
     lista (`_today`), con la cartera de entonces, y una lista servida no congela.
@@ -1420,17 +1443,24 @@ def con_la_cartera_de_ahora(payload: dict, session: Session, service: MarketData
     efectivo = _efectivo_para_hoy(session, service)
     reglas = _stored_rule_backtest(session, clase=clase)
     validacion = estado_de_las_reglas(reglas, clase)
-    senales = decisiones_con_la_cartera_de_ahora(
-        _con_las_reglas_de_ahora(payload.get("signals") or [], reglas), posiciones, session, service, clase)
-    return {
-        **payload,
-        "signals": senales,
+    senales = _con_las_reglas_de_ahora(payload.get("signals") or [], reglas)
+    cal = _calendario_al_servir(payload, senales, service)
+    if cal is not None:
+        senales = _con_el_calendario_de_ahora(senales, cal, reglas, clase)
+    senales = decisiones_con_la_cartera_de_ahora(senales, posiciones, session, service, clase, resultados=cal)
+    servida = {
+        **{k: v for k, v in payload.items() if k != "calendario_sin_consultar"},
+        **({"calendario_sin_consultar": cal.motivo} if cal is not None and cal.falta else {}),
+        "signals": [{**s} for s in senales],
         "shortlist": _lista_corta_dimensionada(
             senales, posiciones, efectivo["usd"], efectivo.get("detalle"), efectivo_motivo=efectivo.get("motivo"),
         ),
         "validacion_reglas": validacion,
         "disclaimer": _aviso_de_la_lista(validacion["frase"]),
     }
+    # Lo que se acaba de decidir trae la traza entera: solo viaja donde se actúa.
+    _aligerar_trazas(servida)
+    return servida
 
 
 def _repaso_de_stops(
@@ -1654,6 +1684,9 @@ def _today(
         # Puntuadas con la última copia de sus cuentas porque EDGAR no contesta: el
         # Multifactor lo decía y la lista, con los mismos datos, no (24 dic).
         **({"cuentas_viejas": con_cuentas_viejas} if con_cuentas_viejas else {}),
+        # Solo si no se sabe quién presenta resultados, y por qué. Si es un fallo, las
+        # compras van aplazadas (`aplazada_por_calendario`), y la pantalla lo dice una vez.
+        **({"calendario_sin_consultar": resultados.motivo} if resultados.falta and market_data.get("asset_class") != "cripto" else {}),
         "fetched_now": fetch_budget.spent,
         # Con su nombre: Explorar también busca por él, y de «Marsh» decía que no
         # está en el S&P 500 con MMC sin puntuar (revisión del 24 dic).
@@ -1699,7 +1732,21 @@ def _today(
     # medía cada día lo que dijo una lista a medias (revisión 14). Un día sin
     # lista completa se queda sin instantánea, y la respuesta dice por qué: un
     # hueco en el registro es mejor que una decisión tomada sobre una parte.
-    if complete:
+    #
+    # Por lo mismo, tampoco con las compras aplazadas porque el calendario ha fallado:
+    # se guardaba solo lo que decía «Evitar» y el día constaba como registrado, aunque
+    # a los cinco minutos la misma lista ya enseñara sus ideas (24 dic).
+    aplazadas = sum(1 for s in ranked if s["decision"].get("aplazada_por_calendario"))
+    if complete and aplazadas:
+        payload["instantaneas"] = {
+            "guardadas": 0, "ya_existian": 0, "error": None,
+            "sin_congelar": (
+                f"{fmt_num(aplazadas, 0)} {plural(aplazadas, 'compra aplazada', 'compras aplazadas')} por no poder "
+                "consultar el calendario de resultados: la decisión del día se congela con la primera lista que se "
+                "puntúe con él. Pulsa «Actualizar» más tarde para calcularla."
+            ),
+        }
+    elif complete:
         payload["instantaneas"] = {
             **snapshots.congelar_lista_diaria(session, payload, f"hoy:{market}", datetime.now(timezone.utc)),
             "sin_congelar": None,

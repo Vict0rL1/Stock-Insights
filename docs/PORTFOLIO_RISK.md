@@ -256,7 +256,9 @@ recalcula:
   vuelve a la lista, y el efectivo anotado mueve el tamaño en la misma visita.
 
 Coste: una lectura de la cartera y del efectivo, una decisión por posición y el
-tamaño de la lista corta; nada del universo se vuelve a puntuar ni a descargar. Lo
+tamaño de la lista corta; nada del universo se vuelve a puntuar ni a descargar. Solo si
+la lista se puntuó sin calendario de resultados se pregunta otra vez por él y se deciden
+de nuevo las filas que lo esperaban, con su precio y su puntuación (`docs/MOTOR.md`). Lo
 congelado no cambia: las instantáneas del día se toman al calcular la lista
 (`_today`). El repaso de `/api/portfolio` (`repaso.senales`: Inicio, Mi cartera, la
 ficha, la vigilancia) y «Pregúntale a la IA» leen las mismas decisiones

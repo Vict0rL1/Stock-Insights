@@ -22,6 +22,7 @@ import {
   avisoDe,
   avisoDeLaFila,
   avisosDeCartera,
+  comprasAplazadas,
   carteraRepasada,
   limiteNoAplica,
   limiteSinComprobar,
@@ -340,6 +341,8 @@ function DecisionPlan({
 type Recuentos = {
   comprar: number
   vigilar: number
+  /** De las de `vigilar`, las que cumplen y solo esperan al calendario de resultados. */
+  aplazadas: number
   evitar: number
   /** Las abiertas; sin repaso, solo las que están en la lista. */
   cartera: number
@@ -371,6 +374,7 @@ export function recuentos(data: TodayResponse | null, tesis: TesisDeCartera = SI
   return {
     comprar: s.filter((x) => x.decision.action === 'comprar').length,
     vigilar: s.filter((x) => x.decision.action === 'vigilar').length,
+    aplazadas: s.filter((x) => x.decision.aplazada_por_calendario).length,
     evitar: s.filter((x) => x.decision.action === 'evitar').length,
     cartera: repasada ? (repaso.abiertas ?? 0) : s.filter((x) => x.decision.owned).length,
     fuera: posiciones.filter((p) => !p.en_lista && !p.pendiente).length,
@@ -515,7 +519,9 @@ function SummaryStrip({
           ? 'sin lista corta'
           : sinSitio > 0
             ? `${sinSitio === ideas ? 'ninguna cabe' : `${sinSitio} sin sitio`} hoy en tu cartera`
-            : `de ${acciones.comprar} que califican`,
+            : acciones.aplazadas > 0
+              ? `${fmtNum(acciones.aplazadas, 0)} ${plural(acciones.aplazadas, 'espera', 'esperan')} al calendario de resultados`
+              : `de ${acciones.comprar} que califican`,
       vista: 'ideas',
     },
     {
@@ -545,7 +551,7 @@ function SummaryStrip({
       label: 'En vigilancia',
       valor: String(acciones.vigilar),
       tono: 'text-amber-800',
-      sub: 'esperando tendencia',
+      sub: acciones.aplazadas > 0 ? 'esperando el calendario de resultados o la tendencia' : 'esperando tendencia',
       vista: 'vigilar',
     },
     {
@@ -1453,6 +1459,7 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
   // Explorar): `hooks/useListaDiaria.ts`.
   const lista = useListaDiaria(market)
   const { data, error, ocupado: busy } = lista
+  const aplazadas = data?.signals ? comprasAplazadas(data) : null
   const [expanded, setExpanded] = useState<string | null>(null)
 
   // Las tesis invalidadas de tus posiciones, de la misma fuente que Inicio y Mi
@@ -1606,6 +1613,11 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
           cuentas guardadas: EDGAR, el registro de donde salen, no responde ahora.
         </p>
       )}
+      {aplazadas && (
+        <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          {aplazadas}
+        </p>
+      )}
 
       {error && <ErrorDeCarga que="la lista de hoy" error={error.mensaje} reintentar={error.reintentar} />}
 
@@ -1698,9 +1710,12 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
             </div>
           ) : view === 'ideas' && data.shortlist ? (
             <div className="space-y-4">
-              <p className="text-xs leading-relaxed text-slate-500">
-                {data.shortlist.nota}
-              </p>
+              {/* Con compras aplazadas, el aviso de arriba ya dice lo mismo. */}
+              {!aplazadas && (
+                <p className="text-xs leading-relaxed text-slate-500">
+                  {data.shortlist.nota}
+                </p>
+              )}
               {data.shortlist.ideas.length > 0 && (
                 <ul className="space-y-3">
                   {data.shortlist.ideas.map((s) => (
@@ -1764,7 +1779,7 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
                       {fmtNum(data.thresholds.favorable, 2, { signo: true })} frente a
                       sus comparables <em>y</em> cerrar en o por encima de su media de
                       200 sesiones {bandaDeEntrada(data.thresholds)}) o se aplaza
-                      (resultados en los próximos días, precio viejo). Cada una en
+                      (resultados en los próximos días o sin poder consultarlos, precio viejo). Cada una en
                       «Vigilar» dice qué espera. No actuar también es una decisión.
                     </p>
                     {acciones.vigilar > 0 && (

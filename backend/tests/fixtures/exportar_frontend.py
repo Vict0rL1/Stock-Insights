@@ -181,7 +181,8 @@ def _decisiones() -> dict:
     frase (`frontend/src/lib/queDiceLaApp.ts`): la frase se prueba contra la
     traza de verdad, con los textos y los umbrales del motor, no contra una
     escrita a mano que se desactualiza sola."""
-    from app.analysis.decision import decide
+    from app.analysis.decision import CALENDARIO_CAIDO, decide
+    from app.calendario import SIN_CLAVE
 
     def precio(last, sma200=94.78, **extra):
         return {"last": last, "sma200": sma200, "above_sma200": None if sma200 is None else last > sma200,
@@ -196,6 +197,10 @@ def _decisiones() -> dict:
         "vigilar_sin_media": decide({"score": 0.6}, precio(92.0, sma200=None)),
         "vigilar_por_resultados": decide({"score": 0.6}, precio(104.0), resultados_en="2026-09-15"),
         "vigilar_por_precio_viejo": decide({"score": 0.6}, precio(104.0, **viejo)),
+        # Finnhub caído: la compra se aplaza. Sin su clave, solo se avisa.
+        "vigilar_por_calendario_caido": decide({"score": 0.6}, precio(104.0), sin_calendario=CALENDARIO_CAIDO),
+        "ninguna_con_calendario_caido": decide({"score": 0.12}, precio(92.0), sin_calendario=CALENDARIO_CAIDO),
+        "comprar_sin_clave_del_calendario": decide({"score": 0.6}, precio(104.0), sin_calendario=SIN_CLAVE),
         "comprar": decide({"score": 0.6}, precio(104.0)),
         "ninguna": decide({"score": 0.12}, precio(92.0)),
         "ninguna_con_resultados": decide({"score": 0.12}, precio(92.0), resultados_en="2026-09-15"),
@@ -221,7 +226,8 @@ def _decisiones() -> dict:
 
     combinaciones: dict[str, dict] = {}
     entradas = [(s, p, pos, {}) for s in golden.SCORES for p in golden.PRECIOS.values() for pos in golden.POSICIONES.values()]
-    entradas += [(s, p, None, {"resultados_en": "2026-09-16"}) for s in golden.SCORES for p in golden.PRECIOS.values()]
+    for kw in ({"resultados_en": "2026-09-16"}, {"sin_calendario": CALENDARIO_CAIDO}, {"sin_calendario": SIN_CLAVE}):
+        entradas += [(s, p, None, kw) for s in golden.SCORES for p in golden.PRECIOS.values()]
     for s, p, pos, kw in entradas:
         d = golden._decide(s, p, pos, **kw)
         papeles = sorted(f"{r['id']}:{r['resultado']}:{r['papel']}" for r in d["reglas"] if r["papel"] != "evaluada")

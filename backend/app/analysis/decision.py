@@ -246,13 +246,14 @@ def decide(
     reglas: dict | None = None,
     clase: str = "accion",
     resultados_en: str | None = None,
-    sin_calendario: bool = False,
+    sin_calendario: str | None = None,
 ) -> dict:
     """Decide qué hacer con una empresa, con sus niveles y sus motivos.
 
     `position`: {"cost_basis": float, "quantity": float} si ya se tiene, o None.
-    `sin_calendario`: no se pudo consultar el calendario de resultados, así que
-    `resultados_en` None no quiere decir que no presente.
+    `sin_calendario`: por qué no se sabe si presenta resultados (`calendario.falta`), o
+    None si se consultó. Con él, `resultados_en` None no quiere decir que no presente, y
+    si la fuente ha FALLADO (`CALENDARIO_CAIDO`) la compra se aplaza.
     """
     # Saneado ANTES de cualquier comparación. La guarda anterior era
     # `not price.get("last")`, que no para ni un NaN (es *truthy*) ni un precio
@@ -615,10 +616,16 @@ def decide(
     #
     # Sin calendario, la regla queda DESCONOCIDA. Con Finnhub caído, o sin clave
     # (es la única fuente), la traza decía «no cumple» y salía «Comprar» una
-    # empresa que presentaba al día siguiente, sin una palabra (24 dic). Se dice;
-    # si además debe aplazar la compra es una regla nueva, y la decide Victor. En
-    # cripto no hay resultados que presentar: ahí «no cumple» es cierto.
-    desconocidos = sin_calendario and not resultados_en and clase != "cripto"
+    # empresa que presentaba al día siguiente, sin una palabra (24 dic). Si la
+    # fuente ha fallado, la compra se aplaza: dura horas y esperar no cuesta casi
+    # nada. Sin clave solo se avisa: esperar no la trae, y la app no recomendaría
+    # comprar nunca (decisión de Victor, 24 dic). En cripto no hay resultados que
+    # presentar: ahí «no cumple» es cierto.
+    desconocidos = sin_calendario is not None and not resultados_en and clase != "cripto"
+    calendario_caido = desconocidos and sin_calendario == CALENDARIO_CAIDO
+    # Con un precio viejo, o de algo que ya no cotiza, decide eso: aplazarla antes por el
+    # calendario callaba que la zona de compra sale de un precio que quizá ya no existe.
+    aplazada = calendario_caido and accion == "comprar" and not precio_viejo
     r_resultados = _regla(
         "resultados_proximos", "Presenta resultados en los próximos 7 días",
         DESCONOCIDO if desconocidos else CUMPLE if resultados_en else NO_CUMPLE,
@@ -640,7 +647,21 @@ def decide(
     elif resultados_en:
         r_resultados["papel"] = "informa"
         razones.append(f"Presenta resultados el {fmt_fecha(resultados_en)}: espera volatilidad.")
-    elif desconocidos and accion == "comprar":
+    elif aplazada:
+        accion = "vigilar"
+        r_resultados["papel"] = "modifica"
+        razones.insert(
+            0,
+            "No se ha podido consultar el calendario de resultados: no se sabe si los presenta en los "
+            "próximos 7 días. La idea es buena, pero entrar justo antes es apostar a una noticia que el "
+            "modelo no puede ver, así que se aplaza hasta poder mirarlo.",
+        )
+        disparadores = [
+            "Comprar cuando se pueda consultar el calendario de resultados, si no los presenta en los "
+            "próximos 7 días y la puntuación aguanta",
+            *disparadores[1:],
+        ]
+    elif desconocidos and accion == "comprar" and not ya_no_cotiza:
         r_resultados["papel"] = "informa"
         razones.append(
             "No se sabe si presenta resultados en los próximos 7 días (no se pudo consultar el "
@@ -691,12 +712,13 @@ def decide(
         # También aquí, y solo si pasa: la lista aligera la traza de las filas que no
         # son ideas (`signals._aligerar_trazas`) y su «Comprar» se quedaba sin el aviso.
         **({"sin_calendario": True} if desconocidos else {}),
+        **({"aplazada_por_calendario": True} if aplazada else {}),
         **({"ya_no_cotiza_desde": price.get("as_of")} if ya_no_cotiza else {}),
         "reglas": reglas,
         # De lo que ya no se negocia no se ofrece una compra futura.
         "cambiaria": [] if ya_no_cotiza else _cambiaria_sin_posicion(
             accion, score, tendencia, favorable_min, desfavorable_max,
-            resultados_en, precio_viejo,
+            resultados_en, precio_viejo, calendario_caido,
         ),
     }
 
@@ -711,6 +733,10 @@ def decide(
 CUMPLE = "cumple"
 NO_CUMPLE = "no_cumple"
 DESCONOCIDO = "desconocido"
+
+# Por qué no se sabe si presenta resultados, cuando es que la fuente ha fallado: el
+# único motivo que aplaza la compra. Los demás, en `app/calendario.py`.
+CALENDARIO_CAIDO = "caido"
 
 
 # La regla `precio_viejo` cuando el precio es viejo porque ya no cotiza.
@@ -934,7 +960,7 @@ def _cambiaria_con_posicion(accion, score, ultimo, stop, tendencia, desfavorable
 
 
 def _cambiaria_sin_posicion(
-    accion, score, tendencia, favorable_min, desfavorable_max, resultados_en, precio_viejo
+    accion, score, tendencia, favorable_min, desfavorable_max, resultados_en, precio_viejo, calendario_caido
 ) -> list[dict]:
     """Qué tendría que pasar para pasar a cada una de las otras acciones."""
     ultimo, entrar = tendencia["precio"], _umbral_entrar(tendencia["sma200"])
@@ -944,6 +970,9 @@ def _cambiaria_sin_posicion(
     if resultados_en:
         extra.append({"regla": "resultados_proximos", "condicion": f"que pasen los resultados del {fmt_fecha(resultados_en)}",
                       "actual": resultados_en, "umbral": None, "distancia": None, "unidad": None})
+    if calendario_caido:
+        extra.append({"regla": "resultados_proximos", "condicion": "poder consultar el calendario de resultados",
+                      "actual": DESCONOCIDO, "umbral": None, "distancia": None, "unidad": None})
     if precio_viejo:
         extra.append({"regla": "precio_viejo", "condicion": "volver a tener precio actual",
                       "actual": "viejo", "umbral": None, "distancia": None, "unidad": None})

@@ -28,13 +28,13 @@ Tres reglas:
 from __future__ import annotations
 
 import hashlib
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 
 import pandas as pd
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import datos, desdoblamientos
+from app import calendario, datos, desdoblamientos
 from app import punto_en_el_tiempo as pit
 from app.analysis import calidad_beneficios, confianza, thesis_watch
 from app.analysis.decision import clase_del_simbolo, decide
@@ -58,7 +58,6 @@ from app.instrumentos import buscar_instrumento
 from app.providers.base import DataNotFoundError
 from app.providers.router import TODAS_FALLARON, AllProvidersFailedError
 from app.registro import log
-from app.simbolos import con_guion
 
 # Versión de la FORMA del documento. Cambia si cambian sus claves; dos
 # análisis con esquemas distintos no se comparan como si fueran lo mismo.
@@ -676,26 +675,15 @@ def _posicion(session: Session, instrument: Instrument | None, ahora: datetime, 
     return posiciones_para_decidir(session, ahora, service).get(instrument.symbol)
 
 
-def _resultados_proximos(service, symbol: str, ahora: datetime) -> tuple[str | None, str | None]:
-    """(fecha, por qué no se sabe). Las dos None: se consultó y no presenta.
+def _resultados_proximos(service, symbol: str, ahora: datetime) -> calendario.Calendario:
+    """El calendario de los próximos días, para esta empresa.
 
-    El motivo se tiraba: con Finnhub caído o sin su clave —es la única fuente— una
-    empresa que publicaba pasado mañana pasaba de «vigilar» a «comprar», y la
+    El motivo de un fallo se tiraba: con Finnhub caído o sin su clave —es la única
+    fuente— una empresa que publicaba pasado mañana pasaba de «vigilar» a «comprar», y la
     confianza daba por bueno «sin resultados en los próximos 7 días» (24 dic)."""
     if clase_del_simbolo(symbol) == "cripto":
-        return None, None  # no presenta cuentas: no hay nada que consultar
-    hoy = ahora.date()
-    payload, fallo = _traer(
-        service, "earnings_calendar",
-        start=hoy.isoformat(), end=(hoy + timedelta(days=DIAS_RESULTADOS)).isoformat(),
-    )
-    if payload is None:
-        return None, fallo or "el calendario de resultados no respondió"
-    return next(
-        (e.get("date") for e in payload.get("events") or []
-         if e.get("symbol") and con_guion(e["symbol"]) == con_guion(symbol)),
-        None,
-    ), None
+        return calendario.Calendario()  # no presenta cuentas: no hay nada que consultar
+    return calendario.consultar(service, ahora.date(), DIAS_RESULTADOS)
 
 
 def contexto(session: Session, service, ahora: datetime) -> dict | None:
@@ -850,7 +838,8 @@ def analizar(
     )
     senal = seccion_senal(service, symbol, con_pares, ahora)
     posicion = _posicion(session, instrument, ahora, service)
-    resultados_en, sin_calendario = _resultados_proximos(service, symbol, ahora)
+    proximos = _resultados_proximos(service, symbol, ahora)
+    resultados_en = proximos.fecha(symbol)
 
     clase = "cripto" if symbol.endswith("-USD") else "accion"
     reglas = _stored_rule_backtest(session, hasta=ahora, clase=clase)
@@ -863,7 +852,7 @@ def analizar(
         reglas=reglas,
         clase=clase,
         resultados_en=resultados_en,
-        sin_calendario=sin_calendario is not None,
+        sin_calendario=proximos.falta,
     )
 
     analisis = {
@@ -881,7 +870,7 @@ def analizar(
         "posicion": posicion,
         "resultados_proximos": resultados_en,
         # Solo si no se sabe: con ella, `resultados_proximos` None no es «no presenta».
-        **({"calendario_sin_consultar": sin_calendario} if sin_calendario else {}),
+        **({"calendario_sin_consultar": proximos.motivo} if proximos.falta else {}),
         "decision": decision,
         "generado_por": "app",  # determinista: ninguna línea de esto sale de un LLM
     }

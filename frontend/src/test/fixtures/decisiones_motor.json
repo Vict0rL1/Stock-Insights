@@ -132,6 +132,140 @@
     "Salir si cierra en o por debajo de 88,71 (-14,7 %)"
    ]
   },
+  "comprar_sin_clave_del_calendario": {
+   "action": "comprar",
+   "cambiaria": [
+    {
+     "condiciones": [
+      {
+       "actual": 104.0,
+       "condicion": "precio < 96,68 (media 200 + 2 %)",
+       "distancia": -7.04,
+       "regla": "tendencia_a_favor",
+       "umbral": 96.68,
+       "unidad": "%"
+      },
+      {
+       "actual": null,
+       "condicion": "anuncio de resultados en los próximos 7 días",
+       "distancia": null,
+       "regla": "resultados_proximos",
+       "umbral": null,
+       "unidad": null
+      }
+     ],
+     "hacia": "vigilar",
+     "requiere": "alguna"
+    },
+    {
+     "condiciones": [
+      {
+       "actual": 0.6,
+       "condicion": "puntuación < +0,35",
+       "distancia": -0.25,
+       "regla": "puntuacion_favorable",
+       "umbral": 0.35,
+       "unidad": "puntos"
+      }
+     ],
+     "hacia": "ninguna",
+     "requiere": "todas"
+    },
+    {
+     "condiciones": [
+      {
+       "actual": 0.6,
+       "condicion": "puntuación ≤ -0,35",
+       "distancia": -0.95,
+       "regla": "puntuacion_desfavorable",
+       "umbral": -0.35,
+       "unidad": "puntos"
+      }
+     ],
+     "hacia": "evitar",
+     "requiere": "todas"
+    }
+   ],
+   "confidence": "sin_calibrar",
+   "escenarios": null,
+   "label": "Comprar",
+   "levels": {
+    "entrada_desde": 101.92,
+    "entrada_hasta": 106.08,
+    "objetivo": 134.58,
+    "objetivo_pct": 29.4,
+    "peso_bruto_pct": 6.8,
+    "ratio": 2.0,
+    "stop": 88.71,
+    "stop_pct": 14.7
+   },
+   "owned": false,
+   "reasons": [
+    "Puntuación +0,60 — mejor que sus comparables de sector.",
+    "Cotiza sobre su media de 200 sesiones (94,78): la tendencia acompaña, no estás comprando algo que sigue cayendo.",
+    "No se sabe si presenta resultados en los próximos 7 días (no se pudo consultar el calendario): compruébalo antes de entrar."
+   ],
+   "reglas": [
+    {
+     "datos": {
+      "umbral": -0.35,
+      "valor": 0.6
+     },
+     "efecto": "evitar",
+     "id": "puntuacion_desfavorable",
+     "papel": "evaluada",
+     "regla": "Puntuación ≤ -0,35",
+     "resultado": "no_cumple"
+    },
+    {
+     "datos": {
+      "umbral": 0.35,
+      "valor": 0.6
+     },
+     "efecto": "comprar",
+     "id": "puntuacion_favorable",
+     "papel": "decide",
+     "regla": "Puntuación ≥ +0,35",
+     "resultado": "cumple"
+    },
+    {
+     "datos": {
+      "umbral": 96.68,
+      "valor": 104.0
+     },
+     "efecto": "comprar",
+     "id": "tendencia_a_favor",
+     "papel": "decide",
+     "regla": "Precio ≥ media de 200 sesiones + 2 %",
+     "resultado": "cumple"
+    },
+    {
+     "datos": {
+      "fecha": null
+     },
+     "efecto": "vigilar",
+     "id": "resultados_proximos",
+     "papel": "informa",
+     "regla": "Presenta resultados en los próximos 7 días",
+     "resultado": "desconocido"
+    },
+    {
+     "datos": {
+      "minutos": null
+     },
+     "efecto": "vigilar",
+     "id": "precio_viejo",
+     "papel": "evaluada",
+     "regla": "Precio rescatado de caché (todas las fuentes fallaron)",
+     "resultado": "no_cumple"
+    }
+   ],
+   "sin_calendario": true,
+   "triggers": [
+    "Comprar entre 101,92 y 106,08",
+    "Salir si cierra en o por debajo de 88,71 (-14,7 %)"
+   ]
+  },
   "evitar": {
    "action": "evitar",
    "cambiaria": [
@@ -635,6 +769,122 @@
      "resultado": "no_cumple"
     }
    ],
+   "triggers": [
+    "Revisar si supera +0,35"
+   ]
+  },
+  "ninguna_con_calendario_caido": {
+   "action": "ninguna",
+   "cambiaria": [
+    {
+     "condiciones": [
+      {
+       "actual": 0.12,
+       "condicion": "puntuación ≥ +0,35",
+       "distancia": 0.23,
+       "regla": "puntuacion_favorable",
+       "umbral": 0.35,
+       "unidad": "puntos"
+      },
+      {
+       "actual": 92.0,
+       "condicion": "precio ≥ 96,68 (media 200 + 2 %)",
+       "distancia": 5.09,
+       "regla": "tendencia_a_favor",
+       "umbral": 96.68,
+       "unidad": "%"
+      },
+      {
+       "actual": "desconocido",
+       "condicion": "poder consultar el calendario de resultados",
+       "distancia": null,
+       "regla": "resultados_proximos",
+       "umbral": null,
+       "unidad": null
+      }
+     ],
+     "hacia": "comprar",
+     "requiere": "todas"
+    },
+    {
+     "condiciones": [
+      {
+       "actual": 0.12,
+       "condicion": "puntuación ≤ -0,35",
+       "distancia": -0.47,
+       "regla": "puntuacion_desfavorable",
+       "umbral": -0.35,
+       "unidad": "puntos"
+      }
+     ],
+     "hacia": "evitar",
+     "requiere": "todas"
+    }
+   ],
+   "confidence": "sin_calibrar",
+   "escenarios": null,
+   "label": "Sin acción",
+   "levels": null,
+   "owned": false,
+   "reasons": [
+    "Puntuación +0,12: ni destaca ni preocupa frente a sus comparables. No hay motivo para actuar."
+   ],
+   "reglas": [
+    {
+     "datos": {
+      "umbral": -0.35,
+      "valor": 0.12
+     },
+     "efecto": "evitar",
+     "id": "puntuacion_desfavorable",
+     "papel": "evaluada",
+     "regla": "Puntuación ≤ -0,35",
+     "resultado": "no_cumple"
+    },
+    {
+     "datos": {
+      "umbral": 0.35,
+      "valor": 0.12
+     },
+     "efecto": "comprar",
+     "id": "puntuacion_favorable",
+     "papel": "bloquea",
+     "regla": "Puntuación ≥ +0,35",
+     "resultado": "no_cumple"
+    },
+    {
+     "datos": {
+      "umbral": 96.68,
+      "valor": 92.0
+     },
+     "efecto": "comprar",
+     "id": "tendencia_a_favor",
+     "papel": "evaluada",
+     "regla": "Precio ≥ media de 200 sesiones + 2 %",
+     "resultado": "no_cumple"
+    },
+    {
+     "datos": {
+      "fecha": null
+     },
+     "efecto": "vigilar",
+     "id": "resultados_proximos",
+     "papel": "evaluada",
+     "regla": "Presenta resultados en los próximos 7 días",
+     "resultado": "desconocido"
+    },
+    {
+     "datos": {
+      "minutos": null
+     },
+     "efecto": "vigilar",
+     "id": "precio_viejo",
+     "papel": "evaluada",
+     "regla": "Precio rescatado de caché (todas las fuentes fallaron)",
+     "resultado": "no_cumple"
+    }
+   ],
+   "sin_calendario": true,
    "triggers": [
     "Revisar si supera +0,35"
    ]
@@ -1490,6 +1740,133 @@
     "Comprar cuando cierre en o por encima de 96,68 (media 200 + 2 %)"
    ]
   },
+  "vigilar_por_calendario_caido": {
+   "action": "vigilar",
+   "aplazada_por_calendario": true,
+   "cambiaria": [
+    {
+     "condiciones": [
+      {
+       "actual": "desconocido",
+       "condicion": "poder consultar el calendario de resultados",
+       "distancia": null,
+       "regla": "resultados_proximos",
+       "umbral": null,
+       "unidad": null
+      }
+     ],
+     "hacia": "comprar",
+     "requiere": "todas"
+    },
+    {
+     "condiciones": [
+      {
+       "actual": 0.6,
+       "condicion": "puntuación < +0,35",
+       "distancia": -0.25,
+       "regla": "puntuacion_favorable",
+       "umbral": 0.35,
+       "unidad": "puntos"
+      }
+     ],
+     "hacia": "ninguna",
+     "requiere": "todas"
+    },
+    {
+     "condiciones": [
+      {
+       "actual": 0.6,
+       "condicion": "puntuación ≤ -0,35",
+       "distancia": -0.95,
+       "regla": "puntuacion_desfavorable",
+       "umbral": -0.35,
+       "unidad": "puntos"
+      }
+     ],
+     "hacia": "evitar",
+     "requiere": "todas"
+    }
+   ],
+   "confidence": "sin_calibrar",
+   "escenarios": null,
+   "label": "Vigilar",
+   "levels": {
+    "entrada_desde": 101.92,
+    "entrada_hasta": 106.08,
+    "objetivo": 134.58,
+    "objetivo_pct": 29.4,
+    "peso_bruto_pct": 6.8,
+    "ratio": 2.0,
+    "stop": 88.71,
+    "stop_pct": 14.7
+   },
+   "owned": false,
+   "reasons": [
+    "No se ha podido consultar el calendario de resultados: no se sabe si los presenta en los próximos 7 días. La idea es buena, pero entrar justo antes es apostar a una noticia que el modelo no puede ver, así que se aplaza hasta poder mirarlo.",
+    "Puntuación +0,60 — mejor que sus comparables de sector.",
+    "Cotiza sobre su media de 200 sesiones (94,78): la tendencia acompaña, no estás comprando algo que sigue cayendo."
+   ],
+   "reglas": [
+    {
+     "datos": {
+      "umbral": -0.35,
+      "valor": 0.6
+     },
+     "efecto": "evitar",
+     "id": "puntuacion_desfavorable",
+     "papel": "evaluada",
+     "regla": "Puntuación ≤ -0,35",
+     "resultado": "no_cumple"
+    },
+    {
+     "datos": {
+      "umbral": 0.35,
+      "valor": 0.6
+     },
+     "efecto": "comprar",
+     "id": "puntuacion_favorable",
+     "papel": "decide",
+     "regla": "Puntuación ≥ +0,35",
+     "resultado": "cumple"
+    },
+    {
+     "datos": {
+      "umbral": 96.68,
+      "valor": 104.0
+     },
+     "efecto": "comprar",
+     "id": "tendencia_a_favor",
+     "papel": "decide",
+     "regla": "Precio ≥ media de 200 sesiones + 2 %",
+     "resultado": "cumple"
+    },
+    {
+     "datos": {
+      "fecha": null
+     },
+     "efecto": "vigilar",
+     "id": "resultados_proximos",
+     "papel": "modifica",
+     "regla": "Presenta resultados en los próximos 7 días",
+     "resultado": "desconocido"
+    },
+    {
+     "datos": {
+      "minutos": null
+     },
+     "efecto": "vigilar",
+     "id": "precio_viejo",
+     "papel": "evaluada",
+     "regla": "Precio rescatado de caché (todas las fuentes fallaron)",
+     "resultado": "no_cumple"
+    }
+   ],
+   "sin_calendario": true,
+   "triggers": [
+    "Comprar cuando se pueda consultar el calendario de resultados, si no los presenta en los próximos 7 días y la puntuación aguanta",
+    "Salir si cierra en o por debajo de 88,71 (-14,7 %)"
+   ]
+  },
   "vigilar_por_precio_viejo": {
    "action": "vigilar",
    "cambiaria": [
@@ -1866,6 +2243,140 @@
   }
  },
  "combinaciones": {
+  "comprar|sin_posicion|puntuacion_favorable:cumple:decide|resultados_proximos:desconocido:informa|tendencia_a_favor:cumple:decide": {
+   "action": "comprar",
+   "cambiaria": [
+    {
+     "condiciones": [
+      {
+       "actual": 105.0,
+       "condicion": "precio < 102,00 (media 200 + 2 %)",
+       "distancia": -2.86,
+       "regla": "tendencia_a_favor",
+       "umbral": 102.0,
+       "unidad": "%"
+      },
+      {
+       "actual": null,
+       "condicion": "anuncio de resultados en los próximos 7 días",
+       "distancia": null,
+       "regla": "resultados_proximos",
+       "umbral": null,
+       "unidad": null
+      }
+     ],
+     "hacia": "vigilar",
+     "requiere": "alguna"
+    },
+    {
+     "condiciones": [
+      {
+       "actual": 0.35,
+       "condicion": "puntuación < +0,35",
+       "distancia": 0.0,
+       "regla": "puntuacion_favorable",
+       "umbral": 0.35,
+       "unidad": "puntos"
+      }
+     ],
+     "hacia": "ninguna",
+     "requiere": "todas"
+    },
+    {
+     "condiciones": [
+      {
+       "actual": 0.35,
+       "condicion": "puntuación ≤ -0,35",
+       "distancia": -0.7,
+       "regla": "puntuacion_desfavorable",
+       "umbral": -0.35,
+       "unidad": "puntos"
+      }
+     ],
+     "hacia": "evitar",
+     "requiere": "todas"
+    }
+   ],
+   "confidence": "sin_calibrar",
+   "escenarios": null,
+   "label": "Comprar",
+   "levels": {
+    "entrada_desde": 102.9,
+    "entrada_hasta": 107.1,
+    "objetivo": 133.77,
+    "objetivo_pct": 27.4,
+    "peso_bruto_pct": 7.3,
+    "ratio": 2.0,
+    "stop": 90.62,
+    "stop_pct": 13.7
+   },
+   "owned": false,
+   "reasons": [
+    "Puntuación +0,35 — mejor que sus comparables de sector.",
+    "Cotiza sobre su media de 200 sesiones (100,00): la tendencia acompaña, no estás comprando algo que sigue cayendo.",
+    "No se sabe si presenta resultados en los próximos 7 días (no se pudo consultar el calendario): compruébalo antes de entrar."
+   ],
+   "reglas": [
+    {
+     "datos": {
+      "umbral": -0.35,
+      "valor": 0.35
+     },
+     "efecto": "evitar",
+     "id": "puntuacion_desfavorable",
+     "papel": "evaluada",
+     "regla": "Puntuación ≤ -0,35",
+     "resultado": "no_cumple"
+    },
+    {
+     "datos": {
+      "umbral": 0.35,
+      "valor": 0.35
+     },
+     "efecto": "comprar",
+     "id": "puntuacion_favorable",
+     "papel": "decide",
+     "regla": "Puntuación ≥ +0,35",
+     "resultado": "cumple"
+    },
+    {
+     "datos": {
+      "umbral": 102.0,
+      "valor": 105.0
+     },
+     "efecto": "comprar",
+     "id": "tendencia_a_favor",
+     "papel": "decide",
+     "regla": "Precio ≥ media de 200 sesiones + 2 %",
+     "resultado": "cumple"
+    },
+    {
+     "datos": {
+      "fecha": null
+     },
+     "efecto": "vigilar",
+     "id": "resultados_proximos",
+     "papel": "informa",
+     "regla": "Presenta resultados en los próximos 7 días",
+     "resultado": "desconocido"
+    },
+    {
+     "datos": {
+      "minutos": null
+     },
+     "efecto": "vigilar",
+     "id": "precio_viejo",
+     "papel": "evaluada",
+     "regla": "Precio rescatado de caché (todas las fuentes fallaron)",
+     "resultado": "no_cumple"
+    }
+   ],
+   "sin_calendario": true,
+   "triggers": [
+    "Comprar entre 102,90 y 107,10",
+    "Salir si cierra en o por debajo de 90,62 (-13,7 %)"
+   ]
+  },
   "comprar|sin_posicion|puntuacion_favorable:cumple:decide|tendencia_a_favor:cumple:decide": {
    "action": "comprar",
    "cambiaria": [
@@ -3224,6 +3735,141 @@
     "Reducir si cierra en o por debajo de 99,00 (media 200 − 1 %)"
    ]
   },
+  "vigilar|sin_posicion|precio_viejo:cumple:modifica|puntuacion_favorable:cumple:decide|resultados_proximos:desconocido:informa|tendencia_a_favor:cumple:decide": {
+   "action": "vigilar",
+   "cambiaria": [
+    {
+     "condiciones": [
+      {
+       "actual": "desconocido",
+       "condicion": "poder consultar el calendario de resultados",
+       "distancia": null,
+       "regla": "resultados_proximos",
+       "umbral": null,
+       "unidad": null
+      },
+      {
+       "actual": "viejo",
+       "condicion": "volver a tener precio actual",
+       "distancia": null,
+       "regla": "precio_viejo",
+       "umbral": null,
+       "unidad": null
+      }
+     ],
+     "hacia": "comprar",
+     "requiere": "todas"
+    },
+    {
+     "condiciones": [
+      {
+       "actual": 0.35,
+       "condicion": "puntuación < +0,35",
+       "distancia": 0.0,
+       "regla": "puntuacion_favorable",
+       "umbral": 0.35,
+       "unidad": "puntos"
+      }
+     ],
+     "hacia": "ninguna",
+     "requiere": "todas"
+    },
+    {
+     "condiciones": [
+      {
+       "actual": 0.35,
+       "condicion": "puntuación ≤ -0,35",
+       "distancia": -0.7,
+       "regla": "puntuacion_desfavorable",
+       "umbral": -0.35,
+       "unidad": "puntos"
+      }
+     ],
+     "hacia": "evitar",
+     "requiere": "todas"
+    }
+   ],
+   "confidence": "sin_calibrar",
+   "escenarios": null,
+   "label": "Vigilar",
+   "levels": {
+    "entrada_desde": 102.9,
+    "entrada_hasta": 107.1,
+    "objetivo": 133.77,
+    "objetivo_pct": 27.4,
+    "peso_bruto_pct": 7.3,
+    "ratio": 2.0,
+    "stop": 90.62,
+    "stop_pct": 13.7
+   },
+   "owned": false,
+   "reasons": [
+    "El precio es viejo (de hace 30 min: todas las fuentes fallaron). La idea puede ser buena, pero no se fija una zona de compra contra un precio que quizá ya no existe.",
+    "Puntuación +0,35 — mejor que sus comparables de sector.",
+    "Cotiza sobre su media de 200 sesiones (100,00): la tendencia acompaña, no estás comprando algo que sigue cayendo.",
+    "No se sabe si presenta resultados en los próximos 7 días (no se pudo consultar el calendario): compruébalo antes de entrar."
+   ],
+   "reglas": [
+    {
+     "datos": {
+      "umbral": -0.35,
+      "valor": 0.35
+     },
+     "efecto": "evitar",
+     "id": "puntuacion_desfavorable",
+     "papel": "evaluada",
+     "regla": "Puntuación ≤ -0,35",
+     "resultado": "no_cumple"
+    },
+    {
+     "datos": {
+      "umbral": 0.35,
+      "valor": 0.35
+     },
+     "efecto": "comprar",
+     "id": "puntuacion_favorable",
+     "papel": "decide",
+     "regla": "Puntuación ≥ +0,35",
+     "resultado": "cumple"
+    },
+    {
+     "datos": {
+      "umbral": 102.0,
+      "valor": 105.0
+     },
+     "efecto": "comprar",
+     "id": "tendencia_a_favor",
+     "papel": "decide",
+     "regla": "Precio ≥ media de 200 sesiones + 2 %",
+     "resultado": "cumple"
+    },
+    {
+     "datos": {
+      "fecha": null
+     },
+     "efecto": "vigilar",
+     "id": "resultados_proximos",
+     "papel": "informa",
+     "regla": "Presenta resultados en los próximos 7 días",
+     "resultado": "desconocido"
+    },
+    {
+     "datos": {
+      "minutos": 30
+     },
+     "efecto": "vigilar",
+     "id": "precio_viejo",
+     "papel": "modifica",
+     "regla": "Precio rescatado de caché (todas las fuentes fallaron)",
+     "resultado": "cumple"
+    }
+   ],
+   "sin_calendario": true,
+   "triggers": [
+    "Reevaluar cuando vuelva a haber precio actual",
+    "Salir si cierra en o por debajo de 90,62 (-13,7 %)"
+   ]
+  },
   "vigilar|sin_posicion|precio_viejo:cumple:modifica|puntuacion_favorable:cumple:decide|tendencia_a_favor:cumple:decide": {
    "action": "vigilar",
    "cambiaria": [
@@ -3983,6 +4629,133 @@
    ],
    "triggers": [
     "Comprar cuando hayan publicado (16 sept 2026) y la puntuación aguante",
+    "Salir si cierra en o por debajo de 90,62 (-13,7 %)"
+   ]
+  },
+  "vigilar|sin_posicion|puntuacion_favorable:cumple:decide|resultados_proximos:desconocido:modifica|tendencia_a_favor:cumple:decide": {
+   "action": "vigilar",
+   "aplazada_por_calendario": true,
+   "cambiaria": [
+    {
+     "condiciones": [
+      {
+       "actual": "desconocido",
+       "condicion": "poder consultar el calendario de resultados",
+       "distancia": null,
+       "regla": "resultados_proximos",
+       "umbral": null,
+       "unidad": null
+      }
+     ],
+     "hacia": "comprar",
+     "requiere": "todas"
+    },
+    {
+     "condiciones": [
+      {
+       "actual": 0.35,
+       "condicion": "puntuación < +0,35",
+       "distancia": 0.0,
+       "regla": "puntuacion_favorable",
+       "umbral": 0.35,
+       "unidad": "puntos"
+      }
+     ],
+     "hacia": "ninguna",
+     "requiere": "todas"
+    },
+    {
+     "condiciones": [
+      {
+       "actual": 0.35,
+       "condicion": "puntuación ≤ -0,35",
+       "distancia": -0.7,
+       "regla": "puntuacion_desfavorable",
+       "umbral": -0.35,
+       "unidad": "puntos"
+      }
+     ],
+     "hacia": "evitar",
+     "requiere": "todas"
+    }
+   ],
+   "confidence": "sin_calibrar",
+   "escenarios": null,
+   "label": "Vigilar",
+   "levels": {
+    "entrada_desde": 102.9,
+    "entrada_hasta": 107.1,
+    "objetivo": 133.77,
+    "objetivo_pct": 27.4,
+    "peso_bruto_pct": 7.3,
+    "ratio": 2.0,
+    "stop": 90.62,
+    "stop_pct": 13.7
+   },
+   "owned": false,
+   "reasons": [
+    "No se ha podido consultar el calendario de resultados: no se sabe si los presenta en los próximos 7 días. La idea es buena, pero entrar justo antes es apostar a una noticia que el modelo no puede ver, así que se aplaza hasta poder mirarlo.",
+    "Puntuación +0,35 — mejor que sus comparables de sector.",
+    "Cotiza sobre su media de 200 sesiones (100,00): la tendencia acompaña, no estás comprando algo que sigue cayendo."
+   ],
+   "reglas": [
+    {
+     "datos": {
+      "umbral": -0.35,
+      "valor": 0.35
+     },
+     "efecto": "evitar",
+     "id": "puntuacion_desfavorable",
+     "papel": "evaluada",
+     "regla": "Puntuación ≤ -0,35",
+     "resultado": "no_cumple"
+    },
+    {
+     "datos": {
+      "umbral": 0.35,
+      "valor": 0.35
+     },
+     "efecto": "comprar",
+     "id": "puntuacion_favorable",
+     "papel": "decide",
+     "regla": "Puntuación ≥ +0,35",
+     "resultado": "cumple"
+    },
+    {
+     "datos": {
+      "umbral": 102.0,
+      "valor": 105.0
+     },
+     "efecto": "comprar",
+     "id": "tendencia_a_favor",
+     "papel": "decide",
+     "regla": "Precio ≥ media de 200 sesiones + 2 %",
+     "resultado": "cumple"
+    },
+    {
+     "datos": {
+      "fecha": null
+     },
+     "efecto": "vigilar",
+     "id": "resultados_proximos",
+     "papel": "modifica",
+     "regla": "Presenta resultados en los próximos 7 días",
+     "resultado": "desconocido"
+    },
+    {
+     "datos": {
+      "minutos": null
+     },
+     "efecto": "vigilar",
+     "id": "precio_viejo",
+     "papel": "evaluada",
+     "regla": "Precio rescatado de caché (todas las fuentes fallaron)",
+     "resultado": "no_cumple"
+    }
+   ],
+   "sin_calendario": true,
+   "triggers": [
+    "Comprar cuando se pueda consultar el calendario de resultados, si no los presenta en los próximos 7 días y la puntuación aguanta",
     "Salir si cierra en o por debajo de 90,62 (-13,7 %)"
    ]
   }

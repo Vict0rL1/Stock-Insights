@@ -43,9 +43,32 @@ describe('Hoy sin candidatas', () => {
     expect(container.textContent).toContain('cerrar en o por encima de su media de 200 sesiones + 2\u00a0%)')
     // Revisión 5: una «Vigilar» aplazada por resultados cumple las dos y no
     // espera ningún precio; el texto no puede decir lo contrario.
-    expect(container.textContent).toContain('o se aplaza (resultados en los próximos días, precio viejo)')
+    expect(container.textContent).toContain('o se aplaza (resultados en los próximos días o sin poder consultarlos, precio viejo)')
     expect(container.textContent).not.toContain('dice a qué precio')
     expect(container.textContent).not.toContain('cotizar sobre su media')
+  })
+
+  it('con el calendario de resultados caído lo dice arriba una vez, con cuántas esperan y por qué', async () => {
+    const hoy = structuredClone(Object.entries(rutas).find(([r]) => r.startsWith('/api/signals/today'))![1].json) as {
+      signals: { decision: Record<string, unknown> }[]
+      calendario_sin_consultar?: string
+      shortlist: { nota: string }
+    }
+    for (const s of hoy.signals.slice(0, 3)) s.decision = { ...s.decision, action: 'vigilar', owned: false, aplazada_por_calendario: true }
+    hoy.calendario_sin_consultar = 'Finnhub: HTTP 502.'
+    vi.stubGlobal('fetch', vi.fn(async (e: RequestInfo | URL) => {
+      const url = typeof e === 'string' ? e : e instanceof URL ? e.pathname + e.search : e.url
+      const r = url.startsWith('/api/signals/today') ? { status: 200, json: hoy } : rutas[url]
+      return new Response(JSON.stringify(r ? r.json : {}), { status: r ? r.status : 404 })
+    }))
+    render(<MemoryRouter><TodayPage /></MemoryRouter>)
+    const aviso = await screen.findByText(/^3 empresas cumplen las reglas de compra, pero esperan en «Vigilar»/)
+    expect(aviso).toHaveAttribute('role', 'alert')
+    expect(aviso.textContent).toContain('HTTP 502')
+    expect(screen.getByText('esperando el calendario de resultados o la tendencia')).toBeInTheDocument()
+    // «de 0 que califican» junto a «3 empresas cumplen» se contradecía, y la nota lo repetía.
+    expect(screen.getByText('3 esperan al calendario de resultados')).toBeInTheDocument()
+    expect(document.body.textContent).not.toContain(hoy.shortlist.nota)
   })
 
   it('una lista guardada sin la banda en `thresholds` la nombra sin suponer su cifra', () => {
