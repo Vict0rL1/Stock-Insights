@@ -87,6 +87,11 @@ class DataProvider(ABC):
         """
         raise NotSupportedError(f"{self.name} no ofrece histórico largo")
 
+    def get_splits(self, symbol: str) -> dict:
+        """-> {symbol, splits: [{fecha(YYYY-MM-DD), factor}]}, del más antiguo al
+        último. Sin ninguno, una lista vacía: es una respuesta (`app/desdoblamientos.py`)."""
+        raise NotSupportedError(f"{self.name} no ofrece desdoblamientos")
+
     def get_options_chain(self, symbol: str, max_expiraciones: int = 6) -> dict:
         """Cadena de opciones -> {symbol, spot, contratos: [...], expiraciones}.
 
@@ -154,6 +159,7 @@ class DataProvider(ABC):
             "quote": self.get_quote,
             "price_history": self.get_price_history,
             "price_history_long": self.get_price_history_long,
+            "splits": self.get_splits,
             "options_chain": self.get_options_chain,
             "profile": self.get_profile,
             "fundamentals": self.get_fundamentals,

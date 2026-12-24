@@ -238,7 +238,7 @@ def test_la_cartera_usa_el_stop_fijado_no_uno_recalculado(api):
 def test_las_fechas_de_posiciones_y_watchlist_llevan_zona(api):
     """SQLite pierde la zona al guardar: sin marcarla al servir, el navegador
     lee el instante como hora local y una compra a medianoche UTC cambia de DÍA
-    en husos negativos. Mismo fallo que se arregló en las alertas (e3265f5)."""
+    en husos negativos. Mismo fallo que se arregló en las alertas (74249b1)."""
     c, _ = api
     pid = c.post("/api/portfolio/positions",
                  json={"symbol": "AAPL", "quantity": 10, "cost_basis": 100.0,
@@ -258,7 +258,7 @@ def test_las_fechas_de_posiciones_y_watchlist_llevan_zona(api):
 #
 # Las posiciones anteriores al RC1 no tienen stop fijado. Poder fijarlo evita
 # tener que cerrarlas y reabrirlas. Pero BAJAR un stop es exactamente la evasión
-# que se cerró en f124d24 —alejarlo cuando el precio se acerca—, así que eso no
+# que se cerró en 089a9d6 —alejarlo cuando el precio se acerca—, así que eso no
 # se permite. Subirlo (asegurar beneficio) sí.
 
 

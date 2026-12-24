@@ -2,7 +2,7 @@
 
 De la auditoría de RC1. El proyecto ya tuvo una vez el bug de «la regla existe
 en el código pero nunca se ejecuta» —el tope por correlación, arreglado en
-`e0067d7`— y la auditoría encontró que la lección estaba aprendida a medias: se
+`37a93cd`— y la auditoría encontró que la lección estaba aprendida a medias: se
 arregló el sitio que llamaba, no la función. `dimensionar(retornos=None)` seguía
 devolviendo `clusters: []` sin una palabra sobre que el tope no se había
 comprobado.

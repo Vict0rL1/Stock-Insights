@@ -914,7 +914,7 @@ def fijar_stop(position_id: int, body: StopUpdate, session: Session = Depends(ge
     stop provisional (abiertas sin histórico: el punto medio de su clase no está
     fijado y se puede fijar por debajo, en el medido; decisión de Victor, 30
     nov). Pero bajar un stop fijado es exactamente la evasión que se cerró en
-    `f124d24` —alejarlo cuando el precio se acerca—, así que no se permite.
+    `089a9d6` —alejarlo cuando el precio se acerca—, así que no se permite.
     Subirlo (asegurar beneficio, o apretar el riesgo) sí. El fijado se compara
     como se lee, en la rejilla (`decision.stop_guardado`).
     """
