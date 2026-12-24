@@ -7,6 +7,7 @@ import pandas as pd
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from fastapi.responses import FileResponse
 
+from app import desdoblamientos
 from app.analysis.fundamentals import derive_ratio_series, growth_summary, nota_deuda_parcial
 from app.analysis.health import es_financiera, health_snapshot
 from app.analysis import logos
@@ -181,6 +182,13 @@ def get_history(
 # ---------------------------------------------------------------------------
 
 
+def _cuentas(service: MarketDataService, symbol: str) -> dict:
+    """Los estados financieros con el BPA y las acciones en la escala del precio, y la
+    misma en todos los ejercicios (`app/desdoblamientos.py`)."""
+    financials = _fetch(service, "financials", symbol=symbol)
+    return desdoblamientos.ajustar_cuentas(financials, desdoblamientos.de_servicio(service, symbol))
+
+
 @router.get("/{symbol}/financials")
 def get_financials(symbol: SimboloRuta, service: MarketDataService = Depends(get_service)):
     """Estados financieros anuales (EDGAR) + ratios derivados + crecimiento.
@@ -188,9 +196,14 @@ def get_financials(symbol: SimboloRuta, service: MarketDataService = Depends(get
     Una sola descarga cacheada 24 h alimenta todo el análisis fundamental:
     es la vía barata en créditos de API.
     """
-    payload = _fetch(service, "financials", symbol=validar_simbolo(symbol))
+    payload = _cuentas(service, validar_simbolo(symbol))
     payload["ratios"] = derive_ratio_series(payload["periods"])
-    payload["growth"] = growth_summary(payload["periods"])
+    payload["growth"] = growth_summary(desdoblamientos.para_comparar(payload))
+    # El BPA de la tabla no es el del filing si la acción se desdobló después; sin
+    # poder consultarlo, va como se presentó y su crecimiento queda sin medir.
+    nota = desdoblamientos.nota(payload["periods"], payload.get("desdoblamientos_sin_comprobar"))
+    if nota:
+        payload["nota_escala"] = nota
     return payload
 
 
@@ -198,7 +211,7 @@ def get_financials(symbol: SimboloRuta, service: MarketDataService = Depends(get
 def get_health(symbol: SimboloRuta, service: MarketDataService = Depends(get_service)):
     """Altman Z, Piotroski F y cobertura de intereses, con desglose completo."""
     symbol = validar_simbolo(symbol)
-    financials = _fetch(service, "financials", symbol=symbol)
+    financials = _cuentas(service, symbol)
     market_cap = None
     perfil: dict = {}
     try:
@@ -209,7 +222,9 @@ def get_health(symbol: SimboloRuta, service: MarketDataService = Depends(get_ser
     # Con el sector del perfil: en una financiera la Z no se aplica (M16;
     # decisión de Victor, 30 nov). Sin perfil no se sabe, y se calcula como siempre.
     financiera = es_financiera(perfil.get("sector"), perfil.get("industry"))
-    snapshot = health_snapshot(financials["periods"], market_cap, financiera)
+    # «Sin nuevas acciones» de Piotroski compara dos ejercicios: un 10×1 entre los dos
+    # no es una dilución, y sin saber si lo hubo la señal queda sin datos.
+    snapshot = health_snapshot(desdoblamientos.para_comparar(financials), market_cap, financiera)
     snapshot.update(
         {
             "symbol": symbol,
@@ -255,8 +270,8 @@ def get_valuation_defaults(
     cotización cacheada)."""
     symbol = validar_simbolo(symbol)
     _marcar_obsoleto(response, symbol)
-    financials = _fetch(service, "financials", symbol=symbol)
-    c = cimientos(financials["periods"])
+    financials = _cuentas(service, symbol)
+    c = cimientos(desdoblamientos.para_comparar(financials))
     growth = c["crecimiento"]
 
     price = None

@@ -255,6 +255,7 @@ _BASE: dict[str, str] = {
     "relativa": "relativa",
     "categorico": "categórico",
     "dato_nuevo": "dato nuevo",
+    "no_comparable": "no comparable",
     "earnings": "resultados",
     "material": "material",
     # --- Traza del motor ---

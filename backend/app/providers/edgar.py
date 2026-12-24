@@ -11,6 +11,9 @@ mantenerse por debajo de 10 req/s; el rate limiter de la app lo garantiza.
 from __future__ import annotations
 
 import time
+from collections import Counter
+from datetime import date, timedelta
+from functools import partial
 
 import httpx
 
@@ -59,9 +62,9 @@ _FLOW_TAGS: dict[str, list[str]] = {
         "PaymentsToAcquirePropertyPlantAndEquipment",
         "PaymentsToAcquireProductiveAssets",
     ],
-    # --- Calidad de beneficios. Cada partida es evidencia, no un total: con
-    # «la primera etiqueta con datos gana», una empresa que reporta deterioro
-    # de fondo de comercio Y de activos aparece solo con el primero. Por eso
+    # --- Calidad de beneficios. Cada partida es evidencia, no un total: se lee UNA
+    # etiqueta por ejercicio (`_elegir`), y una empresa que reporta deterioro de fondo
+    # de comercio Y de activos a la vez aparece solo con el primero. Por eso
     # el análisis las usa para avisar, nunca para restar del beneficio.
     "sbc": ["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"],
     "pretax_income": [
@@ -114,14 +117,38 @@ _BALANCE_TAGS: dict[str, list[str]] = {
 _INSIDER_FORMS = {"3", "4", "5"}
 _COMPANY_FORMS = {"10-K", "10-Q", "8-K", "20-F", "DEF 14A", "S-1"}
 
+# Días desde el cierre en los que un documento todavía es el de ESE periodo. El del año
+# siguiente, que lo repite como comparativo, llega un año y un mes después.
+_HASTA_EL_SIGUIENTE = 330
+
+# Cuántos ejercicios votan cómo llama la empresa al suyo: los que cubren los doce
+# trimestres que se sirven.
+_EJERCICIOS_QUE_VOTAN = 3
+
 # Mapa ticker→CIK en memoria de proceso (el archivo pesa ~1 MB; no tiene
 # sentido bajarlo por símbolo). Se refresca cada 24 h.
 _cik_cache: dict = {"fetched_at": 0.0, "map": {}}
 _CIK_TTL = 24 * 3600
 
 
+def _cierre_nominal(fin: str | None) -> date | None:
+    """El cierre sin el baile de quien cierra en un día de la semana fijo.
+
+    Johnson & Johnson y Domino's cierran el domingo más cercano al 31 de diciembre:
+    el ejercicio 2022 acabó el 1 ene 2023 y el 2023, el 31 dic 2023. Por el año del
+    cierre los dos eran «2023», se quedaba el presentado antes y el otro desaparecía
+    (de febrero de 2024 a febrero de 2025 la app usó las cuentas viejas sin decirlo).
+    Diez días antes, el primero cae en 2022 y el segundo en 2023; y el 2 de febrero de
+    Home Depot, en enero, como sus otros cierres."""
+    try:
+        return date.fromisoformat(fin or "") - timedelta(days=10)
+    except ValueError:
+        return None
+
+
 def _annual_entries(units: list[dict], is_flow: bool) -> dict[str, dict]:
-    """Filtra los datos anuales (10-K/20-F, fp=FY) y deduplica por año fiscal."""
+    """Filtra los datos anuales (10-K/20-F, fp=FY) y deduplica por ejercicio: el año
+    de su cierre nominal, que es único (`_cierre_nominal`)."""
     out: dict[str, dict] = {}
     for entry in units:
         form = entry.get("form", "")
@@ -153,7 +180,10 @@ def _annual_entries(units: list[dict], is_flow: bool) -> dict[str, dict]:
         # Se conserva también `filed`, la fecha real de publicación de ESE
         # dato, que es más precisa que el retardo de 90 días que el backtest
         # tenía que suponer.
-        year = end[:4]
+        nominal = _cierre_nominal(end)
+        if nominal is None:
+            continue
+        year = str(nominal.year)
         previo = out.get(year)
         if previo is None or (entry.get("filed") or "9999") < (previo.get("filed") or "9999"):
             out[year] = entry
@@ -169,7 +199,15 @@ def procedencia(entry: dict, etiqueta: str) -> dict:
         "accn": entry.get("accn"),
         "inicio": entry.get("start"),
         "fin": entry.get("end"),
+        # De una resta (`_resta`): cómo se obtuvo y qué se le quitó.
+        **({"derivado": entry["derivado"], "restado": entry["restado"]} if entry.get("derivado") else {}),
     }
+
+
+def _resta(entero: dict, parte: dict, etiqueta_parte: str, metodo: str) -> dict:
+    """El hecho que sale de quitarle a `entero` una `parte` suya, con el linaje de los dos."""
+    return {**entero, "val": entero["val"] - parte["val"], "derivado": metodo,
+            "restado": procedencia(parte, etiqueta_parte)}
 
 
 # Duraciones en días de cada tipo de hecho de flujo. Un 10-Q trae el trimestre
@@ -215,31 +253,177 @@ def _originales(units: list[dict], rango: tuple[int, int] | None) -> dict[tuple,
     return salida
 
 
-def _etiqueta_fiscal(entry: dict, mes_cierre: int | None) -> tuple[str | None, str | None]:
-    """(año fiscal, trimestre) de un hecho trimestral.
+def _es_original(entry: dict) -> bool:
+    """¿Se publicó en los 120 días siguientes a su cierre? `fy`/`fp` de EDGAR
+    describen el FILING, no el hecho: la cifra comparativa del año anterior viaja con
+    la etiqueta del año actual. Solo se fían en el hecho original."""
+    try:
+        retraso = date.fromisoformat(entry["filed"]) - date.fromisoformat(entry["end"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return retraso.days <= 120
 
-    `fy`/`fp` de EDGAR describen el FILING, no el hecho: la cifra comparativa
-    del año anterior viaja con la etiqueta del año actual. Solo se fían cuando
-    el hecho es el original (publicado en los 120 días siguientes a su cierre);
-    si no, se deduce del mes de cierre del ejercicio.
-    """
-    try:
-        fin = time.strptime(entry["end"], "%Y-%m-%d")
-        publicado = time.strptime(entry.get("filed") or "", "%Y-%m-%d")
-        retraso = (time.mktime(publicado) - time.mktime(fin)) / 86400
-    except (KeyError, TypeError, ValueError):
-        retraso = None
-    if retraso is not None and retraso <= 120 and entry.get("fy") and entry.get("fp"):
+
+def _calendario_fiscal(gaap: dict) -> tuple[list[tuple[str, str]], int | None, int]:
+    """(ejercicios cerrados [(inicio, cierre)], mes en que cierran, desfase de su nombre).
+
+    El desfase es lo que la empresa resta al año de su cierre para nombrarlo: Home
+    Depot llama 2024 al que cerró el 2 feb 2025 (−1); quien cierra en diciembre, 0.
+    Sale de los `fy` de sus 10-K originales, por mayoría, y es UNO para el año y sus
+    trimestres. Con el Q4 rotulado por el mes de cierre y Q1-Q3 por el `fy`, Home
+    Depot tenía un «2026-Q4» que cerró en febrero de 2025, el «2024-Q4» era el de un
+    año antes y sus resultados se registraban en el evento equivocado. No se copia el
+    `fy` de cada hecho: en el primer 10-K de una empresa, los tres años comparativos
+    llevan el mismo.
+
+    Votan los últimos ejercicios, uno por voto. Con los quince años de EDGAR, a quien
+    cambió de convenio en 2023 le ganaba el viejo, y el año y sus trimestres volvían a
+    llamarse distinto."""
+    anuales = [
+        e for etiquetas in _FLOW_TAGS.values() for tag in etiquetas
+        for e in _annual_entries(((gaap.get(tag) or {}).get("units") or {}).get(MONEDA_ESTADOS) or [], True).values()
+    ]
+    meses = Counter(_cierre_nominal(e["end"]).month for e in anuales)
+    por_ejercicio: dict[int, Counter] = {}
+    for e in anuales:
+        if _es_original(e) and str(e.get("fy") or "").isdigit():
+            ano = _cierre_nominal(e["end"]).year
+            por_ejercicio.setdefault(ano, Counter())[int(e["fy"]) - ano] += 1
+    # Del último al primero: `most_common` deja el empate en el más reciente.
+    votos = Counter(por_ejercicio[ano].most_common(1)[0][0]
+                    for ano in sorted(por_ejercicio, reverse=True)[:_EJERCICIOS_QUE_VOTAN])
+    desfase = votos.most_common(1)[0][0] if votos else 0
+    return (
+        sorted({(e["start"], e["end"]) for e in anuales}),
+        meses.most_common(1)[0][0] if meses else None,
+        # Un ejercicio no se nombra a más de un año de su cierre: eso es un `fy` roto.
+        desfase if abs(desfase) <= 1 else 0,
+    )
+
+
+def _etiqueta_fiscal(entry: dict, mes_cierre: int | None, desfase: int = 0) -> tuple[str | None, str | None]:
+    """(año fiscal, trimestre) de un hecho trimestral: los del filing si el hecho es el
+    original de un 10-Q; si no, deducidos del mes de cierre del ejercicio.
+
+    El `fp` de un 10-K es «FY» aunque el hecho dure un trimestre (salía «2024-FY»):
+    ese también se deduce."""
+    if _es_original(entry) and entry.get("fy") and str(entry.get("fp") or "").startswith("Q"):
         return str(entry["fy"]), entry["fp"]
-    if mes_cierre is None:
+    nominal = _cierre_nominal(entry.get("end"))
+    if mes_cierre is None or nominal is None:
         return None, None
-    try:
-        fin = time.strptime(entry["end"], "%Y-%m-%d")
-    except (KeyError, TypeError, ValueError):
-        return None, None
-    trimestre = ((fin.tm_mon - mes_cierre - 1) % 12) // 3 + 1
-    ano = fin.tm_year if fin.tm_mon <= mes_cierre else fin.tm_year + 1
-    return str(ano), f"Q{trimestre}"
+    trimestre = ((nominal.month - mes_cierre - 1) % 12) // 3 + 1
+    ano = nominal.year if nominal.month <= mes_cierre else nominal.year + 1
+    return str(ano + desfase), f"Q{trimestre}"
+
+
+def _primer_documento(por_campo: dict[str, list[tuple[str, dict]]]) -> dict:
+    """{periodo: el día en que se presentó por primera vez algo suyo}."""
+    primeros: dict = {}
+    for candidatas in por_campo.values():
+        for _, hechos in candidatas:
+            for clave, e in hechos.items():
+                primeros[clave] = min(primeros.get(clave, "9999"), e.get("filed") or "9999")
+    return primeros
+
+
+def _tope(cierre: str) -> str:
+    """Hasta qué día puede salir el documento de un periodo que cierra en `cierre`."""
+    return (date.fromisoformat(cierre) + timedelta(days=_HASTA_EL_SIGUIENTE)).isoformat()
+
+
+def _de_su_documento(primeros: dict):
+    """¿Lo presentó el documento del propio periodo, y no como comparativo un año después?
+
+    Las cuentas se dan por publicadas con su partida más tardía. Si en el 10-K de 2025 una
+    empresa cambia de etiqueta para el deterioro, los de 2023 y 2024 aparecen por primera
+    vez en febrero de 2026, y con ellos los dos ejercicios enteros: entre medias la acción
+    se comparaba con el BPA de 2022 (revisión del 24 dic). Quien sale a bolsa presenta tres
+    años de una vez: ahí el primer documento ES el suyo, por tarde que llegue."""
+    return lambda periodo, e: (e.get("filed") or "") <= max(primeros.get(periodo, ""), _tope(e["end"]))
+
+
+def _elegir(candidatas: list[tuple[str, dict]], suyo, hasta=max) -> dict:
+    """{periodo: (etiqueta, hecho)} de una partida, con la primera etiqueta XBRL que llega
+    al último periodo. `hasta`: hasta cuál llegan los hechos de una etiqueta.
+
+    Con «la primera con datos gana», una empresa que dejó de usar la etiqueta preferida en
+    2020 se quedaba sin ingresos desde entonces, aunque los presentara todos los años con
+    la segunda. Los huecos de una no se rellenan con otra, porque con y sin impuestos
+    indirectos no miden lo mismo y el cambio parecería un salto; salvo que en TODOS los
+    periodos que comparten den la misma cifra: es la misma partida, que cambió de nombre.
+    Un hecho que no es de su documento (`suyo`) sirve para comparar y nada más."""
+    propios = [{k: (tag, e) for k, e in hechos.items() if suyo(k, e)} for tag, hechos in candidatas]
+    ultimos = [(hasta(h) if h else None) or "" for h in propios]
+    if not any(ultimos):
+        return {}
+    i = ultimos.index(max(ultimos))
+    elegida, todos = dict(propios[i]), candidatas[i][1]
+    for j, (_, otros) in enumerate(candidatas):
+        comunes = todos.keys() & otros.keys()
+        # Dos ceros coinciden siempre: no prueban nada.
+        if (j != i and any(todos[k]["val"] for k in comunes)
+                and all(todos[k]["val"] == otros[k]["val"] for k in comunes)):
+            elegida = propios[j] | elegida
+    return elegida
+
+
+def _candidatas(gaap: dict, etiquetas: list[str], leer, unidad: str = MONEDA_ESTADOS) -> list[tuple[str, dict]]:
+    """[(etiqueta, {periodo: hecho})] de las etiquetas de una partida que traen algo."""
+    def hechos(tag: str) -> dict:
+        return {k: e for k, e in leer(((gaap.get(tag) or {}).get("units") or {}).get(unidad) or []).items()
+                if e.get("val") is not None}
+
+    salida = [(tag, h) for tag in etiquetas if (h := hechos(tag))]
+    return [(tag, _sin_lo_corriente(h, hechos("LongTermDebtCurrent")) if tag == "LongTermDebt" else h)
+            for tag, h in salida]
+
+
+def _sin_lo_corriente(deuda: dict, corriente: dict) -> dict:
+    """`LongTermDebt` es TODA la deuda a largo, también la parte que vence en un año, que
+    `short_term_debt` suma aparte: con 5 mil M, todos a menos de un año, salían 10.
+
+    Solo se resta la de su mismo cierre y su mismo documento. Sin ella no se supone cero ni
+    otra cosa: va el total, que puede contar de más y nunca de menos."""
+    def neta(k, total: dict) -> dict:
+        parte = corriente.get(k)
+        if (parte is None or parte["end"] != total["end"] or parte["val"] > total["val"]
+                or (parte.get("filed") or "") > max(total.get("filed") or "", _tope(total["end"]))):
+            return total
+        return {**_resta(total, parte, "LongTermDebtCurrent", "deuda a largo total − la parte que vence en un año"),
+                "filed": max(total.get("filed") or "", parte.get("filed") or "") or None}
+
+    return {k: neta(k, total) for k, total in deuda.items()}
+
+
+def _trimestres(hechos: dict, derivar: bool) -> dict[str, tuple[str, dict]]:
+    """{cierre: (etiqueta, hecho)} de cada trimestre que dan los hechos de una partida
+    ({(inicio, cierre): (etiqueta, hecho)}, de cualquier duración): el suelto o, si no
+    viene, el acumulado menos el acumulado anterior del MISMO ejercicio (mismo inicio).
+
+    Los 10-Q dan el flujo de caja solo acumulado, así que sin esto el CFO del segundo y
+    del tercer trimestre no existiría."""
+    duracion = {k: _dias(e) or 0 for k, (_, e) in hechos.items()}
+
+    def de(rango: tuple[int, int]) -> dict:
+        return {k: v for k, v in hechos.items() if rango[0] <= duracion[k] <= rango[1]}
+
+    trimestres, seis, nueve, anos = (de(r) for r in (_DIAS_TRIMESTRE, _DIAS_SEIS_MESES, _DIAS_NUEVE_MESES, _DIAS_ANO))
+    salida: dict[str, tuple[str, dict]] = {}
+    for (_, fin), v in trimestres.items():
+        salida.setdefault(fin, v)
+    if not derivar:
+        return salida
+    for previos, largos, metodo in ((trimestres, seis, "seis meses − primer trimestre"),
+                                    (seis, nueve, "nueve meses − seis meses"),
+                                    (nueve, anos, "año (10-K) − nueve meses")):
+        for (inicio, fin), (tag, largo) in largos.items():
+            corto = next((v for (i, _), v in previos.items() if i == inicio), None)
+            if fin in salida or corto is None:
+                continue
+            derivado = _resta(largo, corto[1], corto[0], metodo)
+            salida[fin] = (tag, {**derivado, "fp": "Q4"} if largos is anos else derivado)
+    return salida
 
 
 def parse_quarters(facts_json: dict, maximo: int = 12) -> list[dict]:
@@ -251,79 +435,46 @@ def parse_quarters(facts_json: dict, maximo: int = 12) -> list[dict]:
     acciones cambia entre trimestres y la resta daría un número falso).
     """
     gaap = (facts_json.get("facts") or {}).get("us-gaap") or {}
+    ejercicios, mes_cierre, desfase = _calendario_fiscal(gaap)
+    cierres = {cierre for _, cierre in ejercicios}
     por_fin: dict[str, dict] = {}
-    meses_cierre: list[int] = []
 
-    def flujo(campo: str, etiquetas: list[str], unidades: tuple[str, ...], derivar: bool):
-        for tag in etiquetas:
-            por_unidad = (gaap.get(tag) or {}).get("units") or {}
-            units = next((por_unidad[u] for u in unidades if u in por_unidad), None)
-            if not units:
-                continue
-            trimestres = _originales(units, _DIAS_TRIMESTRE)
-            seis = _originales(units, _DIAS_SEIS_MESES)
-            nueve = _originales(units, _DIAS_NUEVE_MESES)
-            anos = _originales(units, _DIAS_ANO)
-            if not trimestres and not anos:
-                continue
-            for (_, fin), e in trimestres.items():
-                q = por_fin.setdefault(fin, {"end_date": fin, "_hechos": {}})
-                if campo not in q:
-                    q[campo] = e["val"]
-                    q.setdefault("fuentes", {})[campo] = procedencia(e, tag)
-                    q["_hechos"][campo] = e
-            for (_, fin), _e in anos.items():
-                try:
-                    meses_cierre.append(time.strptime(fin, "%Y-%m-%d").tm_mon)
-                except ValueError:
-                    pass
-            if not derivar:
-                return
-            # Trimestre = acumulado − acumulado anterior del MISMO ejercicio
-            # (mismo inicio). Los 10-Q dan el flujo de caja solo acumulado, así
-            # que sin esto el CFO del segundo y tercer trimestre no existiría.
-            acumulados = [
-                (trimestres, seis, "seis meses − primer trimestre"),
-                (seis, nueve, "nueve meses − seis meses"),
-                (nueve, anos, "año (10-K) − nueve meses"),
-            ]
-            for previos, largos, metodo in acumulados:
-                for (inicio, fin), largo in largos.items():
-                    q = por_fin.setdefault(fin, {"end_date": fin, "_hechos": {}})
-                    if campo in q:
-                        continue
-                    corto = next((e for (i, _), e in previos.items() if i == inicio), None)
-                    if corto is None:
-                        continue
-                    q[campo] = largo["val"] - corto["val"]
-                    q.setdefault("fuentes", {})[campo] = {
-                        **procedencia(largo, tag),
-                        "derivado": metodo,
-                        "restado": procedencia(corto, tag),
-                    }
-                    q["_hechos"][campo] = {**largo, "_derivado": True,
-                                           "fp": "Q4" if largos is anos else largo.get("fp")}
-            return
+    def anotar(campo: str, fin: str, tag: str, e: dict) -> None:
+        q = por_fin.setdefault(fin, {"end_date": fin, "_hechos": {}, "fuentes": {}})
+        q[campo] = e["val"]
+        q["fuentes"][campo] = procedencia(e, tag)
+        q["_hechos"][campo] = e
 
-    for campo, etiquetas in _FLOW_TAGS.items():
-        flujo(campo, etiquetas, (MONEDA_ESTADOS,), derivar=True)
-    flujo("eps_diluted", ["EarningsPerShareDiluted"], ("USD/shares",), derivar=False)
+    def ultimo_10q(fines) -> str | None:
+        """Hasta qué trimestre llega una etiqueta. El cierre del ejercicio cuenta como el
+        10-Q anterior, porque la etiqueta de los trimestres la dice el 10-Q: si el 10-K usa
+        otra, llega a diciembre sin dar los demás, y al presentarse desaparecían los
+        ingresos de los tres primeros hasta el 10-Q de mayo."""
+        return max(((date.fromisoformat(f) - timedelta(days=100)).isoformat() if f in cierres else f for f in fines),
+                   default=None)
 
+    def leer_flujos(units: list[dict]) -> dict:
+        return _originales(units, (_DIAS_TRIMESTRE[0], _DIAS_ANO[1]))
+
+    flujos = {campo: _candidatas(gaap, tags, leer_flujos) for campo, tags in _FLOW_TAGS.items()}
+    flujos["eps_diluted"] = _candidatas(gaap, ["EarningsPerShareDiluted"], leer_flujos, "USD/shares")
+    suyo = _de_su_documento(_primer_documento(flujos))
+    for campo, candidatas in flujos.items():
+        en_trimestres = partial(_trimestres, derivar=campo != "eps_diluted")
+        elegidos = _elegir(candidatas, suyo, lambda hechos, de=en_trimestres: ultimo_10q(de(hechos)))
+        for fin, (tag, e) in en_trimestres(elegidos).items():
+            anotar(campo, fin, tag, e)
+
+    # Un saldo, solo si lo trae el documento del trimestre: el de diciembre se repite en los
+    # tres 10-Q siguientes, y con otra etiqueta retrasaba el cuarto trimestre hasta mayo.
+    conocido = {fin: max(f["presentado"] or "9999" for f in q["fuentes"].values()) for fin, q in por_fin.items()}
     for campo, etiquetas in _BALANCE_TAGS.items():
-        for tag in etiquetas:
-            units = ((gaap.get(tag) or {}).get("units") or {}).get(MONEDA_ESTADOS)
-            if not units:
-                continue
-            instantes = _originales(units, None)
-            if not instantes:
-                continue
-            for (_, fin), e in instantes.items():
-                if fin in por_fin and campo not in por_fin[fin]:
-                    por_fin[fin][campo] = e["val"]
-                    por_fin[fin].setdefault("fuentes", {})[campo] = procedencia(e, tag)
-            break
+        saldos = _elegir(
+            _candidatas(gaap, etiquetas, lambda units: {fin: e for (_, fin), e in _originales(units, None).items()}),
+            lambda fin, e: (e.get("filed") or "") <= conocido.get(fin, ""), ultimo_10q)
+        for fin, (tag, e) in saldos.items():
+            anotar(campo, fin, tag, e)
 
-    mes_cierre = max(set(meses_cierre), key=meses_cierre.count) if meses_cierre else None
     salida = []
     for fin in sorted(por_fin):
         q = por_fin[fin]
@@ -332,14 +483,15 @@ def parse_quarters(facts_json: dict, maximo: int = 12) -> list[dict]:
             continue
         # La fecha de publicación del trimestre es la MÁS TARDÍA de sus
         # partidas: el trimestre completo no se conoció antes que su último dato.
-        publicadas = [f.get("presentado") for f in (q.get("fuentes") or {}).values() if f.get("presentado")]
+        publicadas = [f.get("presentado") for f in q["fuentes"].values() if f.get("presentado")]
         q["filed_at"] = max(publicadas) if publicadas else None
-        referencia = hechos.get("revenue") or hechos.get("net_income") or {}
-        if referencia.get("_derivado") and referencia.get("fp") == "Q4":
-            ano, _ = _etiqueta_fiscal({**referencia, "fp": None}, mes_cierre)
-            q["fiscal_year"], q["fiscal_period"] = ano, "Q4"
-        else:
-            q["fiscal_year"], q["fiscal_period"] = _etiqueta_fiscal(referencia, mes_cierre)
+        ano, trimestre = _etiqueta_fiscal(hechos.get("revenue") or hechos.get("net_income") or {}, mes_cierre, desfase)
+        ejercicio = next((cierre for inicio, cierre in ejercicios if inicio < fin <= cierre), None)
+        if ejercicio:
+            # Con el ejercicio cerrado, sus trimestres llevan su nombre, y el que cierra con
+            # él es el cuarto.
+            ano, trimestre = str(_cierre_nominal(ejercicio).year + desfase), "Q4" if fin in cierres else trimestre
+        q["fiscal_year"], q["fiscal_period"] = ano, trimestre
         q["periodo"] = (
             f"{q['fiscal_year']}-{q['fiscal_period']}"
             if q.get("fiscal_year") and q.get("fiscal_period")
@@ -347,6 +499,25 @@ def parse_quarters(facts_json: dict, maximo: int = 12) -> list[dict]:
         )
         salida.append(q)
     return salida[-maximo:]
+
+
+def _portada_del_ejercicio(periodo: dict, portadas: list[dict]) -> dict | None:
+    """La portada con el número de acciones que acompaña a las cuentas de ESTE ejercicio:
+    la del documento que da sus cifras o, si no la trae, la primera posterior al cierre.
+
+    La portada se fecha al presentar, así que la del 10-K de 2025 cae en 2026. Se cogía
+    la primera del año natural, que era la del 10-K ANTERIOR: Netflix valoraba 2025 con
+    los 427 M de acciones de enero de 2025 y no con los 4.222 M de después de su 10×1, y
+    el DCF por acción salía entre 224 y 1.020 en vez de entre 23 y 104. Nunca una anterior
+    al cierre, ni la del ejercicio siguiente: sin portada propia, no hay dato."""
+    cierre = date.fromisoformat(periodo["end_date"])
+    tope = (cierre + timedelta(days=_HASTA_EL_SIGUIENTE)).isoformat()
+    suyas = sorted(
+        (e for e in portadas if e.get("val") is not None and cierre.isoformat() <= (e.get("end") or "") < tope),
+        key=lambda e: (e["end"], e.get("filed") or ""),
+    )
+    documentos = {f["accn"] for f in periodo["fuentes"].values() if f.get("accn")}
+    return next((e for e in suyas if e.get("accn") in documentos), suyas[0] if suyas else None)
 
 
 def parse_companyfacts(facts_json: dict) -> list[dict]:
@@ -361,56 +532,49 @@ def parse_companyfacts(facts_json: dict) -> list[dict]:
 
     per_year: dict[str, dict] = {}
 
-    def collect(field: str, tags: list[str], unit_names: tuple[str, ...], is_flow: bool):
-        for tag in tags:
-            units_by_name = (gaap.get(tag) or {}).get("units") or {}
-            units = next(
-                (units_by_name[u] for u in unit_names if u in units_by_name), None
-            )
-            if not units:
-                continue
-            annual = _annual_entries(units, is_flow)
-            if not annual:
-                continue
-            for year, entry in annual.items():
-                period = per_year.setdefault(year, {"end_date": entry["end"]})
-                if field not in period:
-                    period[field] = entry.get("val")
-                    # Linaje por partida: de qué etiqueta, de qué documento y de
-                    # qué fecha sale ESTE número. Sin esto, «CFO / beneficio =
-                    # 1,20×» no se podía reconstruir hasta el filing.
-                    period.setdefault("fuentes", {})[field] = procedencia(entry, tag)
-                    if entry["end"] > period["end_date"]:
-                        period["end_date"] = entry["end"]
-                # La fecha de publicación más tardía entre los campos del
-                # ejercicio: el periodo completo no se conoció antes que su
-                # último dato. Quedarse con la más temprana adelantaría la
-                # disponibilidad, que es el sesgo que esto viene a evitar.
-                filed = entry.get("filed")
-                if filed and filed > period.get("filed_at", ""):
-                    period["filed_at"] = filed
-            return  # primera etiqueta con datos anuales gana
+    def publicado(period: dict, entry: dict) -> None:
+        # La fecha de publicación más tardía entre los campos del
+        # ejercicio: el periodo completo no se conoció antes que su
+        # último dato. Quedarse con la más temprana adelantaría la
+        # disponibilidad, que es el sesgo que esto viene a evitar.
+        filed = entry.get("filed")
+        if filed and filed > period.get("filed_at", ""):
+            period["filed_at"] = filed
 
-    for field, tags in _FLOW_TAGS.items():
-        collect(field, tags, (MONEDA_ESTADOS,), is_flow=True)
-    for field, tags in _BALANCE_TAGS.items():
-        collect(field, tags, (MONEDA_ESTADOS,), is_flow=False)
-    collect("eps_diluted", ["EarningsPerShareDiluted"], ("USD/shares",), is_flow=True)
+    def leer_flujos(units: list[dict]) -> dict:
+        return _annual_entries(units, True)
 
-    # Acciones en circulación (dei, dato instantáneo por año).
-    shares_units = (
+    por_campo = {campo: _candidatas(gaap, tags, leer_flujos) for campo, tags in _FLOW_TAGS.items()}
+    por_campo |= {campo: _candidatas(gaap, tags, lambda units: _annual_entries(units, False))
+                  for campo, tags in _BALANCE_TAGS.items()}
+    por_campo["eps_diluted"] = _candidatas(gaap, ["EarningsPerShareDiluted"], leer_flujos, "USD/shares")
+    suyo = _de_su_documento(_primer_documento(por_campo))
+    for campo, candidatas in por_campo.items():
+        for year, (tag, entry) in _elegir(candidatas, suyo).items():
+            period = per_year.setdefault(year, {"end_date": entry["end"], "fuentes": {}})
+            period[campo] = entry["val"]
+            # Linaje por partida: de qué etiqueta, de qué documento y de
+            # qué fecha sale ESTE número. Sin esto, «CFO / beneficio =
+            # 1,20×» no se podía reconstruir hasta el filing.
+            period["fuentes"][campo] = procedencia(entry, tag)
+            period["end_date"] = max(period["end_date"], entry["end"])
+            publicado(period, entry)
+
+    # Acciones en circulación: las de la portada del propio documento.
+    portadas = (
         (dei.get("EntityCommonStockSharesOutstanding") or {}).get("units") or {}
     ).get("shares") or []
-    for entry in shares_units:
-        year = (entry.get("end") or "")[:4]
-        if year in per_year and "shares_outstanding" not in per_year[year]:
-            per_year[year]["shares_outstanding"] = entry.get("val")
-            per_year[year].setdefault("fuentes", {})["shares_outstanding"] = procedencia(
-                entry, "dei:EntityCommonStockSharesOutstanding"
-            )
+    for period in per_year.values():
+        portada = _portada_del_ejercicio(period, portadas)
+        if portada is not None:
+            period["shares_outstanding"] = portada["val"]
+            period["fuentes"]["shares_outstanding"] = procedencia(portada, "dei:EntityCommonStockSharesOutstanding")
+            publicado(period, portada)
 
+    # El ejercicio se nombra como lo nombra la empresa, igual que sus trimestres.
+    _, _, desfase = _calendario_fiscal(gaap)
     periods = [
-        {"fiscal_year": year, **fields}
+        {"fiscal_year": str(int(year) + desfase), **fields}
         for year, fields in sorted(per_year.items())
         if fields.get("revenue") is not None or fields.get("total_assets") is not None
     ]

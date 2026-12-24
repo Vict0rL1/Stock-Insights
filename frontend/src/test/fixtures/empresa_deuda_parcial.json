@@ -1858,6 +1858,7 @@
        },
        "estado": "valido",
        "metodo": "precio / BPA diluido del último ejercicio",
+       "nota": "No se pudo comprobar que la acción que cotiza sea la misma que la de las cuentas (en un ADR no lo es): el perfil de la empresa no trae su capitalización.",
        "unidad": "veces",
        "valor": 63.030303
       }
@@ -3328,6 +3329,7 @@
        },
        "estado": "valido",
        "metodo": "precio / BPA diluido del último ejercicio",
+       "nota": "No se pudo comprobar que la acción que cotiza sea la misma que la de las cuentas (en un ADR no lo es): el perfil de la empresa no trae su capitalización.",
        "unidad": "veces",
        "valor": 63.030303
       }
@@ -7148,6 +7150,7 @@
        },
        "estado": "valido",
        "metodo": "precio / BPA diluido del último ejercicio",
+       "nota": "No se pudo comprobar que la acción que cotiza sea la misma que la de las cuentas (en un ADR no lo es): el perfil de la empresa no trae su capitalización.",
        "unidad": "veces",
        "valor": 63.030303
       }
@@ -12116,7 +12119,7 @@
       }
      }
     },
-    "nota_supuestos": "Los supuestos de partida salen del crecimiento histórico REAL de la empresa, acotado al 15 % — extrapolar a perpetuidad el mejor quinquenio es el error más común del DCF casero. Cámbialos: son un punto de arranque, no una opinión de la app.",
+    "nota_supuestos": "Los supuestos de partida salen del crecimiento histórico REAL de la empresa, acotado al 15 % — extrapolar a perpetuidad el mejor quinquenio es el error más común del DCF casero. Cámbialos: son un punto de arranque, no una opinión de la app. No se pudo comprobar que la acción que cotiza sea la misma que la de las cuentas (en un ADR no lo es): el perfil de la empresa no trae su capitalización.",
     "rango_global": {
      "alto": 91.9,
      "bajo": 18.3,

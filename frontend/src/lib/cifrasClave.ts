@@ -106,18 +106,23 @@ function per(a: AnalisisEmpresa): CifraClave {
     return {
       ...base,
       valor: fmtNum(pe.valor, 1),
-      frase: `Al precio de hoy pagas ${fmtNum(pe.valor, 1)} veces lo que ganó por acción en su último ejercicio. Cuanto más alto, más crecimiento da por hecho el mercado.`,
+      frase:
+        `Al precio de hoy pagas ${fmtNum(pe.valor, 1)} veces lo que ganó por acción en su último ejercicio. Cuanto más alto, más crecimiento da por hecho el mercado.` +
+        (pe.nota ? ` ${pe.nota}` : ''),
       fuente,
     }
   const bpa = pe?.entradas?.bpa?.valor ?? null
+  // El del backend, si lo dice: con el precio y el BPA delante, la acción que cotiza
+  // no es la de las cuentas (un ADR) y «falta el BPA» sería falso.
   const motivo =
-    a.valoracion.estado !== 'valido' && !pe
+    pe?.motivo ??
+    (a.valoracion.estado !== 'valido' && !pe
       ? (a.fundamentales.motivo ?? 'sin estados financieros')
       : bpa !== null && bpa <= 0
         ? `en su último ejercicio no ganó dinero (BPA de ${fmtPrecio(bpa)}), y un PER con pérdidas no significa nada`
         : precio.valor === null
           ? 'falta el precio'
-          : 'falta el BPA del último ejercicio'
+          : 'falta el BPA del último ejercicio')
   return { ...base, valor: '—', frase: `Sin PER: ${motivo}.`, fuente }
 }
 

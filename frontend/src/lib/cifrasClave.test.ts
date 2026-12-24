@@ -34,7 +34,9 @@ describe('cifras clave', () => {
     })
     expect(per).toMatchObject({ termino: 'per', titulo: 'PER (precio / beneficio)', valor: '55,8' })
     expect(per.frase).toBe(
-      'Al precio de hoy pagas 55,8 veces lo que ganó por acción en su último ejercicio. Cuanto más alto, más crecimiento da por hecho el mercado.',
+      'Al precio de hoy pagas 55,8 veces lo que ganó por acción en su último ejercicio. Cuanto más alto, más crecimiento da por hecho el mercado. ' +
+        // El perfil de la prueba no trae capitalización con que contrastar.
+        'No se pudo comprobar que la acción que cotiza sea la misma que la de las cuentas (en un ADR no lo es): el perfil de la empresa no trae su capitalización.',
     )
     expect(per.fuente).toBe('precio de Finnhub y BPA de EDGAR (ejercicio 2025)')
     expect(crecimiento).toMatchObject({ termino: 'crecimiento_implicito', valor: `30,1${NBSP}%` })
@@ -89,5 +91,11 @@ describe('cifras clave', () => {
     const a = structuredClone(analisis(completa))
     a.valoracion.pe = { ...a.valoracion.pe!, valor: null, entradas: { ...a.valoracion.pe!.entradas, bpa: { valor: -0.42 } } }
     expect(cifrasClave(a)[2].frase).toBe('Sin PER: en su último ejercicio no ganó dinero (BPA de -0,42), y un PER con pérdidas no significa nada.')
+  })
+
+  it('un ADR no da un PER, y no por falta del BPA', () => {
+    const a = structuredClone(analisis(completa))
+    a.valoracion.pe = { ...a.valoracion.pe!, valor: null, motivo: 'la acción que cotiza no es la misma que la de las cuentas' }
+    expect(cifrasClave(a)[2].frase).toBe('Sin PER: la acción que cotiza no es la misma que la de las cuentas.')
   })
 })

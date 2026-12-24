@@ -431,12 +431,19 @@ def _texto_analisis(a: dict) -> list[str]:
             f"margen neto {fmt_pct(_valor(m.get('net_margin')))}, flujo de caja libre "
             f"{fmt_compacto(_valor(m.get('fcf')), 'USD')}, deuda neta {fmt_compacto(_valor(m.get('deuda_neta')), 'USD')}, "
             f"BPA diluido {fmt_precio(_valor(m.get('eps_diluted')), 'USD')} (— = sin dato)."
+            # Con el BPA en otra escala que el precio, la IA leía «161 USD» junto a «150 USD».
+            + (f" {fund['nota_escala']}" if fund.get("nota_escala") else "")
         )
     val = a.get("valoracion") or {}
+    pe = val.get("pe") or {}
     if val.get("estado") == "valido":
         lineas.append(
             f"Valoración a ese precio: PER {fmt_num(_valor(val.get('pe')), 1)}, rentabilidad por flujo de caja "
             f"libre {fmt_pct(_valor(val.get('fcf_yield')))} (— = sin dato)."
+            # Por qué falta el PER, o qué no se pudo comprobar de él: sin decirlo, lo saca
+            # ella del precio y el BPA, y en un ADR no son de la misma acción.
+            + "".join(f" {prefijo}{texto}" for prefijo, texto in (
+                ("Sin PER: ", f"{pe['motivo']}." if pe.get("motivo") else None), ("", pe.get("nota"))) if texto)
         )
     if a.get("resultados_proximos"):
         lineas.append(f"Próximos resultados: {fmt_fecha(a['resultados_proximos'])}.")

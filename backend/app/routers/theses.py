@@ -341,6 +341,8 @@ def _datos_para_vigilar(
     30 nov). Con el del principio de la petición, un titular publicado mientras
     se descargaba quedaría fuera como «posterior».
     """
+    from app import desdoblamientos
+
     # `noticias` empieza en None: si la descarga falla, el disparador de noticias
     # queda sin comprobar. Con `[]` el fallo se leía como «ningún titular».
     datos: dict = {"ratios": [], "crecimiento": {}, "noticias": None}
@@ -349,7 +351,9 @@ def _datos_para_vigilar(
         periodos = financials.get("periods") or []
         if periodos:
             datos["ratios"] = derive_ratio_series(periodos)
-            datos["crecimiento"] = growth_summary(periodos)
+            # El crecimiento del BPA, con todos los ejercicios en la misma escala.
+            cuentas = desdoblamientos.ajustar_cuentas(financials, desdoblamientos.de_servicio(service, symbol))
+            datos["crecimiento"] = growth_summary(desdoblamientos.para_comparar(cuentas))
     except (DataNotFoundError, AllProvidersFailedError):
         pass
     payload = None

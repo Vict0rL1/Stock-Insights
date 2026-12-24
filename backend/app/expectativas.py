@@ -218,6 +218,16 @@ def _mas_trimestres(fin: date, n: int) -> date:
     return date(ano, mes, ultimo_dia if a_fin_de_mes else min(fin.day, ultimo_dia))
 
 
+def _sale_en_la_fecha(evento: CatalystEvent, fin: str) -> bool:
+    """¿Puede publicarse en la fecha prevista el trimestre que cierra en `fin`? Unos
+    resultados salen dentro de los 120 días siguientes al cierre: uno que se llama igual y
+    cerró un año antes es otro. El calendario puede nombrar el ejercicio por otro año que
+    EDGAR (Home Depot, que lo llama por el año en que empieza). Sin fecha, no se sabe."""
+    if not evento.fecha_prevista:
+        return True
+    return 0 <= (date.fromisoformat(evento.fecha_prevista) - date.fromisoformat(fin)).days <= 120
+
+
 def _fin_objetivo(evento: CatalystEvent, trimestres: list[dict]) -> str | None:
     """El cierre del trimestre que publica el evento: el que el modelo interno estima.
 
@@ -239,7 +249,7 @@ def _objetivo(evento: CatalystEvent, trimestres: list[dict]) -> tuple[str | None
     if evento.periodo_fin:
         return evento.periodo_fin, None
     conocido = next((q for q in trimestres if q.get("periodo") == evento.periodo), None)
-    if conocido:
+    if conocido and _sale_en_la_fecha(evento, conocido["end_date"]):
         return conocido["end_date"], None
     if not trimestres:
         return None, None
@@ -247,7 +257,9 @@ def _objetivo(evento: CatalystEvent, trimestres: list[dict]) -> tuple[str | None
     fin = date.fromisoformat(ultimo["end_date"])
     desde, hasta = _indice_trimestral(ultimo.get("periodo")), _indice_trimestral(evento.periodo)
     if desde is not None and hasta is not None:
-        return _mas_trimestres(fin, hasta - desde).isoformat(), None
+        contado = _mas_trimestres(fin, hasta - desde).isoformat()
+        if _sale_en_la_fecha(evento, contado):
+            return contado, None
     if evento.fecha_prevista:
         limite = date.fromisoformat(evento.fecha_prevista)
         n = 0

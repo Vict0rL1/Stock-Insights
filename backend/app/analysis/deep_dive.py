@@ -14,6 +14,7 @@ from __future__ import annotations
 from app.analysis.calidad_beneficios import FCF_NI_DEBIL, FCF_NI_FUERTE
 from app.analysis.fundamentals import (
     _div,
+    anos_entre,
     cagr,
     derive_ratio_series,
     free_cash_flow,
@@ -113,17 +114,19 @@ def growth_section(periods: list[dict]) -> dict:
     summary = growth_summary(periods)
     usable = [p for p in periods if p.get("revenue") is not None]
 
-    three_year = None
-    if len(usable) >= 4:
-        three_year = cagr(usable[-4].get("revenue"), usable[-1].get("revenue"), 3)
+    # Tres años ANTES DEL ÚLTIMO ejercicio, por fechas: contando los que tienen
+    # ingresos, el «a 3 años» de hoy podía acabar en 2020.
+    hace_tres = next((p for p in usable if anos_entre(p, periods[-1]) == 3), None)
+    three_year = cagr(hace_tres.get("revenue"), periods[-1].get("revenue"), 3) if hace_tres else None
 
     yoy = []
     for prev, curr in zip(usable, usable[1:]):
         prev_rev, curr_rev = prev.get("revenue"), curr.get("revenue")
+        seguidos = anos_entre(prev, curr) in (None, 1)
         yoy.append(
             {
                 "year": curr.get("fiscal_year"),
-                "growth": (curr_rev / prev_rev - 1) if prev_rev else None,
+                "growth": (curr_rev / prev_rev - 1) if prev_rev and seguidos else None,
             }
         )
 
@@ -140,7 +143,8 @@ def growth_section(periods: list[dict]) -> dict:
         "yoy": yoy,
         "acceleration": acceleration,
         "ventana_nominal": VENTANA_NOMINAL,
-        "reading": _growth_reading(summary.get("revenue_cagr"), acceleration, summary.get("years", 0)),
+        "reading": _growth_reading(summary.get("revenue_cagr"), acceleration, summary.get("years", 0),
+                                   summary.get("motivos")),
     }
 
 
@@ -148,9 +152,13 @@ def _anos(n: int) -> str:
     return f"{n} {plural(n, 'año', 'años')}"
 
 
-def _growth_reading(cagr_5y: float | None, acceleration: str | None, years: int = VENTANA_NOMINAL) -> str:
+def _growth_reading(cagr_5y: float | None, acceleration: str | None, years: int = VENTANA_NOMINAL,
+                    motivos: list[str] | None = None) -> str:
     if cagr_5y is None:
-        return "Sin histórico suficiente para medir el crecimiento."
+        # Sin los ingresos del último ejercicio no falta histórico: falta el dato.
+        falta = next((m for m in motivos or [] if m.endswith("ingresos")), None)
+        return (f"No se puede medir el crecimiento de los ingresos: {falta}." if falta
+                else "Sin histórico suficiente para medir el crecimiento.")
     pace = (
         "crecimiento fuerte" if cagr_5y > 0.15
         else "crecimiento moderado" if cagr_5y > 0.05

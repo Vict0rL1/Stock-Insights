@@ -15,8 +15,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import desdoblamientos
 from app.analysis.backtest import metrics_from_period
-from app.analysis.fundamentals import derive_ratio_series, growth_summary
+from app.analysis.fundamentals import derive_ratio_series, growth_summary, salto_de_acciones
 from app.analysis.markets import DEFAULT_MARKET, list_markets, load_market
 from app.analysis.multifactor import (
     FAMILIAS,
@@ -195,6 +196,18 @@ def _vol_anual_pct(precio: dict | None) -> float | None:
     return round(diaria * (SESIONES_ANO**0.5), 2) if diaria else None
 
 
+def _splits(service: MarketDataService, symbol: str, del_ano: dict | None) -> list[dict] | None:
+    """Los desdoblamientos sin gastar una llamada por empresa: los de su ficha si se
+    abrió hoy (todos los que hubo) y, si no, los del año que trae la descarga masiva.
+    Con el año basta para el precio (el último 10-K es de hace menos); para el BPA de hace
+    cinco ejercicios, no: `salto_de_acciones`."""
+    guardados = service.cache.get("splits", {"symbol": symbol})
+    if guardados is not None:
+        return guardados.get("splits")
+    # Una descarga guardada antes de que los trajera no dice que no los hubiera.
+    return None if del_ano is None else del_ano.get(symbol, [])
+
+
 def _reunir(
     service: MarketDataService, market_data: dict, budget: int
 ) -> tuple[list[dict], list[dict], list[str], dict]:
@@ -217,6 +230,7 @@ def _reunir(
         bulk = _fetch(service, "bulk_momentum", symbols=symbols) or {}
         momentum = bulk.get("momentum") or {}
         precios = bulk.get("prices") or {}
+        splits_del_ano = bulk.get("splits")
 
         for symbol in symbols:
             precio = precios.get(symbol) or {}
@@ -237,7 +251,9 @@ def _reunir(
             metrics: dict = {}
             crecimiento: dict = {}
             market_cap = None
-            periodos = (financials or {}).get("periods") or []
+            cuentas = desdoblamientos.ajustar_cuentas(
+                financials, _splits(service, symbol, splits_del_ano)) if financials else {}
+            periodos = desdoblamientos.para_comparar(cuentas)
             if periodos and ultimo:
                 periodo = periodos[-1]
                 acciones = periodo.get("shares_outstanding")
@@ -250,6 +266,8 @@ def _reunir(
                 if ratios:
                     metrics["roic"] = ratios[-1].get("roic")
                 crecimiento = growth_summary(periodos)
+                if salto_de_acciones(periodos):
+                    crecimiento["eps_cagr"] = None
                 if acciones:
                     market_cap = ultimo * acciones
 

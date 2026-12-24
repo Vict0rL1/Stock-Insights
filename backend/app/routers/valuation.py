@@ -21,8 +21,10 @@ intervalo de predicción y el DCF inverso devuelve una curva. Si algún día alg
 quiere enseñar un número solo, tendrá que escribir la línea que lo colapse, y
 entonces será una decisión visible en un diff en vez de un descuido.
 
-Coste: el DCF y el inverso son aritmética local, cero llamadas. Los comparables
-reutilizan `peers` (cacheado 7 días) y `fundamentals` de hasta 6 pares (24 h).
+Coste: el DCF y el inverso son aritmética local. Las cuentas se llevan a la escala del
+precio y se contrastan con la capitalización, con `splits` y `profile` (24 h, los
+mismos que ya pide la ficha). Los comparables reutilizan `peers` (cacheado 7 días) y
+`fundamentals` de hasta 6 pares (24 h).
 
 Es el único DCF de la app (ítem 3.3): la pestaña Valoración de la ficha enseña
 un resumen de esta misma respuesta y el informe completo calcula sus escenarios
@@ -32,6 +34,7 @@ vive allí; aquí solo se reúnen los datos y se arma la respuesta.
 
 from __future__ import annotations
 
+from app import desdoblamientos
 from app.datos import numero as datos_numero
 
 
@@ -56,6 +59,7 @@ from app.analysis.valuation import (
     CRECIMIENTO_MINIMO,
     CRECIMIENTO_SUPUESTO,
     aviso_de_orden,
+    base_de_acciones,
     cimientos,
     escenarios_con_rango,
     rango_global,
@@ -135,10 +139,19 @@ def _cimientos(service: MarketDataService, symbol: str) -> dict:
                 "por DCF no las cubre."
             ),
         )
+    # El precio viene ajustado por los desdoblamientos y las cuentas, como se
+    # presentaron: se llevan a la misma escala antes de cruzarlos.
+    financials = desdoblamientos.ajustar_cuentas(financials, desdoblamientos.de_servicio(service, symbol))
     quote = _traer(service, "quote", symbol=symbol)
+    base = base_de_acciones(financials, quote, _traer(service, "profile", symbol=symbol))
+    # Con otra acción en las cuentas, ni sus acciones ni su BPA sirven con este precio.
+    por_accion = {} if base["motivo"] else financials["periods"][-1]
     return {
-        **cimientos(financials["periods"]),
-        "periodos": financials["periods"],
+        **cimientos(desdoblamientos.para_comparar(financials)),
+        "shares_outstanding": por_accion.get("shares_outstanding"),
+        "eps": por_accion.get("eps_diluted"),
+        "base_de_acciones": base,
+        "nota_escala": desdoblamientos.nota(financials["periods"][-1:]),
         "precio": (quote or {}).get("price"),
         "source": financials.get("source", "edgar"),
         # La moneda que declaran los estados (EDGAR solo lee los hechos en USD):
@@ -263,6 +276,18 @@ def valorar(
             headers={CABECERA_DATO_QUE_FALTA: "net_debt"},
         )
     # Las del filing pueden faltar o venir a cero: sin acciones no hay valor por acción.
+    # O ser las de otra acción (un ADR): las tuyas mandan, y entonces no se contrasta.
+    accion = datos["base_de_acciones"] if request.shares_outstanding is None else {"motivo": None, "aviso": None}
+    nota_escala = datos["nota_escala"] if request.shares_outstanding is None else None
+    if accion["motivo"]:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"No hay valor por acción que dar: {accion['motivo']}. Puedes escribir tú las acciones en circulación, "
+                "en la misma escala que el precio, en su campo."
+            ),
+            headers={CABECERA_DATO_QUE_FALTA: "shares_outstanding"},
+        )
     if acciones is None or acciones <= 0:
         raise HTTPException(
             status_code=422,
@@ -393,6 +418,9 @@ def valorar(
                 if intercambiados
                 else ""
             )
+            # De dónde salen las acciones con que se divide, si no son las del filing
+            # tal cual o no se pudo comprobar que fueran las de este precio.
+            + "".join(f" {n}" for n in (nota_escala, accion["aviso"]) if n)
         ),
         **({"aviso_orden": aviso_orden} if aviso_orden else {}),
         "disclaimer": (

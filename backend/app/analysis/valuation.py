@@ -19,9 +19,16 @@ from __future__ import annotations
 
 import math
 
-from app import datos
-from app.analysis.fundamentals import deuda_total, free_cash_flow, growth_summary
-from app.formato import fmt_num, fmt_pct, fmt_valor_redondo
+from app import datos, desdoblamientos
+from app.analysis import fx
+from app.analysis.fundamentals import (
+    SALTO_DE_ACCIONES,
+    acciones_del_bpa,
+    deuda_total,
+    free_cash_flow,
+    growth_summary,
+)
+from app.formato import fmt_compacto, fmt_num, fmt_pct, fmt_valor_redondo
 
 
 def dcf(
@@ -535,6 +542,74 @@ CRECIMIENTO_MAXIMO = 0.15  # el pasado no se extrapola alegremente
 CRECIMIENTO_MINIMO = -0.5
 ANOS = 5
 ESCENARIOS = ("bajista", "base", "alcista")
+
+
+# Cuántas veces puede separarse «precio × acciones de las cuentas» de la capitalización
+# del perfil. Las recompras y las ampliaciones de un año caben de sobra; el ADR con menos
+# ordinarias (dos) y el desdoblamiento más corriente (2×1), no.
+MARGEN_DE_CAPITALIZACION = 1.5
+
+SIN_PERFIL = "no se pudo consultar el perfil de la empresa"
+PERFIL_DE_OTRA_FECHA = "el perfil de la empresa es de hoy y el análisis, de una fecha anterior"
+
+
+def base_de_acciones(cuentas: dict, cotizacion: dict | None, perfil: dict | None, sin_perfil: str = SIN_PERFIL) -> dict:
+    """¿La acción que cotiza es la misma que la de las cuentas?
+
+    Un ADR reúne varias acciones ordinarias: PDD (1 = 4) salía con una capitalización
+    de 512 mil M (son 128), un PER de 38 (es 10) y el precio «por encima» de un DCF
+    calculado por acción ordinaria. Se contrasta el precio por las acciones del filing
+    con la capitalización del perfil, solo en la misma moneda.
+
+    `estado`: `cuadra`, `no_cuadra` o `sin_comprobar` (sin perfil, en otra moneda, en
+    una reconstrucción del pasado): «no se pudo mirar» no es «cuadra», y se dice.
+    `motivo`: por qué no hay PER, rentabilidad por FCF ni valor por acción que dar.
+    También sin saber los desdoblamientos, salvo que la capitalización cuadre: las
+    acciones y el BPA salen del mismo documento, y si aquellas cuadran, este también. Ahí
+    el margen es el que no deja pasar ningún desdoblamiento: con el de siempre, el 3×2 de
+    W. R. Berkley «cuadraba» (0,68) y el PER salía a 11 en vez de a 17, sin decir nada.
+    `aviso`: se dan, pero sin haberlo podido comprobar.
+    `sin_perfil`: por qué no hay `perfil`, si no lo hay. Decía que el perfil «no trae su
+    capitalización» cuando la fuente había fallado."""
+    precio = datos.precio((cotizacion or {}).get("price"))
+    ultimo = cuentas["periods"][-1]
+    # Con varias clases (Alphabet, Berkshire) la portada no da un total: valen las del BPA,
+    # que en Berkshire es el de la clase A y no el de la que se compra por 500 USD.
+    acciones = datos.numero(ultimo.get("shares_outstanding"))
+    if acciones is None:
+        acciones = acciones_del_bpa(ultimo)
+    capitalizacion = datos.precio((perfil or {}).get("market_cap"))
+    # Finnhub no dice la moneda de la cotización; quien presenta cuentas a la SEC
+    # cotiza en la de esas cuentas, que es la que lee `providers/edgar.py`.
+    moneda = (cotizacion or {}).get("currency") or cuentas.get("moneda")
+    falta = (
+        "las cuentas no traen las acciones en circulación" if acciones is None
+        else sin_perfil if perfil is None
+        else "el perfil de la empresa no trae su capitalización" if capitalizacion is None
+        else "el perfil da la capitalización en otra moneda" if moneda is None or fx.codigo(perfil.get("currency")) != moneda
+        else None
+    )
+    sin_escala = bool(cuentas.get("desdoblamientos_sin_comprobar"))
+    contraste = None
+    if precio and not falta:
+        margen = SALTO_DE_ACCIONES if sin_escala else MARGEN_DE_CAPITALIZACION
+        if 1 / margen <= precio * acciones / capitalizacion <= margen:
+            return {"estado": "cuadra", "motivo": None, "aviso": None}
+        contraste = (
+            f"el precio por las acciones del filing ({fmt_compacto(acciones)}) da {fmt_compacto(precio * acciones, moneda)}, "
+            f"y la capitalización del perfil es {fmt_compacto(capitalizacion, moneda)}, que son "
+            f"{fmt_compacto(capitalizacion / precio)} acciones")
+    if sin_escala:
+        # Puede ser un desdoblamiento o un ADR: no se sabe, y no se dice cuál.
+        return {"estado": "sin_comprobar", "aviso": None,
+                "motivo": "; ".join(filter(None, (desdoblamientos.SIN_COMPROBAR, contraste)))}
+    if contraste:
+        return {"estado": "no_cuadra", "aviso": None, "motivo": (
+            f"la acción que cotiza no es la misma que la de las cuentas: {contraste}. "
+            "Suele ser un ADR, que reúne varias, otra clase de acción o una ampliación posterior al filing"
+        )}
+    return {"estado": "sin_comprobar", "motivo": None, "aviso": falta and (
+        f"No se pudo comprobar que la acción que cotiza sea la misma que la de las cuentas (en un ADR no lo es): {falta}.")}
 
 
 def cimientos(periodos: list[dict]) -> dict:

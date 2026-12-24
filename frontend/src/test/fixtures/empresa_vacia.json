@@ -168,7 +168,12 @@
      "acceleration": null,
      "eps_cagr": null,
      "fcf_cagr": null,
-     "reading": "Sin histórico suficiente para medir el crecimiento.",
+     "motivos": [
+      "el último ejercicio (2025) no trae ingresos",
+      "el último ejercicio (2025) no trae BPA",
+      "el último ejercicio (2025) no trae flujo de caja libre"
+     ],
+     "reading": "No se puede medir el crecimiento de los ingresos: el último ejercicio (2025) no trae ingresos.",
      "revenue_cagr": null,
      "revenue_cagr_3y": null,
      "ventana_nominal": 5,
@@ -926,6 +931,11 @@
       "crecimiento_5a": {
        "eps_cagr": null,
        "fcf_cagr": null,
+       "motivos": [
+        "el último ejercicio (2025) no trae ingresos",
+        "el último ejercicio (2025) no trae BPA",
+        "el último ejercicio (2025) no trae flujo de caja libre"
+       ],
        "revenue_cagr": null,
        "years": 0
       },
@@ -1962,6 +1972,11 @@
       "crecimiento_5a": {
        "eps_cagr": null,
        "fcf_cagr": null,
+       "motivos": [
+        "el último ejercicio (2025) no trae ingresos",
+        "el último ejercicio (2025) no trae BPA",
+        "el último ejercicio (2025) no trae flujo de caja libre"
+       ],
        "revenue_cagr": null,
        "years": 0
       },
@@ -3637,6 +3652,11 @@
       "crecimiento_5a": {
        "eps_cagr": null,
        "fcf_cagr": null,
+       "motivos": [
+        "el último ejercicio (2025) no trae ingresos",
+        "el último ejercicio (2025) no trae BPA",
+        "el último ejercicio (2025) no trae flujo de caja libre"
+       ],
        "revenue_cagr": null,
        "years": 0
       },
@@ -4046,6 +4066,11 @@
     "growth": {
      "eps_cagr": null,
      "fcf_cagr": null,
+     "motivos": [
+      "el último ejercicio (2025) no trae ingresos",
+      "el último ejercicio (2025) no trae BPA",
+      "el último ejercicio (2025) no trae flujo de caja libre"
+     ],
      "revenue_cagr": null,
      "years": 0
     },

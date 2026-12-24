@@ -7,6 +7,7 @@ puedas leer el informe entero sin gastar nada en Claude.
 
 from __future__ import annotations
 
+from app import desdoblamientos
 from app.formato import fmt_compacto, fmt_fecha, fmt_frente, fmt_num, fmt_pct, fmt_precio
 from app.llm.signal_llm import FRONTERAS_ETIQUETA
 
@@ -20,7 +21,8 @@ from app.analysis.health import ALTMAN_RIESGO, ALTMAN_SEGURA
 from app.analysis.factors import build_raw_factors, composite_score, family_scores, zscores
 from app.analysis.fundamentals import derive_ratio_series, nota_deuda_parcial
 from app.analysis.signal import build_signal
-from app.analysis.valuation_history import valuation_vs_history
+from app.analysis.valuation import base_de_acciones
+from app.analysis.valuation_history import sin_base_de_acciones, valuation_vs_history
 from app.datos import numero as datos_numero
 from app.cache.cache import MarketDataService
 from app.db.engine import get_session
@@ -154,11 +156,17 @@ def deep_dive(
                 "registradas en la SEC (no aplica a cotizadas extranjeras sin ADR)."
             ),
         )
-    periods = financials["periods"]
-    financials = {**financials, "ratios": derive_ratio_series(periods)}
-
-    profile = _safe(service, "profile", symbol=symbol) or {"symbol": symbol}
+    # El BPA y las acciones, en la escala del precio; sin saber los desdoblamientos,
+    # fuera: ni el crecimiento del BPA ni la historia de múltiplos se pueden medir.
+    financials = desdoblamientos.ajustar_cuentas(financials, desdoblamientos.de_servicio(service, symbol))
+    # Sin rellenar para `base`: con el relleno, un perfil que no llegó parecía uno sin capitalización.
+    perfil = _safe(service, "profile", symbol=symbol)
+    profile = perfil or {"symbol": symbol}
     quote = _safe(service, "quote", symbol=symbol)
+    base = base_de_acciones(financials, quote, perfil)
+    para_el_dcf = financials["periods"]
+    periods = desdoblamientos.para_comparar(financials)
+    financials = {**financials, "periods": periods, "ratios": derive_ratio_series(periods)}
     history = _safe(service, "price_history", symbol=symbol, interval="1day", outputsize=5000)
     filings_payload, filings_caidos = _consultar(service, "filings", symbol=symbol)
     filings_payload = filings_payload or {}
@@ -170,6 +178,11 @@ def deep_dive(
         (quote or {}).get("price"),
         years=history_years,
     )
+    sin_escala = base["motivo"] or periods[-1].get("sin_escala")
+    if sin_escala:
+        valuation = sin_base_de_acciones(valuation, sin_escala)
+    hay_multiplos = any(m.get("available") for m in valuation["multiples"].values())
+    valuation["caveats"] += [n for n in (desdoblamientos.nota(periods), hay_multiplos and base["aviso"]) if n]
 
     # Riesgo de mercado desde el histórico ya descargado (coste cero).
     risk = None
@@ -217,13 +230,15 @@ def deep_dive(
         earnings=earnings,
         filings=None if filings_caidos else filings_payload.get("filings", []),
         events=[],
-        dcf=_dcf_defaults(periods, quote, financials.get("source", "edgar"), financials.get("moneda")),
+        dcf=_dcf_defaults(para_el_dcf, quote, financials.get("source", "edgar"), financials.get("moneda"),
+                          base["motivo"]),
     )
     report["generated_at"] = datetime.now(timezone.utc).isoformat()
     return report
 
 
-def _dcf_defaults(periods: list[dict], quote: dict | None, source: str, moneda: str | None) -> dict:
+def _dcf_defaults(periods: list[dict], quote: dict | None, source: str, moneda: str | None,
+                  otra_accion: str | None = None) -> dict:
     """El DCF del módulo Valoración con los datos del informe, para no obligar a
     ir a otra pestaña a verlo.
 
@@ -246,6 +261,9 @@ def _dcf_defaults(periods: list[dict], quote: dict | None, source: str, moneda: 
     # ni por qué, mientras la pestaña Valoración de la misma ficha enseñaba tres
     # rangos con el mismo filing (revisión 15, H7).
     motivo = _sin_dcf_precargado(fcf, acciones, c["net_debt"], c["fiscal_year"])
+    if motivo is None and otra_accion:
+        motivo = (f"El informe no precarga el DCF: {otra_accion}. El análisis completo deja escribir las acciones "
+                  "en la escala del precio.")
     if motivo:
         return {"disponible": False, "motivo": motivo}
     # Sin deuda neta, cada escenario sale «no disponible» con el motivo: nunca

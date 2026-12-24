@@ -129,6 +129,9 @@ export interface Financials extends Sourced {
     eps_cagr: number | null
     fcf_cagr: number | null
   }
+  /** La acción se desdobló después de presentar las cuentas: el BPA de la tabla va en
+   *  la escala del precio de hoy, no como en el filing (o no se pudo comprobar). */
+  nota_escala?: string
 }
 
 export interface AltmanZ {
@@ -2363,6 +2366,10 @@ export interface MetricaDerivada {
   metodo: string
   entradas: Record<string, Linaje | null>
   estado: string
+  /** Por qué no hay valor, si no es que falte una entrada. */
+  motivo?: string
+  /** Lo que no se pudo comprobar de un valor que sí se da. */
+  nota?: string
 }
 
 export interface FactorConfianza {
@@ -2496,6 +2503,9 @@ export interface AnalisisEmpresa {
     } | null
     fuente?: string
     motivo?: string
+    /** El BPA no va como en el filing (la acción se desdobló después) o no se pudo comprobar. */
+    nota_escala?: string
+    desdoblamientos_sin_comprobar?: boolean
   }
   valoracion: {
     estado: string
@@ -2552,7 +2562,7 @@ export interface AnalisisEmpresa {
 export interface CambioMetrica {
   clave: string
   etiqueta: string
-  tipo: 'material' | 'dato_nuevo' | 'dato_perdido' | 'categorico'
+  tipo: 'material' | 'dato_nuevo' | 'dato_perdido' | 'categorico' | 'no_comparable'
   antes: number | string | null
   ahora: number | string | null
   unidad?: string

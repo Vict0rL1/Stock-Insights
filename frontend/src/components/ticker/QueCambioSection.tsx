@@ -65,7 +65,13 @@ function Cambio({ c, umbrales }: { c: CambioMetrica; umbrales: { antes: number[]
         )}
         {c.tipo === 'dato_nuevo' && <span className="ml-1 rounded bg-sky-100 px-1 text-[10px] text-sky-800">dato nuevo</span>}
         {c.tipo === 'dato_perdido' && <span className="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800">dato perdido</span>}
+        {c.tipo === 'no_comparable' && (
+          <span className="ml-1 rounded bg-amber-100 px-1 text-[10px] text-amber-800">{etiqueta(c.tipo)}</span>
+        )}
       </span>
+      {/* La de un dato nuevo o perdido repite el rótulo; la de una cifra que no se
+          pudo contrastar dice lo que la fila no puede: un 25×1 parece una caída. */}
+      {c.nota && (c.tipo === 'no_comparable' || c.tipo === 'material') && <span className="w-full text-amber-800">{c.nota}</span>}
     </li>
   )
 }

@@ -106,6 +106,7 @@ function EstadosFinancieros({ data, symbol }: { data: Financials; symbol: string
           <b className="tabular-nums">{fmtPct(data.growth.fcf_cagr)}</b>
         </span>
       </div>
+      {data.nota_escala && <p className="mb-3 text-xs leading-relaxed text-slate-500">{data.nota_escala}</p>}
       {/* Sin `min-w-[640px]`: con tres columnas, a 390 px el rótulo se quedaba
           con todo el ancho y las cifras fuera de la vista, sin pista de que se
           pudiera desplazar (ítem 2.12). Ahora la tabla cabe si puede; si no, se

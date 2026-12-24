@@ -21,8 +21,9 @@ from __future__ import annotations
 import hashlib
 import json
 
-from app import datos
+from app import datos, desdoblamientos
 from app.analysis.decision import _VALIDO, REGLAS_DE_PRECIO
+from app.analysis.fundamentals import SALTO_DE_ACCIONES
 from app.analysis.thesis_watch import escribir_cifras
 from app.etiquetas import etiqueta
 from app.formato import fmt_frente, fmt_num, fmt_precio, plural
@@ -154,10 +155,49 @@ def _cambio_numerico(clave: str, antes, ahora, conf: dict) -> dict | None:
     }
 
 
+def _sin_saber_desdoblamientos(analisis: dict) -> bool:
+    return bool((analisis.get("fundamentales") or {}).get("desdoblamientos_sin_comprobar"))
+
+
+def _bpa_en_la_misma_escala(a: dict, b: dict, anterior: dict, actual: dict) -> str | None:
+    """Lleva los dos BPA (`a` y `b`, de `extraer`) a la misma escala, o dice por qué no se puede.
+
+    Un BPA congelado va en la escala del día en que se presentó o, si aquel análisis ya lo
+    ajustó, en la del último desdoblamiento que conocía: las dos cosas están en la propia
+    instantánea, también en las de antes de que se ajustara nada. Se miraba solo la fecha
+    del análisis, y uno hecho con Yahoo caído (BPA de 161, sin ajustar) daba al siguiente
+    (6,44) una caída del 96 % en una empresa que no había cambiado."""
+    def presentado(analisis: dict) -> str:
+        bpa = ((analisis.get("fundamentales") or {}).get("metricas") or {}).get("eps_diluted") or {}
+        return str(bpa.get("publicado") or "")[:10]
+
+    def escala(analisis: dict) -> str:
+        ya_aplicados = [dia.isoformat() for dia, _ in desdoblamientos.lista(analisis.get("desdoblamientos"))]
+        return max([presentado(analisis), *ya_aplicados])
+
+    conocidos = actual.get("desdoblamientos")
+    if _sin_saber_desdoblamientos(actual):
+        # Los que conocía el anterior llegan hasta sus cuentas; hasta unas nuevas, no.
+        if presentado(anterior) != presentado(actual):
+            return ("No se puede comparar: no se pudo consultar si la acción se ha desdoblado, así que no se sabe si los "
+                    "dos van en la misma escala.")
+        conocidos = anterior.get("desdoblamientos")
+    for lado, analisis in ((a, anterior), (b, actual)):
+        lado["eps_diluted"] = desdoblamientos.por_accion(
+            lado["eps_diluted"], desdoblamientos.factor_desde(conocidos, escala(analisis)))
+    return None
+
+
 def comparar(anterior: dict, actual: dict, umbrales: dict | None = None) -> dict:
     """El diff material entre dos análisis, por categorías, con su explicación."""
     umbrales = umbrales or MATERIALIDAD
+    anterior, actual = anterior or {}, actual or {}
     a, b = extraer(anterior), extraer(actual)
+    # Un desdoblamiento entre los dos no cambió nada: el precio y el BPA de entonces, en
+    # la escala de ahora. Sin esto, un 25×1 salía «el BPA cayó un 96 %».
+    a["precio"] = desdoblamientos.por_accion(
+        a["precio"], desdoblamientos.factor_desde(actual.get("desdoblamientos"), anterior.get("analizado_en")))
+    otra_escala = _bpa_en_la_misma_escala(a, b, anterior, actual)
     categorias: dict[str, list[dict]] = {c: [] for c in CATEGORIAS}
     irrelevantes = 0
 
@@ -165,6 +205,14 @@ def comparar(anterior: dict, actual: dict, umbrales: dict | None = None) -> dict
         c = _cambio_numerico(clave, a.get(clave), b.get(clave), conf)
         if c is None:
             continue
+        if clave == "eps_diluted" and otra_escala and a[clave] is not None and b[clave] is not None:
+            c = {"clave": clave, "etiqueta": conf["etiqueta"], "unidad": conf["unidad"],
+                 "antes": a[clave], "ahora": b[clave], "tipo": "no_comparable", "nota": otra_escala}
+        if (clave == "precio" and c["tipo"] == "material" and _sin_saber_desdoblamientos(actual)
+                and not 1 / SALTO_DE_ACCIONES < b[clave] / a[clave] < SALTO_DE_ACCIONES):
+            # Se enseña igual (puede ser una caída de verdad), pero no se afirma.
+            c["nota"] = ("No se pudo consultar si la acción se ha desdoblado: un movimiento así puede ser un "
+                         "desdoblamiento y no un cambio de precio.")
         if c["tipo"] == "irrelevante":
             irrelevantes += 1
             continue
@@ -182,11 +230,11 @@ def comparar(anterior: dict, actual: dict, umbrales: dict | None = None) -> dict
             {"clave": clave, "etiqueta": conf["etiqueta"], "antes": antes, "ahora": ahora, "tipo": tipo}
         )
 
-    tesis = comparar_tesis((anterior or {}).get("tesis") or {}, (actual or {}).get("tesis") or {},
-                           _impacto_nuevo(anterior, actual))
-    decision = comparar_decisiones((anterior or {}).get("decision") or {}, (actual or {}).get("decision") or {},
-                                   (anterior or {}).get("posicion"), (actual or {}).get("posicion"))
-    total = sum(len(v) for v in categorias.values())
+    tesis = comparar_tesis(anterior.get("tesis") or {}, actual.get("tesis") or {}, _impacto_nuevo(anterior, actual))
+    decision = comparar_decisiones(anterior.get("decision") or {}, actual.get("decision") or {},
+                                   anterior.get("posicion"), actual.get("posicion"))
+    # Lo que no se puede comparar se enseña, pero no se cuenta como cambio.
+    total = sum(c["tipo"] != "no_comparable" for v in categorias.values() for c in v)
     return {
         "categorias": {k: v for k, v in categorias.items() if v},
         "tesis": tesis,

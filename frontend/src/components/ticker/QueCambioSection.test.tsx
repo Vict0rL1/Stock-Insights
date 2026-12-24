@@ -226,6 +226,37 @@ describe('los puntos de la tesis cruzados, revisión 13', () => {
   })
 })
 
+describe('una cifra que no se pudo comparar', () => {
+  // Con Yahoo caído no se sabe si la acción se desdobló: «161 → 7,10» a secas es una
+  // caída del 96 % que puede no existir (revisión del 24 dic).
+  it('se enseña con su rótulo y su motivo, y sin porcentaje', async () => {
+    const rutas = structuredClone((empresaCompleta as unknown as { rutas: Rutas }).rutas)
+    const analisis = rutas['/api/empresa/ACME/analisis'].json as { cambios: { categorias: Record<string, unknown[]> } }
+    analisis.cambios.categorias = {
+      fundamentales: [
+        { clave: 'eps_diluted', etiqueta: 'BPA diluido', tipo: 'no_comparable', antes: 161, ahora: 7.1, unidad: 'USD/acción',
+          nota: 'No se puede comparar: no se pudo consultar si la acción se ha desdoblado.' },
+      ],
+      mercado: [
+        { clave: 'fcf', etiqueta: 'Flujo de caja libre', tipo: 'dato_nuevo', antes: null, ahora: 10, unidad: 'USD',
+          nota: 'Antes desconocido; ahora disponible.' },
+      ],
+    }
+    vi.stubGlobal('fetch', vi.fn(async (e: RequestInfo | URL) => {
+      const url = typeof e === 'string' ? e : e instanceof URL ? e.pathname + e.search : e.url
+      const r = rutas[url]
+      return new Response(JSON.stringify(r ? r.json : {}), { status: r ? r.status : 404 })
+    }))
+    render(<MemoryRouter><QueCambioSection symbol="ACME" /></MemoryRouter>)
+    const fila = (await screen.findByText('no comparable')).closest('li')!
+    expect(fila).toHaveTextContent('161')
+    expect(fila).toHaveTextContent('No se puede comparar: no se pudo consultar si la acción se ha desdoblado.')
+    expect(fila.textContent).not.toContain('%')
+    // La de un dato nuevo repetiría su rótulo.
+    expect(screen.queryByText('Antes desconocido; ahora disponible.')).not.toBeInTheDocument()
+  })
+})
+
 describe('el coste de oportunidad de la ficha (decisión de Victor, 30 nov)', () => {
   const rutas = (empresaCompleta as unknown as { rutas: Rutas }).rutas
   const deLaFicha = (rutas['/api/empresa/ACME/analisis'].json as AnalisisEmpresaResponse).analisis.coste_oportunidad

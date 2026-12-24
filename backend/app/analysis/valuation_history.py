@@ -225,6 +225,20 @@ def valuation_vs_history(
     }
 
 
+def sin_base_de_acciones(valoracion: dict, motivo: str) -> dict:
+    """La misma respuesta sin ningún múltiplo, cuando el precio y las cuentas no van en
+    la misma acción o no se sabe (`valuation.base_de_acciones`, desdoblamientos sin
+    consultar): con el BPA de antes de un 25×1, Booking salía a 0,9 veces beneficios."""
+    return {
+        **valoracion,
+        "multiples": {k: {"available": False, "n": 0, "reason": "Sin calcular: el motivo, arriba."}
+                      for k in valoracion["multiples"]},
+        "cheapness_score": None,
+        "reading": f"No se puede comparar con su propia historia: {motivo}.",
+        "caveats": [],
+    }
+
+
 def _reading(cheapness: float | None) -> str:
     if cheapness is None:
         return "Sin histórico suficiente para situar la valoración actual."

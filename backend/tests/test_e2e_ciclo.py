@@ -132,7 +132,7 @@ class YahooFalso(_Base):
     """Como yfinance: cotización CON moneda e histórico largo."""
 
     name = "yfinance"
-    capabilities = frozenset({"quote", "price_history_long", "profile", "fundamentals"})
+    capabilities = frozenset({"quote", "price_history_long", "profile", "fundamentals", "splits"})
 
     def get_quote(self, symbol):
         return {"symbol": symbol, "price": self._precio(symbol),
@@ -148,6 +148,10 @@ class YahooFalso(_Base):
         self.m.comprobar(self.name)
         return {"symbol": symbol, "period": "ttm", "as_of": iso_utc(),
                 "metrics": {"pe_ttm": 22.0, "roe": 0.25}}
+
+    def get_splits(self, symbol):
+        self.m.comprobar(self.name)
+        return {"symbol": symbol, "splits": []}
 
     def get_price_history_long(self, symbol):
         self.m.comprobar(self.name)

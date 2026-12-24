@@ -135,6 +135,36 @@ def ajustar_cuentas(financials: dict | None, splits) -> dict | None:
     return salida
 
 
+# Sin la lista, pero con la capitalización del perfil a favor (`valuation.base_de_acciones`).
+CUADRA_SIN_CONSULTAR = ("No se pudo consultar si la acción se ha desdoblado, pero el precio por las acciones de las cuentas "
+                        "cuadra con la capitalización: el BPA del último ejercicio va en la escala del precio.")
+SIN_COMPROBAR = ("no se pudo consultar si la acción se ha desdoblado, así que el BPA y las acciones de las cuentas "
+                 "podrían ir en otra escala que el precio")
+
+
+def para_comparar(cuentas: dict) -> list[dict]:
+    """Los ejercicios de `ajustar_cuentas`, para compararlos entre sí o con el precio.
+
+    Sin saber los desdoblamientos, sin BPA ni acciones: no se sabe en qué escala van, y
+    un crecimiento del BPA, un PER o una dilución salidos de ahí serían «sin comprobar»
+    con cara de dato. Las cuentas que se ENSEÑAN son las de `ajustar_cuentas`."""
+    periodos = cuentas.get("periods") or []
+    if not cuentas.get("desdoblamientos_sin_comprobar"):
+        return periodos
+    return [{**{k: v for k, v in p.items() if k not in _CAMPOS_DE_CUENTAS}, "sin_escala": SIN_COMPROBAR}
+            for p in periodos]
+
+
+def nota(periodos: list[dict], sin_comprobar: bool | None = False) -> str | None:
+    """La frase que acompaña a una cifra por acción que no es la del filing, o que no se
+    sabe si va en la escala del precio (`desdoblamientos_sin_comprobar`), o None."""
+    if sin_comprobar:
+        return f"Sin comprobar: {SIN_COMPROBAR}."
+    # El más antiguo ajustado los lleva todos: cada uno dice los posteriores a él.
+    dicho = next((p["desdoblamiento"] for p in periodos if p.get("desdoblamiento")), None)
+    return f"El BPA y las acciones de las cuentas van en la escala del precio de hoy: la acción {dicho}." if dicho else None
+
+
 def de_servicio(service, symbol: str) -> list[dict] | None:
     """Los desdoblamientos de un símbolo por el servicio de datos (caché de 24 h).
 

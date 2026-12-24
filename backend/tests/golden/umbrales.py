@@ -304,6 +304,12 @@ EXENTOS: dict[str, str] = {
     "app.routers.signals.MAX_UNIVERSE": "tope de coste de llamadas, no una decisión",
     "app.routers.signals.DEFAULT_FETCH_BUDGET": "tope de coste de llamadas, no una decisión",
     "app.routers.valuation.MAX_PARES": "cuántos comparables se piden: tope de coste",
+    "app.analysis.fundamentals.SALTO_DE_ACCIONES": (
+        "quita el crecimiento del BPA en Multifactor, que no está en el golden, y es el margen con la capitalización "
+        "cuando no se sabe si hubo desdoblamiento; sus dos lados, en tests/test_escala_de_las_cuentas.py"),
+    "app.analysis.valuation.MARGEN_DE_CAPITALIZACION": (
+        "contrasta las cuentas con la capitalización del perfil, y en el golden no hay perfil; sus dos lados, en "
+        "tests/test_escala_de_las_cuentas.py"),
     "app.analysis.valuation.ANOS": (
         "valor por defecto de un campo de la petición (se fija al definir el modelo y no se puede mover en "
         "caliente); comprobado a mano: con ANOS = 10, dcf_modulo cambia"),
