@@ -482,7 +482,8 @@ export interface DivisasDeCartera {
   mezcla_de_divisas: boolean
   monedas: Record<string, number>
   sin_convertir: { id?: number | null; symbol?: string; moneda?: string | null; motivo: string }[]
-  tipos_usados: Record<string, { por_usd: number; fecha: string | null; serie: string }>
+  /** `fuente`: ya escrita para la pantalla («FRED DEXCAUS», «Yahoo Finance»). */
+  tipos_usados: Record<string, { por_usd: number; fecha: string | null; serie: string; fuente: string }>
   /** Ganancia (+) o pérdida (−) en la base causada solo por el tipo de cambio desde la compra. */
   efecto_divisa_base?: number | null
   /** Posiciones cuyo coste se convirtió al tipo de hoy por no haber serie hasta su compra. */

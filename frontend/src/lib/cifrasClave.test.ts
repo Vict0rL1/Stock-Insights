@@ -47,6 +47,14 @@ describe('cifras clave', () => {
     )
   })
 
+  it('un motivo que ya acaba en punto no deja dos («…en el archivo .env..», 24 dic)', () => {
+    const a = structuredClone(analisis(vacia))
+    a.fundamentales = { ...a.fundamentales, motivo: 'SEC EDGAR, sin clave en el archivo .env.', metricas: {}, trimestre: null } as typeof a.fundamentales
+    const cifras = cifrasClave(a)
+    expect(cifras[0].frase).toBe('Sin ventas que comparar: SEC EDGAR, sin clave en el archivo .env.')
+    for (const c of cifras) expect(c.frase).not.toMatch(/\.\.$/)
+  })
+
   it('una empresa sin precio ni trimestres: cada cifra dice «—» y por qué, ninguna es un cero', () => {
     const cifras = cifrasClave(analisis(vacia))
     expect(cifras.map((c) => c.valor)).toEqual(['—', '—', '—', '—'])

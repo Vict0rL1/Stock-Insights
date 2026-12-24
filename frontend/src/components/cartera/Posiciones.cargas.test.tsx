@@ -516,7 +516,7 @@ describe('la tabla de posiciones (revisión 14)', () => {
     }))
     pintar()
     const tabla = await screen.findByRole('table')
-    const pesos = within(tabla).getAllByRole('row').slice(1).map((f) => f.querySelectorAll('td')[9].textContent)
+    const pesos = within(tabla).getAllByRole('row').slice(1).map((f) => f.querySelector('[title^="Lo que pesa"]')!.textContent)
     // Decía «100,0 %» en las dos filas.
     expect(pesos).toEqual(['75,0 %', '25,0 %'])
   })

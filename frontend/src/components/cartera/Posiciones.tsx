@@ -55,7 +55,7 @@ function DivisasPanel({ d }: { d: DivisasDeCartera }) {
             <li key={m} className="tabular-nums">
               1 {d.base} = {fmtNum(t.por_usd, 4)} {m}
               <span className="ml-2 text-sky-700">
-                ({t.serie}{t.fecha ? ` · ${fmtFecha(t.fecha)}` : ''})
+                ({t.fuente}{t.fecha ? ` · ${fmtFecha(t.fecha)}` : ''})
               </span>
             </li>
           ))}
@@ -321,7 +321,8 @@ function EstadoDelStop({ p, moneda }: { p: PortfolioPosition; moneda: string | n
         </span>
       )}
       {e.estado === 'perforado' && (
-        <span className="ml-1 rounded bg-red-100 px-1 text-[10px] font-medium text-red-800">
+        // En su línea: al lado ensanchaba la columna y dejaba «Anotar venta» fuera.
+        <span className="block w-fit rounded bg-red-100 px-1 text-[10px] font-medium text-red-800">
           {etiqueta('perforado')}
         </span>
       )}
@@ -650,11 +651,10 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
                             <tr className="border-b border-slate-200 text-left text-xs text-slate-400">
                               {/* «1 año» y no una cabecera vacía: `key={h}` haría colisión
                                   con la columna en blanco del final, y además dice qué
-                                  periodo dibuja la línea. Sin partir: «Límite de pérdida
-                                  (stop)» en tres líneas es texto palabra a palabra. */}
-                              {['Ticker', '1 año', 'Sector', 'Acciones', 'Precio de compra', 'Precio', 'Límite de pérdida (stop)',
-                                'Valor', 'No realizado', 'Peso', ''].map((h) => (
-                                <th key={h} className="whitespace-nowrap px-2 py-1 font-normal">
+                                  periodo dibuja la línea. */}
+                              {['Ticker', '1 año', 'Acciones', 'Precio de compra', 'Precio', 'Límite de pérdida (stop)',
+                                'Valor y peso', 'No realizado', ''].map((h) => (
+                                <th key={h} className={`px-2 py-1 align-bottom font-normal ${h.startsWith('Límite') ? '' : 'whitespace-nowrap'}`}>
                                   {h}
                                 </th>
                               ))}
@@ -696,6 +696,9 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
                                         </span>
                                       )}
                                     </Link>
+                                    {/* Debajo del símbolo y no en su columna: con ella, «Anotar
+                                        venta» quedaba cortado hasta con 1.440 px. */}
+                                    <span className="mt-0.5 block text-[11px] text-slate-500">{nombreDeSector(p.sector)}</span>
                                     {p.desdoblamiento && (
                                       <span
                                         className="mt-0.5 inline-block rounded bg-slate-100 px-1 text-[10px] text-slate-600"
@@ -706,9 +709,8 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
                                     )}
                                   </td>
                                   <td className="px-2 py-1.5">
-                                    <Sparkline valores={p.spark} width={64} height={20} />
+                                    <Sparkline valores={p.spark} width={52} height={20} />
                                   </td>
-                                  <td className="px-2 py-1.5 text-xs text-slate-500">{nombreDeSector(p.sector)}</td>
                                   <td className="px-2 py-1.5 tabular-nums">{/* Con sus decimales: 0,05 bitcoins se leían «0» y 1,5 acciones, «2». */}
                                     {fmtNum(p.quantity, 8, { ceros: false })}
                                   </td>
@@ -722,14 +724,14 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
                                   </td>
                                   <td className="px-2 py-1.5 tabular-nums">
                                     {fmtDinero(p.market_value, monedaDe(p.currency))}
+                                    <span className="block text-xs text-slate-500" title="Lo que pesa este lote en tu cartera">
+                                      {fmtPct(peso)}
+                                    </span>
                                   </td>
                                   <td className="px-2 py-1.5">
                                     <Pnl value={p.unrealized_pnl} pct={p.unrealized_pct} moneda={monedaDe(p.currency)} />
                                   </td>
-                                  <td className="px-2 py-1.5 tabular-nums text-slate-600">
-                                    {fmtPct(peso)}
-                                  </td>
-                                  <td className="whitespace-nowrap px-2 py-1.5 text-right">
+                                  <td className="py-1.5 pl-1 pr-2 text-right">
                                     {p.stop_fijado_al_abrir === false && (
                                       <button
                                         // Sin proponer un stop que no se midió: con un Enter se
@@ -759,9 +761,11 @@ export function Posiciones({ cartera }: { cartera: CargaConReintento<Portfolio> 
                                     </button>
                                     <button
                                       onClick={() => borrar(p, monedaDe(p.currency))}
+                                      aria-label="Borrar (anotada por error)"
+                                      title="Borrar, si la anotaste por error. Si has vendido, usa «Anotar venta»."
                                       className="mt-1 block w-full text-right text-[10px] text-slate-400 hover:text-red-600"
                                     >
-                                      Borrar (anotada por error)
+                                      Borrar
                                     </button>
                                   </td>
                                 </tr>

@@ -381,6 +381,6 @@ describe('la fila de un lote', () => {
   it.each([[0.35, '0,35'], [10.5, '10,5'], [0.00001234, '0,00001234'], [100, '100']])('%s acciones se leen «%s»', async (quantity, leido) => {
     pintar({}, (c) => Object.assign(c.positions[0], { quantity }))
     await screen.findByText('Invertido')
-    expect(within(filaDe('KO')).getAllByRole('cell')[3].textContent).toBe(leido)
+    expect(within(filaDe('KO')).getAllByRole('cell')[2].textContent).toBe(leido)
   })
 })

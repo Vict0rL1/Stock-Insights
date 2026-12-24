@@ -630,7 +630,7 @@ def tipos_de_cambio(service: MarketDataService, monedas: set[str], ahora: dateti
         try:
             payload = service.get("macro", series_id=fx.SERIES[moneda]["serie"], start=desde)
             salida[moneda] = fx.tipo_desde_observaciones(moneda, payload.get("points") or [], ahora,
-                                                         payload.get("as_of"))
+                                                         payload.get("as_of"), payload.get("source"))
         except (DataNotFoundError, AllProvidersFailedError, fx.SinTipo) as exc:
             # Sin tipo no se convierte y la posición queda fuera del total, con
             # su motivo. Inventar una paridad sería el error que esto evita.
@@ -1695,7 +1695,7 @@ def _fx_completo(service: MarketDataService, monedas: set[str], *, ahora: dateti
             payload = service.get("macro", series_id=fx.SERIES[moneda]["serie"], start=desde)
             puntos = fx.conocidos_en(payload.get("points") or [], ahora, payload.get("as_of"))
             series[moneda] = fx.serie_por_usd(moneda, puntos)
-            tipos[moneda] = fx.tipo_desde_observaciones(moneda, puntos, ahora, payload.get("as_of"))
+            tipos[moneda] = fx.tipo_desde_observaciones(moneda, puntos, ahora, payload.get("as_of"), payload.get("source"))
         except (DataNotFoundError, AllProvidersFailedError, fx.SinTipo) as exc:
             fallos[moneda] = str(exc)[:200]
             tipos[moneda] = {"por_usd": None, "error": str(exc)[:200]}

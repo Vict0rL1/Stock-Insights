@@ -22,6 +22,10 @@ export interface CifraClave {
   fuente: string
 }
 
+/** Un motivo que ya acaba en punto («…en el archivo .env.») dentro de una frase que pone
+ *  el suyo: salía «.env..» (visto con datos reales, 24 dic). */
+const sinPunto = (motivo: string | null | undefined) => motivo?.replace(/\.+$/, '') || null
+
 /** «el trimestre cerrado el 30 jun 2026», o su nombre si no trae fecha de cierre. */
 function trimestreDe(t: NonNullable<AnalisisEmpresa['fundamentales']['trimestre']>): string {
   return t.periodo_fin ? `el trimestre cerrado el ${fmtFecha(t.periodo_fin)}` : `el trimestre ${t.periodo ?? 'más reciente'}`
@@ -67,7 +71,7 @@ function ventas(a: AnalisisEmpresa): CifraClave {
     clave: 'ventas',
     titulo: 'Ventas',
     valor: '—',
-    frase: `Sin ventas que comparar: ${f.motivo ?? 'faltan los ingresos de dos periodos comparables'}.`,
+    frase: `Sin ventas que comparar: ${sinPunto(f.motivo) ?? 'faltan los ingresos de dos periodos comparables'}.`,
     fuente: 'EDGAR',
   }
 }
@@ -80,7 +84,7 @@ function margen(a: AnalisisEmpresa): CifraClave {
   const v = delTrimestre ?? delEjercicio
   const base = { clave: 'margen' as const, titulo: 'Margen operativo', termino: 'margen_operativo' as const }
   if (v === null)
-    return { ...base, valor: '—', frase: `Sin margen operativo: ${f.motivo ?? 'faltan el resultado operativo o los ingresos'}.`, fuente: 'EDGAR' }
+    return { ...base, valor: '—', frase: `Sin margen operativo: ${sinPunto(f.motivo) ?? 'faltan el resultado operativo o los ingresos'}.`, fuente: 'EDGAR' }
   const valor = fmtPct(v, 1)
   const cuando = delTrimestre !== null && t ? `En ${trimestreDe(t)}` : `En el ejercicio ${f.ejercicio ?? '—'}`
   const cuenta =
@@ -123,7 +127,7 @@ function per(a: AnalisisEmpresa): CifraClave {
         : precio.valor === null
           ? 'falta el precio'
           : 'falta el BPA del último ejercicio')
-  return { ...base, valor: '—', frase: `Sin PER: ${motivo}.`, fuente }
+  return { ...base, valor: '—', frase: `Sin PER: ${sinPunto(motivo) ?? 'no se sabe por qué'}.`, fuente }
 }
 
 /** Una frase del backend dentro de otra: sin el punto final doble de un motivo
