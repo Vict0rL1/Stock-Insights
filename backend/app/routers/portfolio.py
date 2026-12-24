@@ -1806,7 +1806,9 @@ def list_alerts(
             price, fallo, detalle = vigilancia.obtener_precio(buscar, instrument.symbol, reintentos=0)
         else:
             price, fallo, detalle = None, None, None
-        r = vigilancia.evaluar_y_registrar(alert, instrument.symbol, price, fallo, detalle, ahora)
+        # Ni cuenta como revisión seguida: abrir la app no es una pasada.
+        r = vigilancia.evaluar_y_registrar(
+            alert, instrument.symbol, price, fallo, detalle, ahora, sumar_errores=False)
         veredicto = r["veredicto"]
         out.append(
             {
@@ -1854,7 +1856,9 @@ def create_alert(
     instrument = get_or_create_instrument(session, body.symbol, service)
     condicion = {"op": body.op, "price": body.price}
     # Dos alertas idénticas mandarían dos avisos idénticos. Crear la misma otra
-    # vez devuelve la que ya existe, diciéndolo.
+    # vez devuelve la que ya existe, diciéndolo. Si esa ya saltó, se rearma: pedirla
+    # otra vez es pedir que avise otra vez, y devolver la gastada la dejaba en la
+    # lista sin avisar nunca.
     for existente in session.execute(
         select(Alert).where(
             Alert.instrument_id == instrument.id,
@@ -1863,7 +1867,11 @@ def create_alert(
         )
     ).scalars():
         if existente.condition == condicion:
-            return {"id": existente.id, "symbol": instrument.symbol, "duplicada": True}
+            rearmada = existente.triggered_at is not None
+            if rearmada:
+                vigilancia.rearmar(existente, datetime.now(timezone.utc))
+                session.commit()
+            return {"id": existente.id, "symbol": instrument.symbol, "duplicada": True, "rearmada": rearmada}
     alert = Alert(
         instrument_id=instrument.id,
         kind="price",
@@ -1871,7 +1879,7 @@ def create_alert(
     )
     session.add(alert)
     session.commit()
-    return {"id": alert.id, "symbol": instrument.symbol, "duplicada": False}
+    return {"id": alert.id, "symbol": instrument.symbol, "duplicada": False, "rearmada": False}
 
 
 @router.delete("/alerts/{alert_id}")

@@ -3,7 +3,8 @@
 - Modelo configurable vía CLAUDE_MODEL (por defecto claude-sonnet-5-5, en
   `app/config.py`; aquí no se escribe ninguno). Un id que el API no conoce da
   «Modelo de Claude no válido: <id>», no un «Error del API: 404».
-- max_tokens acotado: las interpretaciones son deliberadamente cortas.
+- max_tokens acotado (`MAX_SALIDA`), y una respuesta que llega a él es un error
+  que dice lo gastado, nunca media respuesta servida como entera.
 - Fallback del lado del servidor activado por defecto: si los clasificadores
   de seguridad del modelo declinan una petición benigna (p. ej. noticias de
   ciberseguridad de una empresa cotizada), el API la re-sirve con el modelo
@@ -15,8 +16,18 @@ from __future__ import annotations
 from app.registro import log
 
 import anthropic
+import pydantic
 
-from app.llm.base import LLMProvider, LLMUnavailableError, ModeloDeclino
+from app.formato import fmt_num
+from app.llm.base import LLMProvider, LLMUnavailableError, ModeloDeclino, RespuestaInservible
+
+# El tope de salida de una interpretación. Las respuestas son cortas a propósito
+# (150-600 palabras, lo pide cada prompt), pero lo que el modelo piensa antes de
+# escribir también gasta de aquí, y Sonnet 5.5 piensa aunque no se le pida: con los
+# 2.048 de antes quedaba menos sitio del que parece y la respuesta se cortaba a media
+# frase. Solo se paga lo que se usa; el tope acota lo peor que puede costar.
+MAX_SALIDA = 8000
+MAX_SALIDA_EXTRACCION = 16000
 
 
 def _uso(response, **extra) -> dict:
@@ -57,6 +68,46 @@ def _uso(response, **extra) -> dict:
     return uso
 
 
+def _exigir_completa(response, *, declino: str, corte: str) -> None:
+    """Que la respuesta llegó a su final. Comprobar SIEMPRE antes de leer `content`.
+
+    Solo `end_turn` lo es. Los clasificadores pueden declinar (HTTP 200 y
+    `refusal`; con `fallbacks`, es que declinó la cadena entera), y `max_tokens` o
+    cualquier otra parada dejan el texto a medias, que no se distingue del entero
+    al leerlo. Lo gastado viaja en el error."""
+    parada, uso, modelo = response.stop_reason, _uso(response), getattr(response, "model", None)
+    if parada == "refusal":
+        raise ModeloDeclino(declino, uso, modelo)
+    if parada == "max_tokens":
+        raise RespuestaInservible(corte, uso, modelo)
+    if parada is None:
+        # El flujo se acabó sin mensaje final: lo escrito hasta ahí se cobra, pero el
+        # recuento que hay es el del principio (1 token de salida), no el gasto.
+        uso = {**uso, "salida": None}
+    if parada != "end_turn":
+        log("llm").warning("respuesta sin terminar: stop_reason=%s", parada)
+        raise RespuestaInservible("El modelo paró antes de terminar la respuesta", uso, modelo)
+
+
+def _textos_del_json(content) -> list[str]:
+    """Dónde puede estar el JSON de una extracción, en orden de preferencia.
+
+    El último bloque de texto. Si un modelo declinó a mitad y siguió el de respaldo,
+    el flujo trae las dos partes con un bloque `fallback` en medio: vale lo que va
+    detrás del último; y si eso solo no es un JSON entero, lo de los dos seguido,
+    porque la referencia del API dice que el de respaldo recibe el texto anterior
+    como contexto y no se ha podido ver cuál de las dos cosas hace con un esquema.
+    Elegir mal no cuela nada: lo que no valida contra el esquema no se sirve."""
+    textos, tras_el_respaldo = [], []
+    for b in content:
+        if b.type == "fallback":
+            tras_el_respaldo = []
+        elif b.type == "text":
+            textos.append(b.text)
+            tras_el_respaldo.append(b.text)
+    return list(dict.fromkeys([*tras_el_respaldo[-1:], "".join(textos)]))
+
+
 class AnthropicProvider(LLMProvider):
     name = "anthropic"
 
@@ -73,7 +124,7 @@ class AnthropicProvider(LLMProvider):
         try:
             response = self.client.beta.messages.create(
                 model=self.model,
-                max_tokens=2048,  # interpretación corta a propósito: acota el coste
+                max_tokens=MAX_SALIDA,
                 betas=["server-side-fallback-2026-07-01"],
                 fallbacks="default",
                 system=system,
@@ -92,16 +143,15 @@ class AnthropicProvider(LLMProvider):
         except anthropic.APIConnectionError as exc:
             raise LLMUnavailableError("Sin conexión con el API de Claude") from exc
 
-        # Los clasificadores pueden declinar (HTTP 200 + stop_reason refusal);
-        # comprobar SIEMPRE antes de leer content. Con `fallbacks`, un refusal
-        # final es que declinó la cadena entera, y lo que gastó viaja en el error.
-        if response.stop_reason == "refusal":
-            raise ModeloDeclino(
-                "El modelo declinó interpretar este contenido", _uso(response), getattr(response, "model", None)
-            )
+        _exigir_completa(
+            response,
+            declino="El modelo declinó interpretar este contenido",
+            corte=(f"La respuesta se cortó por longitud: no cupo en {fmt_num(MAX_SALIDA, 0)} tokens, contando lo que "
+                   "el modelo piensa antes de escribir"),
+        )
         text = next((b.text for b in response.content if b.type == "text"), "")
         if not text:
-            raise LLMUnavailableError("Respuesta vacía del modelo")
+            raise RespuestaInservible("Respuesta vacía del modelo", _uso(response), response.model)
         # Lo que gastó, con la misma forma que `extract`: «Pregúntale a la IA»
         # enseña el coste de cada respuesta, no solo el estimado antes de enviar.
         return {"content": text, "model": response.model, "usage": _uso(response)}
@@ -109,21 +159,28 @@ class AnthropicProvider(LLMProvider):
     def extract(self, system: str, prompt: str, schema: type) -> dict:
         """Extracción validada contra un esquema Pydantic.
 
-        `messages.parse()` con `output_format` obliga al modelo a producir una
-        estructura que valida contra el esquema — no es «pedir JSON y cruzar los
-        dedos»: la restricción se aplica en la generación, así que no hay JSON
-        mal formado que parchear ni campos que aparezcan un trimestre y falten al
-        siguiente. Para un análisis que existe para compararse consigo mismo en
-        el tiempo, esa garantía es el requisito, no un detalle.
+        El esquema va en `output_config.format`: obliga al modelo a producir una
+        estructura que valida contra él — no es «pedir JSON y cruzar los dedos»:
+        la restricción se aplica en la generación, así que no hay JSON mal formado
+        que parchear ni campos que aparezcan un trimestre y falten al siguiente.
+        Para un análisis que existe para compararse consigo mismo en el tiempo,
+        esa garantía es el requisito, no un detalle.
+
+        La validación la hace esto, no el SDK (que la hace si se le pasa la clase en
+        `output_format`): el SDK valida al cerrarse el bloque de texto, antes de que
+        llegue `stop_reason`, así que un 10-K que agotaba los tokens con el JSON a
+        medias salía como un `ValidationError` de Pydantic y un 500 sin motivo ni
+        gasto, después de pagarlo; los mensajes de más abajo no se alcanzaban nunca.
 
         Se usa streaming porque un 10-Q entero puede tardar minutos: sin él la
         petición choca contra el timeout HTTP del SDK y se pierde el trabajo
         (y el gasto) a mitad.
         """
+        formato = {"type": "json_schema", "schema": anthropic.transform_schema(schema)}
         try:
             with self.client.beta.messages.stream(
                 model=self.model,
-                max_tokens=16000,
+                max_tokens=MAX_SALIDA_EXTRACCION,
                 # Mismo respaldo que `interpret`, y aquí hace más falta: los
                 # factores de riesgo de un 10-K describen incidentes de
                 # ciberseguridad, litigios y sanciones, que es contenido benigno
@@ -137,7 +194,7 @@ class AnthropicProvider(LLMProvider):
                 # localizar la frase exacta que respalda un dato en cuarenta
                 # páginas de MD&A, es justo el trabajo que mejora con ello.
                 thinking={"type": "adaptive"},
-                output_format=schema,
+                output_config={"format": formato},
             ) as stream:
                 response = stream.get_final_message()
         except anthropic.AuthenticationError as exc:
@@ -153,21 +210,24 @@ class AnthropicProvider(LLMProvider):
         except anthropic.APIConnectionError as exc:
             raise LLMUnavailableError("Sin conexión con el API de Claude") from exc
 
-        if response.stop_reason == "refusal":
-            raise ModeloDeclino(
-                "El modelo declinó analizar este documento", _uso(response), getattr(response, "model", None)
-            )
-        if response.stop_reason == "max_tokens":
-            # Con salida estructurada, quedarse sin tokens deja el objeto a
-            # medias. Decirlo es mejor que servir un trimestre al que le faltan
-            # riesgos sin que nadie sepa que le faltan.
-            raise LLMUnavailableError(
-                "La extracción se cortó por longitud: el documento produjo más "
-                "campos de los que caben en una respuesta"
-            )
-        parsed = getattr(response, "parsed_output", None)
+        # Con salida estructurada, quedarse sin tokens deja el objeto a medias.
+        # Decirlo es mejor que servir un trimestre al que le faltan riesgos sin que
+        # nadie sepa que le faltan.
+        _exigir_completa(
+            response,
+            declino="El modelo declinó analizar este documento",
+            corte=("La extracción se cortó por longitud: el documento produjo más campos de los que caben en una "
+                   "respuesta"),
+        )
+        parsed = None
+        for texto in _textos_del_json(response.content):
+            try:
+                parsed = schema.model_validate_json(texto)
+                break
+            except pydantic.ValidationError as exc:
+                log("llm").warning("extracción: el JSON no valida (%d fallos)", exc.error_count())
         if parsed is None:
-            raise LLMUnavailableError("El modelo no devolvió una estructura válida")
+            raise RespuestaInservible("El modelo no devolvió una estructura válida", _uso(response), response.model)
 
         return {
             "data": parsed.model_dump(),

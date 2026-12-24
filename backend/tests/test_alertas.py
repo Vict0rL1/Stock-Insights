@@ -136,6 +136,15 @@ def test_resumen_separa_las_tres_cosas():
     assert salida["desactivadas"] == 1
 
 
+def test_una_gastada_que_no_se_cumple_no_cuenta_como_en_guardia():
+    """«KO baja de 110» saltó en octubre y KO vuelve a estar a 120: contaba entre las
+    tranquilas, como si fuera a avisar."""
+    gastada = _alerta(symbol="KO", saltada=datetime(2026, 1, 5, tzinfo=timezone.utc))
+    salida = al.resumir([{**_resultado(gastada, 160.0), "ya_saltada": True}, _resultado(_alerta(), 160.0)])
+    assert salida["ya_saltadas"] == 1 and salida["tranquilas"] == 1 and salida["revisadas"] == 2
+    assert "1 ya habían saltado antes y no se vuelven a avisar." in salida["resumen"]
+
+
 def test_el_resumen_nombra_lo_que_no_se_pudo_comprobar():
     rota = _alerta(symbol="NVDA")
     salida = al.resumir([_resultado(rota, None)])

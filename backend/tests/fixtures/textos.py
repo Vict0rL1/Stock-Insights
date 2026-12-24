@@ -139,6 +139,7 @@ def _correos(cartera: dict) -> dict:
     cartera (`app/avisos.py`): también son texto para una persona, y se leen en
     el teléfono sin la pantalla al lado que explique un código."""
     from app import avisos as av
+    from app.db.models import Alert
 
     repaso = cartera.get("repaso") or {}
     filas = repaso.get("posiciones") or []
@@ -156,15 +157,41 @@ def _correos(cartera: dict) -> dict:
         "precio_estado": "valido", "precios": [cotizacion, cierre], "moneda": "CAD", "stop": 110.0,
         "stop_fijado_al_abrir": False, "stop_por_clase": True, "lotes": 2}]
     atascados = [{**f, "seguidas": 3} for f in filas if f.get("estado") == "sin_comprobar"]
-    alertas_hoy = [{"symbol": "KO", "motivo": "KO: alerta «por debajo de 58,00»", "cuando": ex.AHORA}]
+    # Una de cada: la que saltó hoy, la que no se pudo comprobar, la que nadie mira
+    # desde la mañana, la que nadie miró a media sesión, la que no se ha mirado, la que
+    # se vigiló entera y la gastada de otro día.
+    hoy = av.dia_et(ex.AHORA)
+    abre, cierra = av.sesion(hoy)
+    ayer, manana, tras_el_cierre = abre - timedelta(days=1), abre + timedelta(minutes=15), cierra + timedelta(minutes=12)
+
+    def apuntes(mirada, huecos=(), motivo=None):
+        return {"intento": mirada.isoformat(), "mirada": mirada.isoformat(), "motivo": motivo,
+                "huecos": [[i.isoformat(), f.isoformat()] for i, f in huecos]}
+
+    filas_de_alertas, miradas = [], {}
+    for n, (sym, op, umbral, saltada, apunte) in enumerate((
+            ("KO", "lt", 58.0, manana, None),
+            ("ROTA", "lt", 10.0, None, apuntes(tras_el_cierre, motivo="sin cotización de ROTA")),
+            ("MSFT", "gt", 500.0, None, apuntes(manana)),
+            ("NVDA", "gt", 200.0, None, apuntes(tras_el_cierre, [(manana, tras_el_cierre)])),
+            ("PEP", "lt", 120.0, None, None),
+            ("AAPL", "gt", 900.0, None, apuntes(tras_el_cierre)),
+            ("JPM", "lt", 100.0, ayer, None)), start=1):
+        filas_de_alertas.append((Alert(id=n, condition={"op": op, "price": umbral}, active=True, triggered_at=saltada,
+                                       created_at=ayer - timedelta(days=30)), sym))
+        miradas |= {str(n): apunte} if apunte else {}
     dia = {"pasadas": 26, "completas": 26, "primera": ex.AHORA.isoformat(), "ultima": ex.AHORA.isoformat(),
-           "fallos_total": 1, "fallos": [{"cuando": ex.AHORA.isoformat(), "motivo": "No se pudo repasar el stop."}]}
+           "fallos_total": 1, "fallos": [{"cuando": ex.AHORA.isoformat(), "motivo": "No se pudo repasar el stop."}],
+           "alertas": miradas}
+    alertas = av.alertas_del_dia(filas_de_alertas, hoy, dia)
+    sin_saltos = av.alertas_del_dia(filas_de_alertas[1:], hoy, dia)
+    ninguna = av.alertas_del_dia([], hoy, {})
     return {
         "stops": av.aviso_de_stops_perforados(perforados, ex.AHORA),
         **({"sin_comprobar": av.aviso_de_stops_sin_comprobar(atascados, ex.AHORA)} if atascados else {}),
-        "resumen": list(av.resumen_del_dia(ex.AHORA, repaso, cantidades, alertas_hoy,
-                                           [{"symbol": "ROTA", "motivo": "sin cotización de ROTA"}], dia, 2)),
-        "resumen_vacio": list(av.resumen_del_dia(ex.AHORA, {"posiciones": []}, {}, [], [], {}, 0)),
+        "resumen": list(av.resumen_del_dia(ex.AHORA, repaso, cantidades, alertas, dia)),
+        "resumen_sin_posiciones": list(av.resumen_del_dia(ex.AHORA, {"posiciones": []}, {}, sin_saltos, dia)),
+        "resumen_vacio": list(av.resumen_del_dia(ex.AHORA, {"posiciones": []}, {}, ninguna, {})),
     }
 
 

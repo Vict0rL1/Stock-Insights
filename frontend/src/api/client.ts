@@ -401,7 +401,8 @@ export const api = {
   alerts: () =>
     fetchJson<{ alerts: PriceAlert[]; vigilancia: Vigilancia }>('/api/portfolio/alerts'),
   addAlert: (body: { symbol: string; op: 'lt' | 'gt'; price: number }) =>
-    postJson<{ id: number }>('/api/portfolio/alerts', body),
+    // `duplicada`: ya la tenías. `rearmada`: además había saltado, y vuelve a vigilar.
+    postJson<{ id: number; duplicada: boolean; rearmada: boolean }>('/api/portfolio/alerts', body),
   deleteAlert: (id: number) => deleteJson<{ deleted: number }>(`/api/portfolio/alerts/${id}`),
   theses: () => fetchJson<{ theses: ThesisRecord[] }>('/api/theses'),
   createThesis: (body: {

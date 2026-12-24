@@ -276,7 +276,9 @@ def _posicion(factory, symbol, coste, stop, cantidad=10.0):
 def _alerta(factory, symbol, op, umbral):
     with factory() as s:
         inst = s.query(Instrument).filter_by(symbol=symbol).one_or_none() or ex._instrumento(s, symbol, "Tech")
-        s.add(Alert(instrument_id=inst.id, kind="price", condition={"op": op, "price": umbral}, active=True))
+        # Creada antes del día que simula el reloj, no hoy: el resumen mira desde cuándo vigila.
+        s.add(Alert(instrument_id=inst.id, kind="price", condition={"op": op, "price": umbral}, active=True,
+                    created_at=EN_SESION - timedelta(days=60)))
         s.commit()
 
 
@@ -541,6 +543,263 @@ def test_sin_correo_no_hay_resumen_ni_descarga_fuera_de_sesion(pasada):
     _cotiza(pasada.servicio, "KO", 112.0)
     salida = pasada.correr(NOCHE)
     assert pasada.servicio.llamadas == [] and "resumen_diario" not in salida
+
+
+# --- El resumen no da por mirada una alerta que nadie miró -----------------------------
+
+MANANA = datetime(2026, 12, 1, 14, 45, tzinfo=UTC)  # 9:45 ET
+
+
+def _resumen(smtp) -> tuple[str, str]:
+    (m,) = _resumenes(smtp)
+    return m["Subject"], _cuerpo(m).replace("\u00a0", " ")
+
+
+def test_una_alerta_sin_mirar_desde_la_manana_no_es_un_ninguna(pasada, smtp):
+    """El portátil se cierra tras la pasada de las 9:45 (MSFT a 490, alerta en 500) y
+    despierta a las 19:00 con MSFT a 510. El resumen no mira alertas, y decía
+    «Ninguna» y «Nada: todo se pudo comprobar»."""
+    _posicion(pasada.factory, "AAPL", 90.0, 100.0)
+    _cotiza(pasada.servicio, "AAPL", 120.0)
+    _alerta(pasada.factory, "MSFT", "gt", 500.0)
+    _cotiza(pasada.servicio, "MSFT", 490.0)
+    pasada.correr(MANANA)
+    pasada.servicio.quotes["MSFT"]["price"] = 510.0
+    pasada.correr(NOCHE)
+    asunto, texto = _resumen(smtp)
+    assert asunto == "Resumen del 1 dic 2026: 1 alerta sin comprobar"
+    assert ("- MSFT (alerta): la de «por encima de 500,00» no la mira la vigilancia desde el 1 dic 2026, 09:45 ET, y "
+            "el precio pudo cruzarla después.") in texto
+    assert "No se sabe: la vigilancia no cubrió toda la sesión (abajo)." in texto
+    assert "Ninguna" not in texto and "Nada: todo se pudo comprobar" not in texto
+
+
+def test_sin_posiciones_tampoco(pasada, smtp):
+    """La versión corta del correo: «hoy no ha saltado ninguna (1 activa vigilada)»."""
+    _alerta(pasada.factory, "MSFT", "gt", 500.0)
+    _cotiza(pasada.servicio, "MSFT", 490.0)
+    pasada.correr(MANANA)
+    pasada.correr(NOCHE)
+    asunto, texto = _resumen(smtp)
+    assert "1 alerta sin comprobar" in asunto and "sin posiciones ni alertas" not in asunto
+    assert "No tienes posiciones abiertas." in texto and "no ha saltado ninguna" not in texto
+    assert "no la mira la vigilancia desde el 1 dic 2026, 09:45 ET" in texto and "Nada: todo" not in texto
+
+
+def _abrir_mi_cartera(pasada, cuando) -> dict:
+    """`GET /api/portfolio/alerts` de verdad, a esa hora: también evalúa y apunta."""
+    import time_machine
+
+    with time_machine.travel(cuando, tick=False):
+        try:
+            return _cliente(pasada.factory, pasada.servicio).get("/api/portfolio/alerts").json()["alerts"][0]
+        finally:
+            app.dependency_overrides.clear()
+
+
+def test_abrir_la_app_por_la_noche_no_borra_el_hueco_de_la_tarde(pasada, smtp):
+    """MSFT a 490 a las 9:45, portátil cerrado, y a 495 al despertar a las 19:00 sin red.
+    Un vistazo a Mi cartera a las 19:05 cambiaba el resumen de las 19:15 a «Ninguna» y
+    «Nada: todo se pudo comprobar»: lo decidía la fecha que escribe ese mismo GET."""
+    correos = []
+    for abre in (False, True):
+        with pasada.factory() as s:
+            s.query(AvisoEnviado).delete()
+            s.query(Alert).delete()
+            s.commit()
+        _alerta(pasada.factory, "MSFT", "gt", 500.0)
+        _cotiza(pasada.servicio, "MSFT", 490.0)
+        pasada.correr(MANANA)
+        smtp.fallo, smtp.fallo_en = OSError("Network is unreachable"), "login"
+        pasada.correr(NOCHE)
+        smtp.fallo = None
+        pasada.servicio.quotes["MSFT"]["price"] = 495.0
+        if abre:
+            vista = _abrir_mi_cartera(pasada, NOCHE + timedelta(minutes=5))
+            assert vista["triggered"] is False and vista["last_evaluated_at"].startswith("2026-12-02T00:05")
+        pasada.correr(NOCHE + timedelta(minutes=15))
+        correos.append(_resumen(smtp))
+        smtp.enviados.clear()
+    sin_abrir, abriendo = correos
+    assert sin_abrir == abriendo
+    asunto, texto = abriendo
+    assert "1 alerta sin comprobar" in asunto and "desde el 1 dic 2026, 09:45 ET" in texto
+    assert "Ninguna" not in texto and "Nada: todo" not in texto
+
+
+def test_despertar_justo_tras_el_cierre_no_prueba_lo_de_la_tarde(pasada, smtp):
+    """Pasadas a las 9:45 y a las 16:12, las dos completas: se ve cómo cerró MSFT, no si
+    cruzó 500 a mediodía y volvió atrás. Decía «Nada: todo se pudo comprobar»."""
+    _posicion(pasada.factory, "AAPL", 90.0, 100.0)
+    _cotiza(pasada.servicio, "AAPL", 120.0)
+    _alerta(pasada.factory, "MSFT", "gt", 500.0)
+    _cotiza(pasada.servicio, "MSFT", 490.0)
+    pasada.correr(MANANA)
+    pasada.correr(TRAS_EL_CIERRE)
+    asunto, texto = _resumen(smtp)
+    assert asunto == "Resumen del 1 dic 2026: 1 alerta sin vigilar parte del día"
+    assert ("- MSFT (alerta): la de «por encima de 500,00» no la miró la vigilancia entre las 09:45 y las 16:12 ET: "
+            "si el precio la cruzó y volvió atrás, no se ha visto.") in texto
+    assert "2 pasadas, 2 completas" in texto
+    assert "Ninguna" not in texto and "Nada: todo" not in texto
+
+
+def test_un_hueco_es_no_mirarla_aunque_la_pasada_corra(pasada, smtp):
+    """La vigilancia corre toda la tarde, pero de MSFT no hay cotización entre las 11:00
+    y las 13:00: tampoco se sabe si cruzó, y la de KO, que sí se miró, no se nombra."""
+    for symbol, umbral, precio in (("MSFT", 500.0, 490.0), ("KO", 70.0, 60.0)):
+        _alerta(pasada.factory, symbol, "gt", umbral)
+        _cotiza(pasada.servicio, symbol, precio)
+    msft = pasada.servicio.quotes["MSFT"]
+    for minutos in range(0, 391, 15):  # 9:42, 9:57… 16:12
+        cuando = MANANA - timedelta(minutes=3) + timedelta(minutes=minutos)
+        if 11 <= av.en_et(cuando).hour < 13:
+            pasada.servicio.quotes.pop("MSFT", None)
+        else:
+            pasada.servicio.quotes["MSFT"] = msft
+        pasada.correr(cuando)
+    asunto, texto = _resumen(smtp)
+    assert "1 alerta sin vigilar parte del día" in asunto
+    assert "no la miró la vigilancia entre las 10:57 y las 13:12 ET" in texto
+    assert "en 1 de tus 2 vigiladas" in texto and "- KO" not in texto
+
+
+def test_un_dia_normal_dice_ninguna_y_que_todo_se_comprobo(pasada, smtp):
+    """Una pasada cada quince minutos, y dos perdidas a mediodía (un hueco de 45 minutos,
+    que no llega al umbral de los atascos): ni un falso «sin comprobar»."""
+    _alerta(pasada.factory, "MSFT", "gt", 500.0)
+    _cotiza(pasada.servicio, "MSFT", 490.0)
+    for minutos in range(0, 391, 15):
+        if minutos not in (150, 165):
+            pasada.correr(MANANA - timedelta(minutes=3) + timedelta(minutes=minutos, seconds=minutos // 15))
+    asunto, texto = _resumen(smtp)
+    assert asunto == "Resumen del 1 dic 2026: sin posiciones; tu alerta no ha saltado"
+    assert "Ninguna (tienes 1 vigilada)." in texto and "- Nada: todo se pudo comprobar." in texto
+
+
+MIRADA = {"veredicto": {"evaluable": True}}
+
+
+@pytest.mark.parametrize("creada, pasadas, dice", [
+    # Creada después del cierre: hoy no tenía que mirarse.
+    ("17:00", [], None),
+    # Creada (o rearmada) a mediodía: lo de antes no cuenta, y desde ahí se miró.
+    ("12:00", ["12:10", "12:40", "13:10", "13:40", "14:10", "14:40", "15:10", "15:40", "16:10"], None),
+    # Creada a mediodía y sin nadie mirando hasta las 14:00: el hueco empieza al crearla.
+    ("12:00", ["14:00", "14:30", "15:00", "15:30", "16:00"], "entre las 12:00 y las 14:00 ET"),
+    # Lo apuntado con el mismo número es de antes de rearmarla (o de otra, ya borrada).
+    ("15:58", ["15:15", "15:45"], "no la ha mirado hoy la vigilancia ninguna vez"),
+    # Dos ratos: se dicen los dos.
+    ("08:00", ["09:40", "11:00", "11:30", "12:00", "14:00", "14:45", "15:30", "16:10"],
+     "entre las 09:40 y las 11:00 ni entre las 12:00 y las 14:00 ET"),
+    # Un --siempre antes de abrir no cubre la apertura.
+    ("07:00", ["08:00", "11:00", "11:45", "12:30", "13:15", "14:00", "14:45", "15:30", "16:10"],
+     "entre las 09:30 y las 11:00 ET"),
+    # Hasta las 15:50 no es hasta el cierre.
+    ("15:00", ["15:20", "15:50"], "desde el 1 dic 2026, 15:50"),
+])
+def test_que_rato_de_la_sesion_se_vigilo(creada, pasadas, dice):
+    dia = av.dia_et(MANANA)
+    a_las = lambda h: datetime.combine(dia, datetime.strptime(h, "%H:%M").time(), tzinfo=av.ET).astimezone(UTC)  # noqa: E731
+    apuntes = None
+    for h in pasadas:
+        apuntes = av.mirada_de_alerta(apuntes, MIRADA, a_las(h))
+    alerta = Alert(id=7, condition={"op": "lt", "price": 10.0}, active=True, created_at=a_las(creada))
+    d = av.alertas_del_dia([(alerta, "KO")], dia, {"alertas": {"7": apuntes} if apuntes else {}})
+    assert d["vigiladas"] == 1
+    if dice is None:
+        assert d["sin_comprobar"] == []
+    else:
+        assert dice in d["sin_comprobar"][0]["motivo"]
+
+
+def test_una_alerta_gastada_no_se_cuenta_como_vigilada(pasada, smtp):
+    """Saltó en octubre y no va a avisar más: el resumen decía «1 activa vigilada»."""
+    _alerta(pasada.factory, "KO", "lt", 110.0)
+    _cotiza(pasada.servicio, "KO", 120.0)
+    with pasada.factory() as s:
+        s.query(Alert).one().triggered_at = datetime(2026, 10, 6, 15, 0, tzinfo=UTC)
+        s.commit()
+    salida = pasada.correr(TRAS_EL_CIERRE)
+    assert salida["ya_saltadas"] == 1 and al.ultima_pasada(pasada.dir, TRAS_EL_CIERRE)["ya_saltadas"] == 1
+    asunto, texto = _resumen(smtp)
+    assert asunto == "Resumen del 1 dic 2026: sin posiciones ni alertas vigiladas"
+    assert "Ninguna (no tienes ninguna vigilada). 1 saltó otro día y no vuelve a avisar" in texto
+
+
+def test_una_gastada_sin_precio_no_avisa_de_que_no_se_sabe(pasada, smtp):
+    """KO saltó en octubre y ahora no hay su cotización: llegaba «No es que no salte: es
+    que no se sabe» de una alerta que ya no puede saltar, y el mismo día el resumen decía
+    «Nada: todo se pudo comprobar». Los dos correos y la tarjeta, con la misma regla."""
+    _alerta(pasada.factory, "KO", "lt", 110.0)
+    with pasada.factory() as s:
+        s.query(Alert).one().triggered_at = datetime(2026, 10, 6, 15, 0, tzinfo=UTC)
+        s.commit()
+    for i in (2, 1, 0):
+        salida = pasada.correr(TRAS_EL_CIERRE - timedelta(minutes=15 * i))
+    assert pasada.escritorio == [] and salida["atascadas"] == []
+    v = al.ultima_pasada(pasada.dir, TRAS_EL_CIERRE)
+    assert (v["revisadas"], v["ya_saltadas"], v["no_evaluables"]) == (1, 1, 0)
+    asunto, texto = _resumen(smtp)
+    assert len(smtp.enviados) == 1 and "sin comprobar" not in asunto
+    assert "1 saltó otro día" in texto and "Nada: todo se pudo comprobar" in texto
+
+
+def test_un_precio_viejo_se_explica_en_el_resumen(pasada, smtp):
+    """Las fuentes caídas y un precio rescatado de la caché: el motivo era solo su
+    antigüedad, «- MSFT (alerta): de hace 11 min.»."""
+    _alerta(pasada.factory, "MSFT", "gt", 500.0)
+    _cotiza(pasada.servicio, "MSFT", 490.0)
+    pasada.servicio.quotes["MSFT"].update(estado="viejo", antiguedad_segundos=660)
+    pasada.correr(TRAS_EL_CIERRE)
+    asunto, texto = _resumen(smtp)
+    assert "1 alerta sin comprobar" in asunto
+    assert "- MSFT (alerta): solo hay un precio viejo, de hace 11 min: las fuentes fallaron." in texto
+
+
+def test_una_alerta_rota_cuenta_en_el_asunto(pasada, smtp):
+    """Solo se contaban los stops: con la alerta sin precio, el asunto era tranquilo."""
+    _alerta(pasada.factory, "ROTA", "lt", 10.0)
+    pasada.correr(TRAS_EL_CIERRE)
+    asunto, texto = _resumen(smtp)
+    assert asunto == "Resumen del 1 dic 2026: 1 alerta sin comprobar" and "- ROTA (alerta): " in texto
+
+
+# --- Una revisión de alertas que falla entera ------------------------------------------
+
+
+def test_si_no_se_pudo_revisar_ninguna_alerta_la_marca_no_dice_cero(pasada, smtp, monkeypatch):
+    """La base bloqueada por otro programa: la marca quedaba con 0 revisadas y 0 sin
+    comprobar, completa, y Mi cartera la pintaba en verde. Y con el SQL en el correo."""
+    from sqlalchemy.exc import OperationalError
+
+    _alerta(pasada.factory, "MSFT", "gt", 500.0)
+    _cotiza(pasada.servicio, "MSFT", 490.0)
+    pasada.correr(MANANA)
+
+    def bloqueada(*_):
+        raise OperationalError("UPDATE alerts SET last_result=? WHERE id = ?", ("x", 1),
+                               Exception("database is locked"))
+
+    monkeypatch.setattr(pasada.modulo, "_revisar_alertas", bloqueada)
+    salida = pasada.correr(TRAS_EL_CIERRE)
+    assert salida["resumen"].startswith("No se pudieron revisar las alertas (OperationalError")
+    v = al.ultima_pasada(pasada.dir, TRAS_EL_CIERRE + timedelta(minutes=5))
+    assert (v["revisadas"], v["nuevas"], v["no_evaluables"]) == (None, None, None)
+    assert v["error_alertas"] == "OperationalError: (builtins.Exception) database is locked"
+    assert "hace 5 minutos, no pudo mirar las alertas de precio" in v["nota"]
+    # La última completa sigue siendo la de la mañana, no la que falló.
+    assert v["ultima_completa"] == MANANA.isoformat() and "1 dic 2026, 09:45" in v["nota"]
+    asunto, texto = _resumen(smtp)
+    assert "1 fallo" in asunto and "no se pudieron revisar las alertas (OperationalError" in texto
+    assert "2 pasadas, 1 completa" in texto and "no la mira la vigilancia desde el 1 dic 2026, 09:45 ET" in texto
+    for donde in (texto, v["nota"], salida["resumen"]):
+        assert "UPDATE alerts" not in donde and "[SQL" not in donde
+    # Fuera de sesión se sigue diciendo, hasta la próxima revisión que salga bien.
+    pasada.correr(NOCHE)
+    v = al.ultima_pasada(pasada.dir, NOCHE)
+    assert v["error_alertas"] and "no pudo mirar las alertas" in v["nota"]
+    monkeypatch.undo()
 
 
 # --- Por correo, y sin la contraseña en ningún sitio --------------------------------------

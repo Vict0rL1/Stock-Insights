@@ -550,6 +550,8 @@ export interface PriceAlert {
   triggered: boolean | null
   estado: 'ok' | 'sin_precio' | 'error' | 'condicion_invalida' | 'desactivada'
   motivo: string
+  /** Cuándo saltó. Una alerta salta UNA vez: con esto puesto ya no avisa, se cumpla
+   *  hoy la condición o no, hasta que se vuelve a pedir. */
   triggered_at: string | null
   /** Cuándo se comprobó por última vez (cron o pestaña). */
   last_evaluated_at?: string | null
@@ -570,7 +572,12 @@ export interface Vigilancia {
   ultima_completa?: string | null
   revisadas?: number | null
   nuevas?: number | null
+  /** De las revisadas, las que ya saltaron y no vuelven a avisar. */
+  ya_saltadas?: number | null
   no_evaluables?: number | null
+  /** Por qué la última revisión no pudo con NINGUNA alerta; los recuentos van
+   *  entonces en `null`. */
+  error_alertas?: string | null
   /** El repaso de stops de la última revisión (el mismo de `/api/portfolio`). */
   stops?: VigilanciaStops | null
   /** `null` con una marca de antes de los avisos por correo. */

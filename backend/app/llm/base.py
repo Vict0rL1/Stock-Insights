@@ -11,9 +11,11 @@ Principios que esta capa impone por diseño:
 
 from __future__ import annotations
 
+import threading
 from abc import ABC, abstractmethod
 
-from app.llm.coste import coste_declinado
+from app.formato import fmt_dinero
+from app.llm.coste import coste_declinado, coste_real
 
 
 class LLMUnavailableError(Exception):
@@ -36,6 +38,41 @@ class ModeloDeclino(LLMUnavailableError):
         self.modelo = modelo
         self.coste = coste_declinado(uso, modelo)
         super().__init__(f"{motivo}. {self.coste['nota']}")
+
+
+class RespuestaInservible(LLMUnavailableError):
+    """El modelo contestó, y se cobra, pero lo que devolvió no se puede usar: se
+    cortó a mitad, llegó vacío o no tiene la forma pedida.
+
+    Es un error, y no una respuesta marcada, para que ningún llamador la guarde: la
+    interpretación de una noticia cortada en «…lo que NO dice es» se servía como
+    completa y se quedaba en la caché para siempre. Como `ModeloDeclino`, el mensaje
+    ya dice lo gastado: quien lo lee va a decidir si repite, y repetir se paga."""
+
+    def __init__(self, motivo: str, uso: dict | None, modelo: str | None):
+        self.motivo = motivo
+        self.uso = uso
+        self.modelo = modelo
+        self.coste = coste_real(uso, modelo)
+        usd = self.coste["usd"]
+        cuanto = f": {fmt_dinero(usd, 'USD', 4)}" if usd is not None else ""
+        super().__init__(f"{motivo}. Se cobra igual{cuanto}. {self.coste['nota']} Repetir vuelve a gastar.")
+
+
+# Un cerrojo por consulta en marcha, compartido por todos los hilos del servidor.
+_CERROJOS: dict[str, threading.Lock] = {}
+_MAESTRO = threading.Lock()
+
+
+def una_a_la_vez(huella: str) -> threading.Lock:
+    """El cerrojo de una consulta que se guarda por su huella: `with una_a_la_vez(h):`
+    alrededor de «¿está guardada?, si no, pregunta y guarda».
+
+    Sin él, pulsar «Interpretar», cambiar de pantalla y volver a pulsar antes de que
+    Claude conteste pagaba dos llamadas por la misma respuesta. Con él, la segunda
+    espera a la primera y la lee guardada."""
+    with _MAESTRO:
+        return _CERROJOS.setdefault(huella, threading.Lock())
 
 
 class LLMProvider(ABC):

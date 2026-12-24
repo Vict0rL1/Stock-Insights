@@ -37,7 +37,7 @@ from app.analysis.markets import DEFAULT_MARKET, MARKETS, parametros_lista_diari
 from app.db.models import Instrument, LlmOutput
 from app.etiquetas import etiqueta
 from app.formato import fmt_compacto, fmt_fecha, fmt_frente, fmt_num, fmt_pct, fmt_precio, plural
-from app.llm.base import LLMProvider, LLMUnavailableError
+from app.llm.base import LLMProvider, LLMUnavailableError, una_a_la_vez
 from app.llm.coste import coste_estimado, coste_real
 from app.llm.pregunta_llm import MAX_PREGUNTA, SYSTEM, ZONA_MERCADO, construir_prompt, limpiar_pregunta
 from app.llm.signal_llm import FRONTERAS_ETIQUETA
@@ -46,9 +46,12 @@ from app.registro import log
 
 KIND = "pregunta_ia"
 
-# Tokens de salida que se suponen al estimar: unas 250 palabras son ~600; el
-# tope duro es el `max_tokens` de `interpret` (2048).
-SALIDA_ESTIMADA = 1000
+# Tokens de salida que se suponen al estimar: unas 250 palabras son ~600, y lo que
+# el modelo piensa antes de escribir se cobra también como salida (con 1.000, que
+# solo contaba el texto, el coste enseñado antes de enviar se quedaba corto). Es un
+# supuesto, sin medir, y la estimación lo dice; el coste real sale con la respuesta.
+# El tope duro es `anthropic_provider.MAX_SALIDA`.
+SALIDA_ESTIMADA = 3000
 
 # Cuánto de cada lista entra en el contexto: lo que se ve en Inicio, no el
 # universo entero (500 empresas serían ~100.000 tokens por pregunta).
@@ -633,10 +636,18 @@ def responder(llm: LLMProvider, session: Session, pregunta: str, contexto: dict,
     ahora = ahora or datetime.now(timezone.utc)
     prompt = construir_prompt(pregunta, contexto["bloques"], contexto["ausentes"], ahora)
     huella = _huella(llm.model, pregunta, contexto, ahora)
-    guardada = session.execute(
-        select(LlmOutput).where(LlmOutput.kind == KIND, LlmOutput.prompt_hash == huella)
-        .order_by(LlmOutput.id.desc())
-    ).scalars().first()
+    # Dos pulsaciones a la vez de la misma pregunta: la segunda espera y lee la de la
+    # primera, en vez de pagar otra.
+    with una_a_la_vez(huella):
+        guardada = session.execute(
+            select(LlmOutput).where(LlmOutput.kind == KIND, LlmOutput.prompt_hash == huella)
+            .order_by(LlmOutput.id.desc())
+        ).scalars().first()
+        if guardada is None:
+            r = llm.interpret(SYSTEM, prompt)
+            fila = LlmOutput(kind=KIND, prompt_hash=huella, content_md=r["content"], model=r["model"])
+            session.add(fila)
+            session.commit()
     if guardada is not None:
         content, model, creado, cached = guardada.content_md, guardada.model, guardada.created_at, True
         coste = {"tokens_entrada": None, "tokens_salida": None, "usd": 0.0,
@@ -645,10 +656,6 @@ def responder(llm: LLMProvider, session: Session, pregunta: str, contexto: dict,
                          "llamar al modelo, sin coste nuevo. Si cita la antigüedad de un dato («hace 2 h»), "
                          "es la de entonces."}
     else:
-        r = llm.interpret(SYSTEM, prompt)
-        fila = LlmOutput(kind=KIND, prompt_hash=huella, content_md=r["content"], model=r["model"])
-        session.add(fila)
-        session.commit()
         content, model, creado, cached = r["content"], r["model"], fila.created_at, False
         coste = coste_real(r.get("usage"), r["model"])
     return {

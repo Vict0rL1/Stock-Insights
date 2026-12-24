@@ -19,12 +19,14 @@ from app.cache.cache import MarketDataService
 from app.db.engine import get_session
 from app.db.models import LlmOutput
 from app.deps import get_llm, get_service
-from app.llm.base import LLMProvider, LLMUnavailableError
+from app.llm.base import LLMProvider, LLMUnavailableError, una_a_la_vez
 from app.providers.base import DataNotFoundError
 from app.providers.router import AllProvidersFailedError
 from app.simbolos import SimboloOpcional, SimboloQuery
 
 router = APIRouter(prefix="/api/news", tags=["news"])
+
+KIND = "news_interpretation"
 
 INTERPRET_SYSTEM = """Eres el asistente de análisis de una app personal de \
 investigación bursátil de un estudiante de finanzas. Tu tarea: explicar por qué \
@@ -77,30 +79,36 @@ def interpret_news(
     model_name = llm.model if llm and hasattr(llm, "model") else "?"
     prompt_hash = hashlib.sha256(f"{model_name}|{prompt}".encode()).hexdigest()[:48]
 
-    cached = session.execute(
-        select(LlmOutput).where(LlmOutput.prompt_hash == prompt_hash)
-    ).scalar_one_or_none()
-    if cached is not None:
-        return _interpretation_response(cached.content_md, cached.model, cached.created_at, True)
+    with una_a_la_vez(prompt_hash):
+        # La última, no «la única»: `prompt_hash` no es único, y dos pulsaciones a la
+        # vez dejaban dos filas; desde entonces `scalar_one_or_none` lanzaba y ese
+        # titular daba 500 siempre, con la interpretación ya pagada. Así se leen
+        # también los que ya estaban rotos. La misma consulta que `pregunta_ia`.
+        cached = session.execute(
+            select(LlmOutput).where(LlmOutput.kind == KIND, LlmOutput.prompt_hash == prompt_hash)
+            .order_by(LlmOutput.id.desc())
+        ).scalars().first()
+        if cached is not None:
+            return _interpretation_response(cached.content_md, cached.model, cached.created_at, True)
 
-    if llm is None:
-        raise HTTPException(
-            status_code=503,
-            detail="Capa de IA no configurada: añade ANTHROPIC_API_KEY en .env",
+        if llm is None:
+            raise HTTPException(
+                status_code=503,
+                detail="Capa de IA no configurada: añade ANTHROPIC_API_KEY en .env",
+            )
+        try:
+            result = llm.interpret(INTERPRET_SYSTEM, prompt)
+        except LLMUnavailableError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+        record = LlmOutput(
+            kind=KIND,
+            prompt_hash=prompt_hash,
+            content_md=result["content"],
+            model=result["model"],
         )
-    try:
-        result = llm.interpret(INTERPRET_SYSTEM, prompt)
-    except LLMUnavailableError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-
-    record = LlmOutput(
-        kind="news_interpretation",
-        prompt_hash=prompt_hash,
-        content_md=result["content"],
-        model=result["model"],
-    )
-    session.add(record)
-    session.commit()
+        session.add(record)
+        session.commit()
     return _interpretation_response(result["content"], result["model"], record.created_at, False)
 
 

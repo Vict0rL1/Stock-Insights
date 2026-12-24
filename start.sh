@@ -25,18 +25,24 @@ RED=$'\033[31m'; BLUE=$'\033[34m'; RESET=$'\033[0m'
 BACKEND_PID=""
 FRONTEND_PID=""
 
-cleanup() {
-  printf '\n%sParando…%s\n' "$DIM" "$RESET"
+parar_servidores() {
   # uvicorn --reload y vite lanzan procesos hijos: se mata el grupo entero.
   [[ -n "$BACKEND_PID" ]] && kill -TERM -"$BACKEND_PID" 2>/dev/null
   [[ -n "$FRONTEND_PID" ]] && kill -TERM -"$FRONTEND_PID" 2>/dev/null
   sleep 0.5
   [[ -n "$BACKEND_PID" ]] && kill -KILL -"$BACKEND_PID" 2>/dev/null
   [[ -n "$FRONTEND_PID" ]] && kill -KILL -"$FRONTEND_PID" 2>/dev/null
+}
+
+cleanup() {
+  printf '\n%sParando…%s\n' "$DIM" "$RESET"
+  parar_servidores
   printf '%sListo.%s\n' "$GREEN" "$RESET"
   exit 0
 }
-trap cleanup INT TERM
+# HUP es cerrar la ventana de la terminal: sin él, start.sh moría y los dos
+# servidores seguían vivos ocupando los puertos.
+trap cleanup INT TERM HUP
 
 die() { printf '%s✗ %s%s\n' "$RED" "$1" "$RESET" >&2; exit 1; }
 step() { printf '%s▸ %s%s\n' "$BLUE" "$1" "$RESET"; }
@@ -120,6 +126,7 @@ EOF
         printf "*/15 * * * * cd '%s' && '%s' scripts/revisar_alertas.py >> \"\$HOME/.stock-insights-vigilancia.log\" 2>&1\n\n" \
           "$RAIZ/backend" "$PY"
         printf 'Cada 15 minutos, a todas horas: el comando decide solo qué toca según la hora de Nueva York.\n'
+        printf 'El aviso del escritorio sale solo si tienes tu sesión abierta; el correo, siempre.\n'
         printf 'Log: %s\n' "$LOG_OTRO"
       fi
       printf 'Para comprobar el correo: %s./start.sh vigilancia probar%s\n' "$BOLD" "$RESET"
@@ -190,11 +197,40 @@ if [[ ! -f .env ]]; then
 fi
 
 # Puertos ocupados por una ejecución anterior que no se cerró bien.
+#
+# Solo quien ESCUCHA. `lsof -ti tcp:PUERTO` a secas lista también a los clientes, y
+# con `kill -9` caía el proceso de red del navegador que tenía la app abierta. Y
+# primero TERM: el que escucha puede ser un backend a medio escribir en la base.
+quien_escucha() { lsof -nP -ti tcp:"$1" -sTCP:LISTEN 2>/dev/null; }
+
+vive_alguno() {
+  local pid
+  for pid in "$@"; do kill -0 "$pid" 2>/dev/null && return 0; done
+  return 1
+}
+
+liberar_puerto() {
+  local port="$1" pids pid  # $pids sin comillas a propósito: un PID por palabra
+  pids=$(quien_escucha "$port")
+  [[ -z "$pids" ]] && return 0
+  printf '%s⚠ El puerto %s está ocupado. Liberándolo…%s\n' "$YELLOW" "$port" "$RESET"
+  # Qué se va a cerrar: puede ser otro programa que use el mismo puerto.
+  for pid in $pids; do
+    printf '%s  %s %s%s\n' "$DIM" "$pid" "$(ps -o command= -p "$pid" 2>/dev/null | cut -c1-90)" "$RESET"
+  done
+  kill -TERM $pids 2>/dev/null
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    vive_alguno $pids || break
+    sleep 0.3
+  done
+  if vive_alguno $pids; then kill -KILL $pids 2>/dev/null; sleep 0.3; fi
+  # Si no se pudo (es de otro usuario, por ejemplo), seguir acabaría en «Todo listo»
+  # contra un servidor que no es este.
+  [[ -z "$(quien_escucha "$port")" ]] || die "No pude liberar el puerto $port: cierra el programa que lo usa."
+}
+
 for port in 8000 5173; do
-  if lsof -ti tcp:"$port" >/dev/null 2>&1; then
-    printf '%s⚠ El puerto %s está ocupado. Liberándolo…%s\n' "$YELLOW" "$port" "$RESET"
-    lsof -ti tcp:"$port" | xargs kill -9 2>/dev/null
-  fi
+  liberar_puerto "$port"
 done
 
 # --- Backend ----------------------------------------------------------------
@@ -215,9 +251,29 @@ if [[ ! -f $REQ_STAMP || $(cat "$REQ_STAMP") != "$REQ_HASH" ]]; then
   echo "$REQ_HASH" > "$REQ_STAMP"
 fi
 
-if [[ ! -d frontend/node_modules ]]; then
-  step "Instalando dependencias de Node (tarda un par de minutos)…"
-  (cd frontend && npm install --silent) || die "Falló npm install"
+# Lo mismo con las de Node y package-lock.json. Mirando solo si existía
+# node_modules, el arreglo de seguridad de Vite (8.2.0 → 8.3.8) no llegaba nunca a
+# quien ya tenía la app instalada, y una instalación cortada a medias se daba por
+# buena. La huella se quita antes de empezar y solo vuelve si acaba bien.
+#
+# `npm install` y no `npm ci`: los dos instalan lo que dice el lock, pero `npm ci`
+# empieza borrando node_modules, y sin conexión dejaba sin arrancar una app que
+# funcionaba. Con --no-save tampoco reescribe el lock (un `git pull` se negaría a
+# seguir). Un solo reintento: con los de serie, sin red, son 70 segundos en cada
+# arranque.
+LOCK_STAMP=frontend/node_modules/.lock-hash
+LOCK_HASH=$(shasum frontend/package-lock.json | cut -d' ' -f1)
+if [[ ! -f $LOCK_STAMP || $(cat "$LOCK_STAMP") != "$LOCK_HASH" ]]; then
+  step "Instalando dependencias de Node (la primera vez tarda un par de minutos)…"
+  rm -f "$LOCK_STAMP"
+  if (cd frontend && npm install --no-save --prefer-offline --fetch-retries=1 --no-audit --no-fund --loglevel=error); then
+    echo "$LOCK_HASH" > "$LOCK_STAMP"
+  elif [[ -x frontend/node_modules/.bin/vite ]]; then
+    printf '%s⚠ No pude actualizar las dependencias de Node (¿sin conexión?).%s Sigo con las que ya había;\n' "$YELLOW" "$RESET"
+    printf '  si la interfaz falla, puede ser por eso. Vuelve a ejecutar ./start.sh con conexión.\n'
+  else
+    die "Falló la instalación de dependencias de Node. La primera vez hace falta conexión: vuelve a ejecutar ./start.sh con ella."
+  fi
 fi
 
 # --- Copia de seguridad de la base -------------------------------------------
@@ -236,19 +292,41 @@ COPIA=$(cd backend && .venv/bin/python -m app.db.copia) \
 # --- Arranque ---------------------------------------------------------------
 
 step "Arrancando backend…"
+# El log, vacío desde ya: `backend_caido` lo lee, y no puede encontrar el fallo de ayer.
+: > /tmp/bolsa-backend.log
 # Solo en 127.0.0.1: son tus posiciones y tu cartera, no se sirven a la red local.
 (cd backend && exec .venv/bin/python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000) \
   > /tmp/bolsa-backend.log 2>&1 &
 BACKEND_PID=$!
 
-# Espera a que el backend responda antes de seguir.
-for _ in $(seq 1 40); do
-  if curl -sf http://localhost:8000/api/meta/health >/dev/null 2>&1; then break; fi
+# ¿Se ha caído ya? No basta con mirar $BACKEND_PID: con --reload, ese es el proceso
+# que vigila los ficheros, y sigue vivo aunque la app haya muerto al arrancar (una
+# migración que se niega a seguir, un import que falla). Eso lo dice el log.
+backend_caido() {
+  ! kill -0 "$BACKEND_PID" 2>/dev/null \
+    || grep -q -e 'Application startup failed' -e '^Process SpawnProcess' /tmp/bolsa-backend.log 2>/dev/null
+}
+
+# Espera a que el backend responda antes de seguir: mientras siga arrancando, hasta
+# 90 s. Con 20 s fijos, una migración grande o un disco lento acababan en «no
+# arrancó» con un log sin errores, y el backend se quedaba solo ocupando el puerto.
+ESPERA_BACKEND=90
+BACKEND_LISTO=""
+for i in $(seq 1 $((ESPERA_BACKEND * 2))); do
+  if curl -sf http://localhost:8000/api/meta/health -m 5 >/dev/null 2>&1; then BACKEND_LISTO=1; break; fi
+  if backend_caido; then break; fi
+  if (( i == 20 )); then printf '%s  Sigue arrancando (la primera vez puede tardar)…%s\n' "$DIM" "$RESET"; fi
   sleep 0.5
 done
 
-if ! curl -sf http://localhost:8000/api/meta/health >/dev/null 2>&1; then
-  printf '%s✗ El backend no arrancó. Últimas líneas del log:%s\n' "$RED" "$RESET"
+if [[ -z "$BACKEND_LISTO" ]]; then
+  if backend_caido; then CAIDO=1; else CAIDO=""; fi
+  parar_servidores  # con `exit 1` a secas seguía vivo, solo, ocupando el puerto
+  if [[ -n "$CAIDO" ]]; then
+    printf '%s✗ El backend no arrancó. Últimas líneas del log:%s\n' "$RED" "$RESET"
+  else
+    printf '%s✗ El backend no ha respondido en %s s y lo paro. Últimas líneas del log:%s\n' "$RED" "$ESPERA_BACKEND" "$RESET"
+  fi
   tail -20 /tmp/bolsa-backend.log
   exit 1
 fi
@@ -257,12 +335,19 @@ step "Arrancando frontend…"
 (cd frontend && exec npm run dev) > /tmp/bolsa-frontend.log 2>&1 &
 FRONTEND_PID=$!
 
+FRONTEND_LISTO=""
 for _ in $(seq 1 40); do
-  if curl -s http://localhost:5173 >/dev/null 2>&1; then break; fi
+  if curl -s http://localhost:5173 >/dev/null 2>&1; then FRONTEND_LISTO=1; break; fi
+  if ! kill -0 "$FRONTEND_PID" 2>/dev/null; then break; fi
   sleep 0.5
 done
 
-printf '\n%s%s✓ Todo listo%s\n\n' "$GREEN" "$BOLD" "$RESET"
+if [[ -n "$FRONTEND_LISTO" ]]; then
+  printf '\n%s%s✓ Todo listo%s\n\n' "$GREEN" "$BOLD" "$RESET"
+else
+  # Si se ha caído, el bucle de abajo lo dice con su log y para lo demás.
+  printf '\n%s⚠ El backend está listo, pero la interfaz todavía no responde: mira su log.%s\n\n' "$YELLOW" "$RESET"
+fi
 printf '  App:       %shttp://localhost:5173%s\n' "$BOLD" "$RESET"
 printf '  API docs:  %shttp://localhost:8000/docs%s\n\n' "$DIM" "$RESET"
 printf '  Logs:      %stail -f /tmp/bolsa-backend.log%s\n' "$DIM" "$RESET"

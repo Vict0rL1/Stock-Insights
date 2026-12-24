@@ -178,3 +178,65 @@ def test_la_hora_de_salto_lleva_zona_siempre(client):
     releido = c.get("/api/portfolio/alerts").json()["alerts"][0]["triggered_at"]
     assert recien.endswith("+00:00") and releido.endswith("+00:00")
     assert datetime.fromisoformat(recien) == datetime.fromisoformat(releido)
+
+
+# --- Volver a pedir una que ya saltó ---------------------------------------------
+
+
+def test_volver_a_crear_una_alerta_que_ya_salto_la_rearma(client, session_factory):
+    """«KO baja de 110» saltó en octubre. Pedirla otra vez en diciembre devolvía la
+    vieja, gastada: en la lista parecía vigilada, y con KO a 100 no avisaba nadie."""
+    octubre = datetime(2026, 10, 6, 15, 0, tzinfo=timezone.utc)
+    c, _ = client([("KO", "lt", 110.0, True, octubre)], {"KO": 120.0})
+    with session_factory() as s:  # con un atasco de entonces, que tampoco cuenta ya
+        a = s.query(Alert).one()
+        a.consecutive_errors, a.error_notified_at, a.last_error = 3, octubre, "sin cotización"
+        a.created_at = octubre - timedelta(days=30)
+        s.commit()
+    r = c.post("/api/portfolio/alerts", json={"symbol": "KO", "op": "lt", "price": 110.0}).json()
+    assert r["duplicada"] is True and r["rearmada"] is True
+    with session_factory() as s:
+        a = s.query(Alert).one()  # la misma fila: ni se borra ni se duplica
+        assert a.id == r["id"] and a.triggered_at is None and a.last_evaluated_at is None
+        assert (a.consecutive_errors, a.error_notified_at, a.last_error) == (0, None, None)
+        # Vigila desde ahora: con la fecha de octubre, el resumen de hoy decía que nadie la había mirado.
+        assert datetime.now(timezone.utc) - al.como_utc(a.created_at) < timedelta(minutes=1)
+    # Y ahora sí: en guardia, y al cruzar salta.
+    assert c.get("/api/portfolio/alerts").json()["alerts"][0]["triggered_at"] is None
+    app.dependency_overrides[get_service] = lambda: FakeService({"KO": 100.0})
+    assert c.get("/api/portfolio/alerts").json()["alerts"][0]["triggered_at"] is not None
+
+
+def test_volver_a_crear_una_que_sigue_en_guardia_no_toca_nada(client, session_factory):
+    c, _ = client([("KO", "lt", 110.0, True, None)], {"KO": 120.0})
+    c.get("/api/portfolio/alerts")
+    r = c.post("/api/portfolio/alerts", json={"symbol": "KO", "op": "lt", "price": 110.0}).json()
+    assert r["duplicada"] is True and r["rearmada"] is False
+    with session_factory() as s:
+        assert s.query(Alert).one().last_result == "no_cumplida"
+
+
+# --- Abrir la app no es una pasada de la vigilancia -------------------------------
+
+
+def test_recargar_la_app_no_cuenta_como_revision_seguida(client, session_factory):
+    """El umbral son tres pasadas (45 min). Tres recargas en un corte de dos minutos
+    y UNA pasada fallida mandaban «4 revisiones seguidas sin poder comprobarla»."""
+    from app import vigilancia
+
+    c, _ = client([("ROTA", "lt", 10.0, True, None)], {"ROTA": None})
+    for _ in range(vigilancia.UMBRAL_ERRORES_AVISO):
+        a = c.get("/api/portfolio/alerts").json()["alerts"][0]
+    # Se ve que no se pudo comprobar, y cuándo; no se cuenta.
+    assert a["estado"] == "sin_precio" and a["last_error"] and a["last_evaluated_at"]
+    assert a["consecutive_errors"] == 0
+    ahora = datetime.now(timezone.utc)
+    with session_factory() as s:
+        alerta = s.query(Alert).one()
+        vigilancia.evaluar_y_registrar(alerta, "ROTA", None, vigilancia.SIN_DATOS, "sin cotización", ahora)
+        assert alerta.consecutive_errors == 1 and not vigilancia.necesita_aviso_de_error(alerta, ahora)
+        alerta.consecutive_errors = 2
+        s.commit()
+    # Una comprobación buena desde la app sí pone el contador a cero.
+    app.dependency_overrides[get_service] = lambda: FakeService({"ROTA": 20.0})
+    assert c.get("/api/portfolio/alerts").json()["alerts"][0]["consecutive_errors"] == 0

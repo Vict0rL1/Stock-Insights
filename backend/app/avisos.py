@@ -66,6 +66,11 @@ MARGEN_TRAS_EL_CIERRE = timedelta(minutes=20)
 # El resumen, con la primera pasada a partir de aquí: diez minutos para que las
 # fuentes publiquen el cierre.
 HORA_DEL_RESUMEN = time(16, 10)
+# Con el mercado abierto y nadie mirando una alerta más de esto, el resumen no puede
+# decir que no saltó: el precio pudo cruzarla y volver. Son las tres pasadas perdidas
+# del umbral de los atascos; con dos, el hueco es de 45 minutos justos, y los cinco de
+# más evitan que lo decidan unos segundos de retraso del programador.
+HUECO_MAXIMO = vigilancia.UMBRAL_ERRORES_AVISO * timedelta(minutes=15) + timedelta(minutes=5)
 
 DIAS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 
@@ -80,12 +85,22 @@ def dia_et(cuando: datetime) -> date:
     return en_et(cuando).date()
 
 
+def sesion(dia: date) -> tuple[datetime, datetime]:
+    """La apertura y el cierre de `dia`, en ET."""
+    return datetime.combine(dia, APERTURA, tzinfo=ET), datetime.combine(dia, CIERRE, tzinfo=ET)
+
+
 def cuando_et(cuando) -> str:
     """«lunes 30 nov 2026, 10:15 ET»."""
     if cuando is None:
         return "sin fecha"
     local = en_et(cuando if isinstance(cuando, datetime) else datetime.fromisoformat(str(cuando)))
     return f"{DIAS[local.weekday()]} {fmt_fecha(local, hora=True, zona=ZONA_MERCADO)}"
+
+
+def hora_et(cuando: datetime) -> str:
+    """«09:45», cuando el día y la zona ya los dice la frase."""
+    return en_et(cuando).time().isoformat(timespec="minutes")
 
 
 def proxima_apertura(ahora: datetime) -> datetime:
@@ -224,10 +239,38 @@ def registrar_stops(session: Session, repaso: dict, abiertas: set[str], ahora: d
     return {"perforados": perforados, "sin_comprobar": sin_comprobar}
 
 
+def mirada_de_alerta(previa: dict | None, resultado: dict, ahora: datetime) -> dict:
+    """Lo que el registro del día sabe de UNA alerta tras esta pasada. Puro.
+
+    `resultado` es el de `vigilancia.evaluar_y_registrar`. Devuelve {`intento`: la
+    última pasada que quiso mirarla; `mirada`: la última que pudo; `huecos`: los ratos de
+    sesión de más de `HUECO_MAXIMO` en que no pudo ninguna, [desde, hasta]; `motivo`:
+    por qué no pudo la última, o None}.
+
+    Se guarda en cada pasada porque después no se puede saber: `Alert` solo tiene la
+    fecha de la última evaluación, y también la escribe `GET /api/portfolio/alerts`.
+    Con MSFT mirada a las 9:45 y el portátil cerrado hasta la noche, abrir Mi cartera
+    a las 19:05 bastaba para que el resumen dijera «Ninguna» y «Nada: todo se pudo
+    comprobar» de una alerta que nadie miró en seis horas."""
+    previa = previa or {}
+    instante = ahora.isoformat()
+    huecos = list(previa.get("huecos") or [])
+    if not resultado["veredicto"].get("evaluable"):
+        return {"intento": instante, "mirada": previa.get("mirada"), "huecos": huecos,
+                "motivo": resultado.get("error") or "no se pudo comprobar"}
+    abre, cierra = sesion(dia_et(ahora))
+    desde = max(_instante(previa.get("mirada")) or abre, abre)
+    if min(ahora, cierra) - desde > HUECO_MAXIMO:
+        huecos.append([desde.isoformat(), instante])
+    return {"intento": instante, "mirada": instante, "huecos": huecos, "motivo": None}
+
+
 def anotar_en_el_dia(session: Session, ahora: datetime, *, completa: bool, fallos: list[str],
-                     avisos_fallidos: list[dict], sin_comprobar: list[str]) -> dict:
-    """Apunta la pasada en el registro del día (ET): cuántas, cuántas completas, y
-    lo que falló o no se pudo comprobar, para que el resumen lo diga. No hace commit."""
+                     avisos_fallidos: list[dict], sin_comprobar: list[str], alertas: list[dict]) -> dict:
+    """Apunta la pasada en el registro del día (ET): cuántas, cuántas completas, lo
+    que falló o no se pudo comprobar, y cuándo se miró cada alerta de las que vigilan
+    (`alertas`: lo que devolvió `vigilancia.evaluar_y_registrar` de cada una), para
+    que el resumen lo diga. No hace commit."""
     fila = _fila_o_nueva(session, DIA, dia_et(ahora).isoformat(), ahora)
     d = dict(fila.detalle or {})
     instante = ahora.isoformat()
@@ -241,10 +284,18 @@ def anotar_en_el_dia(session: Session, ahora: datetime, *, completa: bool, fallo
     d["avisos_fallidos_total"] = (d.get("avisos_fallidos_total") or 0) + len(avisos_fallidos)
     d["avisos_fallidos"] = ((d.get("avisos_fallidos") or []) + avisos_fallidos)[-MAX_APUNTES_DEL_DIA:]
     d["sin_comprobar"] = sorted(set(d.get("sin_comprobar") or []) | set(sin_comprobar))
+    # Ni las gastadas ni las desactivadas: no vigilan nada que se pueda perder.
+    antes = d.get("alertas") or {}
+    d["alertas"] = {**antes, **{str(r["id"]): mirada_de_alerta(antes.get(str(r["id"])), r, ahora) for r in alertas
+                                if not r["ya_saltada"] and r["veredicto"].get("estado") != al.DESACTIVADA}}
     # Un dict nuevo, no el mismo modificado: SQLAlchemy no ve los cambios dentro
     # de un JSON y no lo guardaría.
     fila.detalle, fila.actualizado_en = d, ahora
     return d
+
+
+def _instante(valor: str | None) -> datetime | None:
+    return al.como_utc(datetime.fromisoformat(valor)) if valor else None
 
 
 def del_dia(session: Session, dia: date) -> dict:
@@ -511,16 +562,32 @@ def _linea_de_posicion(f: dict, cantidad: float | None, ahora: datetime) -> list
     return [cabeza, detalle]
 
 
+def _sin_saltos_hoy(alertas: dict) -> str:
+    """La línea de un día sin alertas saltadas: «Ninguna» solo si se miraron todas
+    las que vigilan. Las que ya saltaron otro día no vigilan nada, y se dice."""
+    vigiladas, sin = alertas["vigiladas"], len(alertas["sin_comprobar"])
+    if sin:
+        frase = (f"No se sabe: la vigilancia no cubrió toda la sesión en {sin} de tus {vigiladas} vigiladas (abajo)."
+                 if vigiladas > 1 else "No se sabe: la vigilancia no cubrió toda la sesión (abajo).")
+    else:
+        frase = "Ninguna" + (f" de tus {vigiladas} vigiladas." if vigiladas > 1
+                             else " (tienes 1 vigilada)." if vigiladas == 1 else " (no tienes ninguna vigilada).")
+    gastadas = alertas["ya_saltaron"]
+    if gastadas:
+        frase += (f" {gastadas} {plural(gastadas, 'saltó otro día y no vuelve', 'saltaron otro día y no vuelven')} a "
+                  f"avisar: en Mi cartera puedes {plural(gastadas, 'ponerla', 'ponerlas')} a vigilar otra vez.")
+    return frase
+
+
 def resumen_del_dia(ahora: datetime, repaso: dict | None, cantidades: dict[str, float],
-                    alertas_de_hoy: list[dict], alertas_sin_comprobar: list[dict], dia: dict,
-                    alertas_activas: int) -> tuple[str, str]:
+                    alertas: dict, dia: dict) -> tuple[str, str]:
     """(asunto, texto) del correo de tras el cierre.
 
     `repaso`: el de esta pasada (o None si no se pudo hacer); `cantidades`, por
-    símbolo (`posiciones_para_decidir`); `alertas_de_hoy`: [{symbol, motivo,
-    cuando}]; `alertas_sin_comprobar`: [{symbol, motivo}]; `dia`: el registro del
-    día (`del_dia`). Lo que falló o no se pudo comprobar va en su propia sección,
-    siempre: «todo en orden» solo se escribe si se comprobó todo."""
+    símbolo (`posiciones_para_decidir`); `alertas`: lo de `alertas_del_dia`; `dia`:
+    el registro del día (`del_dia`). Lo que falló o no se pudo comprobar va en su
+    propia sección, siempre: «todo en orden» solo se escribe si se comprobó todo."""
+    alertas_de_hoy, alertas_sin_comprobar = alertas["saltaron"], alertas["sin_comprobar"]
     # El día de Nueva York, no el de UTC: a las 21:00 ET ya es mañana en UTC.
     fecha = fmt_fecha(dia_et(ahora))
     filas = list((repaso or {}).get("posiciones") or [])
@@ -539,7 +606,14 @@ def resumen_del_dia(ahora: datetime, repaso: dict | None, cantidades: dict[str, 
     elif sin_comprobar:
         partes.append(f"{len(sin_comprobar)} sin comprobar")
     if alertas_de_hoy:
-        partes.append(f"{len(alertas_de_hoy)} {plural(len(alertas_de_hoy), 'alerta', 'alertas')}")
+        n = len(alertas_de_hoy)
+        partes.append(f"{n} {plural(n, 'alerta ha saltado', 'alertas han saltado')}")
+    # Dos cosas distintas: no saber cómo acabó, y haberla mirado al cierre pero no en
+    # algún rato de la sesión.
+    for n, que in ((sum(1 for a in alertas_sin_comprobar if not a["a_ratos"]), "sin comprobar"),
+                   (sum(1 for a in alertas_sin_comprobar if a["a_ratos"]), "sin vigilar parte del día")):
+        if n:
+            partes.append(f"{n} {plural(n, 'alerta', 'alertas')} {que}")
     if fallos or avisos_fallidos:
         n = fallos + avisos_fallidos
         partes.append(f"{n} {plural(n, 'fallo', 'fallos')}")
@@ -548,15 +622,19 @@ def resumen_del_dia(ahora: datetime, repaso: dict | None, cantidades: dict[str, 
         cola = ", ".join(partes)
     elif filas:
         cola = f"tus {len(filas)} posiciones por encima de su stop" if len(filas) > 1 else "tu posición por encima de su stop"
+    elif alertas["vigiladas"]:
+        cola = ("sin posiciones; tu alerta no ha saltado" if alertas["vigiladas"] == 1 else
+                f"sin posiciones; ninguna de tus {alertas['vigiladas']} alertas ha saltado")
     else:
-        cola = "sin posiciones ni alertas"
+        cola = "sin posiciones ni alertas" + (" vigiladas" if alertas["ya_saltaron"] else "")
     asunto = f"Resumen del {fecha}: {cola}"
 
     texto = [f"Resumen de tu cartera tras el cierre del {fecha} (revisión del {cuando_et(ahora)}).", ""]
     if not hay_algo and not error:
-        texto.append("No tienes posiciones abiertas y hoy no ha saltado ninguna alerta de precio"
-                     + (f" ({alertas_activas} {plural(alertas_activas, 'activa vigilada', 'activas vigiladas')})."
-                        if alertas_activas else "."))
+        if alertas["vigiladas"] or alertas["ya_saltaron"]:
+            texto += ["No tienes posiciones abiertas.", f"Alertas de precio que saltaron hoy: {_sin_saltos_hoy(alertas)}"]
+        else:
+            texto.append("No tienes posiciones abiertas y hoy no ha saltado ninguna alerta de precio.")
     else:
         n = len(filas) if not error else len(cantidades)
         texto.append(f"POSICIONES ({n})")
@@ -570,11 +648,11 @@ def resumen_del_dia(ahora: datetime, repaso: dict | None, cantidades: dict[str, 
         texto.append("")
         texto.append(f"ALERTAS DE PRECIO QUE SALTARON HOY ({len(alertas_de_hoy)})")
         if not alertas_de_hoy:
-            texto.append("- Ninguna"
-                         + (f" de tus {alertas_activas} activas." if alertas_activas > 1
-                            else " (tienes 1 activa)." if alertas_activas == 1 else " (no tienes ninguna activa)."))
+            texto.append(f"- {_sin_saltos_hoy(alertas)}")
         for a in alertas_de_hoy:
             texto.append(f"- {a['motivo']} (saltó el {cuando_et(a['cuando'])}).")
+        if alertas_de_hoy and alertas_sin_comprobar:
+            texto.append("- Puede haber más: la vigilancia no cubrió toda la sesión en todas (abajo).")
 
     texto += ["", "LO QUE FALLÓ O NO SE PUDO COMPROBAR"]
     problemas = []
@@ -612,24 +690,75 @@ def resumen_del_dia(ahora: datetime, repaso: dict | None, cantidades: dict[str, 
     return asunto, "\n".join(texto)
 
 
-def alertas_del_dia(filas, dia: date) -> tuple[list[dict], list[dict], int]:
-    """De las filas (Alert, símbolo): las que saltaron `dia` (ET), las activas que
-    no se pudieron comprobar en su última revisión, y cuántas hay activas."""
-    from app.analysis import alertas as modulo_alertas
+def _condicion(condicion: dict) -> str:
+    """La condición de una alerta para nombrarla en el resumen: «por debajo de 58,00»."""
+    umbral = condicion.get("price")
+    if umbral is None:
+        return "sin precio"
+    verbo = al.OPERADORES.get(condicion.get("op"), ("con una condición no reconocida",))[0]
+    return f"«{verbo} {fmt_precio(umbral)}»"
 
-    hoy, rotas, activas = [], [], 0
+
+def _sin_vigilar(que: str, apuntes: dict | None, creada: datetime | None, dia: date) -> tuple[str, bool] | None:
+    """Por qué no se sabe si la alerta de `que` saltó en `dia`, y si es solo por ratos
+    sueltos; None si la vigilancia la miró durante toda la sesión.
+
+    `apuntes`: lo de `mirada_de_alerta`. Solo cuenta la sesión desde que la alerta
+    vigila (`creada`: al crearla o al rearmarla)."""
+    abre, cierra = sesion(dia)
+    desde = max(creada, abre) if creada else abre
+    a = apuntes or {}
+    if creada and a and _instante(a["intento"]) < creada:
+        a = {}  # de antes de rearmarla, o de otra ya borrada: SQLite reutiliza los números
+    if a.get("motivo"):
+        return a["motivo"], False
+    mirada = _instante(a.get("mirada"))
+    if mirada is None:
+        # Creada después del cierre: hoy no tenía que mirarse.
+        return None if desde >= cierra else (f"la de {que} no la ha mirado hoy la vigilancia ninguna vez", False)
+    if mirada < cierra:
+        return (f"la de {que} no la mira la vigilancia desde el {fmt_fecha(mirada, hora=True, zona=ZONA_MERCADO)}, "
+                "y el precio pudo cruzarla después", False)
+    ratos = [(max(_instante(i), desde), _instante(f)) for i, f in a["huecos"]]
+    ratos = [f"entre las {hora_et(i)} y las {hora_et(f)}" for i, f in ratos if min(f, cierra) - i > HUECO_MAXIMO]
+    if not ratos:
+        return None
+    return (f"la de {que} no la miró la vigilancia {' ni '.join(ratos)} ET: si el precio la cruzó y volvió atrás, "
+            "no se ha visto", True)
+
+
+def alertas_del_dia(filas, dia: date, registro: dict) -> dict:
+    """Las alertas de `dia` (ET) para su resumen, de las filas (Alert, símbolo) y del
+    registro del día (`del_dia`).
+
+    - `saltaron`: [{symbol, motivo, cuando}].
+    - `sin_comprobar`: [{symbol, motivo, a_ratos}] de las que vigilan y no se sabe si
+      saltaron: la última revisión no pudo con ellas, o nadie las miró durante parte de
+      la sesión. Es el portátil que se cierra a media tarde: MSFT se miró a las 9:45 a
+      490 con la alerta en 500 y el correo decía «Ninguna» y «Nada: todo se pudo
+      comprobar» de las seis horas siguientes. Una revisión después del cierre no lo
+      arregla: ve cómo acabó, no si cruzó y volvió atrás. Y sale del registro de las
+      pasadas, no de `Alert.last_evaluated_at`, que también la escribe abrir la app.
+    - `vigiladas`: cuántas pueden avisar todavía. Una alerta salta una vez: las que ya
+      saltaron no vigilan nada, y contarlas decía «1 activa vigilada» de una gastada.
+    - `ya_saltaron`: cuántas de esas saltaron otro día."""
+    apuntes = registro.get("alertas") or {}
+    saltaron, sin_comprobar, vigiladas, ya_saltaron = [], [], 0, 0
     for alerta, symbol in filas:
-        if alerta.active:
-            activas += 1
+        que = _condicion(alerta.condition or {})
         saltada = al.como_utc(alerta.triggered_at)
-        if saltada is not None and dia_et(saltada) == dia:
-            # El precio con que saltó no se guarda (solo cuándo): se dice la condición.
-            condicion = alerta.condition or {}
-            verbo = modulo_alertas.OPERADORES.get(condicion.get("op"), ("con una condición no reconocida",))[0]
-            umbral = condicion.get("price")
-            motivo = f"{symbol}: alerta «{verbo} {fmt_precio(umbral)}»" if umbral is not None else f"{symbol}: alerta"
-            hoy.append({"symbol": symbol, "motivo": motivo, "cuando": saltada})
-        if alerta.active and alerta.last_result in (modulo_alertas.SIN_PRECIO, modulo_alertas.ERROR):
-            rotas.append({"symbol": symbol, "motivo": alerta.last_error})
-    hoy.sort(key=lambda a: a["cuando"])
-    return hoy, rotas, activas
+        if saltada is not None:
+            if dia_et(saltada) == dia:
+                # El precio con que saltó no se guarda (solo cuándo): se dice la condición.
+                saltaron.append({"symbol": symbol, "motivo": f"{symbol}: alerta {que}", "cuando": saltada})
+            elif alerta.active:
+                ya_saltaron += 1
+            continue
+        if not alerta.active:
+            continue
+        vigiladas += 1
+        por_que = _sin_vigilar(que, apuntes.get(str(alerta.id)), al.como_utc(alerta.created_at), dia)
+        if por_que is not None:
+            sin_comprobar.append({"symbol": symbol, "motivo": por_que[0], "a_ratos": por_que[1]})
+    saltaron.sort(key=lambda a: a["cuando"])
+    return {"saltaron": saltaron, "sin_comprobar": sin_comprobar, "vigiladas": vigiladas, "ya_saltaron": ya_saltaron}

@@ -54,6 +54,18 @@ ERROR = "error"
 VIEJO = "viejo"
 
 
+def motivo_de(exc: BaseException) -> str:
+    """El motivo de un fallo para la marca, el correo y la pantalla: el tipo y su
+    primera línea.
+
+    SQLAlchemy pone detrás el SQL entero con sus parámetros: con la base bloqueada
+    por otro programa, Mi cartera y el resumen del día decían «… database is locked
+    [SQL: INSERT INTO avisos_enviados (tipo, clave, …) VALUES (?, ?, …)]». La traza
+    completa ya va al registro."""
+    primera = next(iter(str(exc).strip().splitlines()), "")
+    return (f"{type(exc).__name__}: {primera}" if primera else type(exc).__name__)[:300]
+
+
 def obtener_precio(
     fetch: Callable[[str], float | None],
     symbol: str,
@@ -80,7 +92,7 @@ def obtener_precio(
             return None, ERROR, str(exc)[:300]
         except Exception as exc:  # noqa: BLE001 — se aísla por alerta, no se traga
             log("alertas").exception("%s: fallo inesperado al pedir el precio", symbol)
-            return None, ERROR, f"{type(exc).__name__}: {exc}"[:300]
+            return None, ERROR, motivo_de(exc)
         # El buscador puede devolver el precio suelto o la respuesta entera del
         # servicio de datos; en el segundo caso trae su `estado`.
         viejo, viejo_seg = False, None
@@ -100,8 +112,18 @@ def obtener_precio(
     return None, ERROR, "sin respuesta tras reintentar"  # inalcanzable, por completitud
 
 
-def evaluar_y_registrar(alerta, symbol: str, precio, fallo, detalle, ahora: datetime) -> dict:
-    """Juzga la alerta y escribe el resultado EN la fila. No hace commit."""
+def evaluar_y_registrar(
+    alerta, symbol: str, precio, fallo, detalle, ahora: datetime, *, sumar_errores: bool = True
+) -> dict:
+    """Juzga la alerta y escribe el resultado EN la fila. No hace commit.
+
+    `sumar_errores=False` (la app abierta) apunta el fallo sin contarlo como otra
+    revisión seguida: `UMBRAL_ERRORES_AVISO` son tres PASADAS, 45 minutos. Con el
+    mismo contador, recargar Mi cartera tres veces durante un corte de dos minutos
+    y una sola pasada fallida bastaban para «4 revisiones seguidas sin poder
+    comprobarla», y ese aviso gastaba el enfriamiento de 24 h. Una evaluación buena
+    sí pone el contador a cero, venga de donde venga."""
+    ya_saltada = alerta.triggered_at is not None
     entrada = {
         "id": alerta.id,
         "symbol": symbol,
@@ -112,6 +134,10 @@ def evaluar_y_registrar(alerta, symbol: str, precio, fallo, detalle, ahora: date
     veredicto = alertas.evaluar(
         entrada, precio, ahora, error=detalle if fallo == ERROR else None
     )
+    # Lo que se guarda en `last_error` se lee solo: «Última causa:» del correo, la
+    # línea del resumen, la etiqueta de Mi cartera. El detalle de un precio viejo es
+    # nada más que su antigüedad, y el resumen decía «- MSFT (alerta): de hace 11 min.».
+    causa = None if fallo == VIEJO else detalle
     if fallo == VIEJO and veredicto.get("evaluable"):
         # Con un precio viejo se puede afirmar que la condición SE CUMPLIÓ —el
         # cruce ocurrió—, pero no que no se cumple ahora: en esos minutos el
@@ -120,6 +146,7 @@ def evaluar_y_registrar(alerta, symbol: str, precio, fallo, detalle, ahora: date
         if veredicto["cumple"]:
             veredicto = {**veredicto, "motivo": f"{veredicto['motivo']} (precio {detalle})"}
         else:
+            causa = f"solo hay un precio viejo, {detalle}: las fuentes fallaron"
             veredicto = {
                 "evaluable": False,
                 "cumple": False,
@@ -143,23 +170,46 @@ def evaluar_y_registrar(alerta, symbol: str, precio, fallo, detalle, ahora: date
             alerta.error_notified_at = None
         else:
             alerta.last_result = estado
-            alerta.last_error = detalle or veredicto["motivo"]
+            alerta.last_error = causa or veredicto["motivo"]
             if estado in (alertas.SIN_PRECIO, alertas.ERROR):
                 # «Sin datos» también cuenta: para quien espera el aviso, una
                 # alerta que no se puede comprobar no le protege, sea cual sea
                 # la causa. El mensaje distingue una de otra.
-                alerta.consecutive_errors = (alerta.consecutive_errors or 0) + 1
+                alerta.consecutive_errors = (alerta.consecutive_errors or 0) + (1 if sumar_errores else 0)
     if nueva:
         alerta.triggered_at = ahora
         log("alertas").info("%s: alerta #%s cumplida (%s)", symbol, alerta.id, veredicto["motivo"])
     elif veredicto["estado"] == alertas.ERROR:
         log("alertas").warning("%s: alerta #%s no evaluable: %s", symbol, alerta.id, detalle)
 
-    return {"symbol": symbol, "veredicto": veredicto, "nueva": nueva}
+    return {"id": alerta.id, "symbol": symbol, "veredicto": veredicto, "nueva": nueva, "ya_saltada": ya_saltada,
+            "error": alerta.last_error}
+
+
+def rearmar(alerta, ahora: datetime) -> None:
+    """Vuelve a poner en guardia una alerta que ya saltó. No hace commit.
+
+    Es el gesto a mano que pide `analysis/alertas.py` («una alerta salta UNA vez») y
+    que no existía: la de «KO baja de 110» que saltó en octubre devolvía la vieja,
+    gastada, al volver a crearla en diciembre, y KO caía a 100 sin un aviso. Se
+    rearma la misma fila, con todo lo que contaba de la vida anterior a cero: un
+    atasco o un resultado de octubre no dicen nada de la alerta de hoy. También
+    `created_at`, desde cuándo vigila: con la fecha de octubre, el resumen de una
+    rearmada a las 17:00 decía que hoy no la había mirado nadie."""
+    alerta.triggered_at = None
+    alerta.created_at = ahora
+    alerta.error_notified_at = None
+    alerta.last_evaluated_at = None
+    alerta.last_result = None
+    alerta.last_error = None
+    alerta.consecutive_errors = 0
 
 
 def necesita_aviso_de_error(alerta, ahora: datetime) -> bool:
-    if (alerta.consecutive_errors or 0) < UMBRAL_ERRORES_AVISO:
+    # Una gastada no protege de nada aunque se pueda mirar: ya saltó y no vuelve a
+    # avisar. «No es que no salte: es que no se sabe» era falso de la de KO de octubre,
+    # y el resumen de ese mismo día decía «Nada: todo se pudo comprobar».
+    if alerta.triggered_at is not None or (alerta.consecutive_errors or 0) < UMBRAL_ERRORES_AVISO:
         return False
     ultimo = alertas.como_utc(alerta.error_notified_at)
     return ultimo is None or ahora - ultimo >= ENFRIAMIENTO_AVISO_ERROR

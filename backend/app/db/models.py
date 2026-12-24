@@ -767,8 +767,9 @@ class AvisoEnviado(Base):
       (`seguidas`) y cuándo se avisó del atasco (`atasco_avisado_en`).
     - `resumen`, el día en ET («2026-11-30»): cuándo se intentó (`avisado_en`), los
       intentos y el resultado en `detalle`.
-    - `dia`, el día en ET: las pasadas de ese día, las que fallaron y los avisos que
-      no se pudieron enviar (`detalle`), para que el resumen lo diga.
+    - `dia`, el día en ET: las pasadas de ese día, las que fallaron, los avisos que no
+      se pudieron enviar y cuándo se pudo mirar cada alerta (`detalle`), para que el
+      resumen lo diga.
 
     No es un registro inmutable como las instantáneas: es estado de trabajo, y se
     actualiza en su sitio.

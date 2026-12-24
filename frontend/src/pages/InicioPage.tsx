@@ -222,7 +222,8 @@ export function atencionesDeInicio(
     if (!a.active) continue
     if (a.triggered === true) {
       lista.push({ tono: 'rojo', de: 'alerta', clave: `alerta-${a.id}`, titulo: `Saltó tu alerta de ${a.symbol}`, texto: a.motivo, to: rutaEmpresa(a.symbol) })
-    } else if (a.triggered === null) {
+    } else if (a.triggered === null && !a.triggered_at) {
+      // Una que ya saltó no vuelve a avisar, se pueda comprobar o no: no hay nada en el aire.
       lista.push({ tono: 'ambar', de: 'alerta', clave: `alerta-${a.id}`, titulo: `Tu alerta de ${a.symbol}: sin comprobar`, texto: a.motivo, to: rutaCartera() })
     }
   }
