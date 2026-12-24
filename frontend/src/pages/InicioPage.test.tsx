@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { IndexEntry, Portfolio, PortfolioPosition, PriceAlert, RepasoDeCartera, SectorEntry, VigilanciaResponse } from '../api/types'
 import { atencionDeCartera } from '../components/cartera/atencion'
 import { posicionDelRepaso, repasoDe, senalDePosicion } from '../test/repaso'
-import { atencionesDeInicio, extremosDeSectores, indicesDeInicio, InicioPage } from './InicioPage'
+import { atencionesDeInicio, extremosDeSectores, indicesDeInicio, InicioPage, rotulosDeSectores } from './InicioPage'
 
 function posicion(p: Partial<PortfolioPosition> & { symbol: string }): PortfolioPosition {
   return {
@@ -129,6 +129,12 @@ describe('atencionesDeInicio', () => {
 })
 
 describe('índices y sectores de Inicio', () => {
+  it('con todos subiendo o todos bajando, el rótulo no dice lo contrario de la cifra', () => {
+    expect(rotulosDeSectores('+1,28 %', '-0,40 %')).toEqual(['Sector que más sube:', 'Sector que más baja:'])
+    expect(rotulosDeSectores('+1,28 %', '+0,15 %')).toEqual(['Sector que más sube:', 'Sector que menos sube:'])
+    expect(rotulosDeSectores('-0,20 %', '-1,10 %')).toEqual(['Sector que menos baja:', 'Sector que más baja:'])
+  })
+
   const ix = (symbol: string, label: string): IndexEntry => ({ symbol, label, quote: null })
   it('elige S&P 500, Nasdaq 100 y el VIX; si faltan, completa con los que haya', () => {
     expect(indicesDeInicio([ix('DIA', 'Dow'), ix('^VIX', 'VIX'), ix('QQQ', 'Nasdaq 100'), ix('SPY', 'S&P 500')]).map((i) => i.symbol)).toEqual([

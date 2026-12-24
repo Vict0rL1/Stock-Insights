@@ -307,11 +307,11 @@ def _precio_frente(precio: float, nivel: float, moneda: str | None) -> str:
 
 
 def _de_donde(p: dict | None, ahora: datetime) -> str:
-    """«cotización de finnhub, 30 nov 2026, 10:14 ET». Sin fecha, se dice."""
+    """«cotización de Finnhub, 30 nov 2026, 10:14 ET». Sin fecha, se dice."""
     if not p:
         return "sin precio"
     fuente = etiqueta(p.get("fuente")) if p.get("fuente") else "fuente desconocida"
-    de = f" de {p['proveedor']}" if p.get("proveedor") else ""
+    de = f" de {etiqueta(p['proveedor'])}" if p.get("proveedor") else ""
     fecha = fmt_fecha(p["fecha"], hora=True, zona=ZONA_MERCADO) if p.get("fecha") else "sin fecha"
     viejo = ""
     if p.get("estado") == "viejo":
@@ -447,7 +447,7 @@ def aviso_de_alertas(nuevas: list[dict], cotizaciones: dict[str, dict | None], a
         texto.append(f"- {n['veredicto']['motivo']}.")
         q = cotizaciones.get(n["symbol"])
         if q:
-            de = f" de {q['source']}" if q.get("source") else ""
+            de = f" de {etiqueta(q['source'])}" if q.get("source") else ""
             fecha = fmt_fecha(q["as_of"], hora=True, zona=ZONA_MERCADO) if q.get("as_of") else "sin fecha"
             texto.append(f"  Cotización{de}, {fecha}.")
         else:

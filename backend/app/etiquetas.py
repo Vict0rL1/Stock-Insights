@@ -332,10 +332,41 @@ SECTORES: dict[str, str] = {
     "healthcare": "salud",
 }
 
+# De dónde sale un dato y qué dato es. Se enseñaban en crudo («yfinance · dato
+# del 23 dic», «Todas las fuentes fallaron para 'quote'»): ni «yfinance» ni
+# «quote» le dicen nada a quien no ha programado la app (24 dic).
+FUENTES: dict[str, str] = {
+    "yfinance": "Yahoo Finance",
+    "finnhub": "Finnhub",
+    "twelvedata": "Twelve Data",
+    "alphavantage": "Alpha Vantage",
+    "edgar": "SEC EDGAR",
+    "fred": "FRED",
+}
+TIPOS_DE_DATO: dict[str, str] = {
+    "quote": "cotización",
+    "price_history": "histórico de precios",
+    "price_history_long": "histórico largo de precios",
+    "profile": "perfil de la empresa",
+    "fundamentals": "múltiplos y ratios",
+    "financials": "estados financieros",
+    "filings": "documentos de la SEC",
+    "filing_document": "documento de la SEC",
+    "macro": "dato macroeconómico",
+    "news": "noticias",
+    "earnings_calendar": "calendario de resultados",
+    "peers": "empresas comparables",
+    "etf_data": "composición del ETF",
+    "options_chain": "cadena de opciones",
+    "bulk_momentum": "precios del mercado",
+}
+
 # Las acciones del motor y las listas diarias ya tienen nombre donde se definen:
 # se toma de ahí, no se copia.
 ETIQUETAS: dict[str, str] = {
     **_BASE,
+    **FUENTES,
+    **TIPOS_DE_DATO,
     **SECTORES,
     **{codigo: texto.lower() for codigo, texto in ACCIONES.items()},
     **{codigo: m["name"] for codigo, m in MARKETS.items()},
@@ -378,6 +409,11 @@ def etiqueta(codigo: str | None, mayuscula: bool = False) -> str:
             _avisados.add(codigo)
             log("dato").warning("código sin etiqueta: %r (añádelo a app/etiquetas.py)", codigo)
     return _mayuscula(texto) if mayuscula else texto
+
+
+def lista_en_texto(nombres: list[str]) -> str:
+    """«Finnhub, Twelve Data y FRED»."""
+    return " y ".join([", ".join(nombres[:-1]), nombres[-1]]) if len(nombres) > 1 else "".join(nombres)
 
 
 def nombre_de_sector(nombre: str | None) -> str | None:

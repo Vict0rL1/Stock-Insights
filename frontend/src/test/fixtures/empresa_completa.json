@@ -823,7 +823,7 @@
         "id": "frescura_fundamentales"
        },
        {
-        "detalle": "finnhub y yfinance difieren un 11,5 %",
+        "detalle": "Finnhub y Yahoo Finance difieren un 11,5 %",
         "estado": "debil",
         "factor": "Acuerdo entre proveedores",
         "id": "contraste_proveedores"
@@ -871,7 +871,7 @@
       "nota": "Mide la calidad de la evidencia que respalda la decisión, no la probabilidad de acertar.",
       "razones": [
        "2 datos desconocidos: puntuación, puntos de la tesis",
-       "finnhub y yfinance difieren un 11,5 %",
+       "Finnhub y Yahoo Finance difieren un 11,5 %",
        "2 ejercicios y 260 sesiones de precio",
        "el crecimiento implícito va de 19,7 % a 42,5 % entre un WACC del 7 % y del 12 %",
        "sin dato (ninguna)"
@@ -2452,7 +2452,7 @@
         "id": "frescura_fundamentales"
        },
        {
-        "detalle": "finnhub y yfinance difieren un 11,5 %",
+        "detalle": "Finnhub y Yahoo Finance difieren un 11,5 %",
         "estado": "debil",
         "factor": "Acuerdo entre proveedores",
         "id": "contraste_proveedores"
@@ -2500,7 +2500,7 @@
       "nota": "Mide la calidad de la evidencia que respalda la decisión, no la probabilidad de acertar.",
       "razones": [
        "2 datos desconocidos: puntuación, puntos de la tesis",
-       "finnhub y yfinance difieren un 11,5 %",
+       "Finnhub y Yahoo Finance difieren un 11,5 %",
        "2 ejercicios y 260 sesiones de precio",
        "el crecimiento implícito va de 19,7 % a 42,5 % entre un WACC del 7 % y del 12 %",
        "sin dato (ninguna)"
@@ -6944,7 +6944,7 @@
         "id": "frescura_fundamentales"
        },
        {
-        "detalle": "finnhub y yfinance difieren un 5,5 %",
+        "detalle": "Finnhub y Yahoo Finance difieren un 5,5 %",
         "estado": "ok",
         "factor": "Acuerdo entre proveedores",
         "id": "contraste_proveedores"
@@ -8149,7 +8149,7 @@
         "id": "frescura_fundamentales"
        },
        {
-        "detalle": "finnhub y yfinance difieren un 11,5 %",
+        "detalle": "Finnhub y Yahoo Finance difieren un 11,5 %",
         "estado": "debil",
         "factor": "Acuerdo entre proveedores",
         "id": "contraste_proveedores"
@@ -8197,7 +8197,7 @@
       "nota": "Mide la calidad de la evidencia que respalda la decisión, no la probabilidad de acertar.",
       "razones": [
        "2 datos desconocidos: puntuación, puntos de la tesis",
-       "finnhub y yfinance difieren un 11,5 %",
+       "Finnhub y Yahoo Finance difieren un 11,5 %",
        "2 ejercicios y 260 sesiones de precio",
        "el crecimiento implícito va de 19,7 % a 42,5 % entre un WACC del 7 % y del 12 %",
        "sin dato (ninguna)"

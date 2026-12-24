@@ -71,7 +71,7 @@ from app.registro import log
 from app.llm.base import LLMProvider, LLMUnavailableError
 from app.llm.signal_llm import explain_signal, extract_events, sentiment_from_events
 from app.providers.base import DataNotFoundError
-from app.providers.router import AllProvidersFailedError
+from app.providers.router import AllProvidersFailedError, trabajo_de_fondo
 from app.simbolos import Simbolo, SimboloRuta
 
 router = APIRouter(prefix="/api/signals", tags=["signals"])
@@ -1190,7 +1190,7 @@ def today(
         payload = (
             _lista_guardada(market, service)
             if vencida is not None
-            else _today(market, refresh, budget, service, session)
+            else _puntuar_de_fondo(market, refresh, budget, service, session)
         )
         # Lo que depende de tu cartera, con la de ahora: también en la lista
         # cacheada y en la caducada (decisión de Victor, 30 nov: M3).
@@ -1228,6 +1228,13 @@ def today(
         session, service, senales_para_el_stop(payload, payload.get("estado")), pendientes_de_la_lista(payload)
     )
     return respuesta
+
+
+def _puntuar_de_fondo(market, refresh, budget, service, session) -> dict:
+    """`_today` sin gastar la cuota que se guarda para quien usa la app mientras
+    tanto (`router.trabajo_de_fondo`)."""
+    with trabajo_de_fondo():
+        return _today(market, refresh, budget, service, session)
 
 
 def _mercado(market: str) -> dict:

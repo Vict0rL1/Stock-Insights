@@ -451,12 +451,12 @@ export function miCartera(data: TodayResponse | null): {
 }
 
 /** De dónde y de cuándo es el precio con que se miró un stop: «cotización de
- *  finnhub, hace 3 min». El repaso daba como de ahora el último cierre de la
+ *  Finnhub, hace 3 min». El repaso daba como de ahora el último cierre de la
  *  lista, de hasta 12 h, y no lo decía (revisión 13). */
 export function procedenciaDelPrecio(
   p: Pick<PrecioDelStop, 'fuente' | 'proveedor' | 'fecha'>,
 ): { texto: string; titulo: string } {
-  const de = `${etiqueta(p.fuente)}${p.proveedor ? ` de ${p.proveedor}` : ''}`
+  const de = `${etiqueta(p.fuente)}${p.proveedor ? ` de ${etiqueta(p.proveedor)}` : ''}`
   return {
     texto: `${de}, ${p.fecha ? fmtAntiguedad(p.fecha) : 'sin fecha'}`,
     titulo: p.fecha ? `${de} del ${fmtFecha(p.fecha, { hora: true, zona: ZONA_MERCADO })}` : de,
@@ -1110,7 +1110,7 @@ function SignalRow({
                     Cotiza en el percentil{' '}
                     {Math.round(signal.price.range_position * 100)} de su rango
                     anual · {signal.price.points} sesiones ·{' '}
-                    {signal.price.source ?? 'fuente desconocida'}
+                    {signal.price.source ? etiqueta(signal.price.source) : 'fuente desconocida'}
                     {signal.price.as_of
                       ? `, ${fmtAntiguedad(signal.price.as_of)}`
                       : ''}
@@ -1246,7 +1246,7 @@ function RepasoDeStops({
   )
 }
 
-/** «Precio: cotización de finnhub, hace 3 min.», con la fecha entera en ET al
+/** «Precio: cotización de Finnhub, hace 3 min.», con la fecha entera en ET al
  *  pasar el ratón. Nada si la respuesta no lo dice (una anterior a la revisión 13). */
 function Procedencia({ p }: { p: StopDePosicion }) {
   // «hace 3 min» avanza con la pantalla abierta (revisión 15, H2).

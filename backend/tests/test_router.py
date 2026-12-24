@@ -12,7 +12,13 @@ from app.providers.base import (
     ProviderError,
     RateLimitError,
 )
-from app.providers.router import AllProvidersFailedError, DataRouter, RateLimiter
+from app.providers.router import (
+    DEFAULT_SOURCE_ORDER,
+    AllProvidersFailedError,
+    DataRouter,
+    RateLimiter,
+    trabajo_de_fondo,
+)
 
 
 class FakeProvider(DataProvider):
@@ -164,3 +170,45 @@ def test_limiter_con_varias_ventanas_usa_la_mas_restrictiva(session_factory):
     assert usage["remaining"] == 0
     assert usage["window_seconds"] == 60
     assert not limiter.allow("a")
+
+
+def test_puntuar_el_mercado_deja_cuota_a_quien_abre_una_ficha(session_factory):
+    """Con datos reales (24 dic): la lista del día gastaba las 60 llamadas del minuto
+    y abrir AAPL daba error en cotización, perfil, gráfico y fundamentales."""
+    a = FakeProvider("a", [{"symbol": "X", "price": 1.0}])
+    router = make_router(session_factory, {"a": a}, {"a": (8, 60)})
+    with trabajo_de_fondo():
+        for _ in range(6):
+            router.fetch("quote", symbol="X")
+        with pytest.raises(AllProvidersFailedError):
+            router.fetch("quote", symbol="X")
+    # La persona sí puede: quedan las dos reservadas (una de cada cuatro).
+    router.fetch("quote", symbol="X")
+    router.fetch("quote", symbol="X")
+    with pytest.raises(AllProvidersFailedError):
+        router.fetch("quote", symbol="X")
+
+
+def test_el_fallo_se_cuenta_sin_codigos_y_diciendo_que_hacer():
+    texto = str(AllProvidersFailedError("quote", {
+        "finnhub": "no configurado (falta API key o credencial en .env)",
+        "twelvedata": "no configurado (falta API key o credencial en .env)",
+        "yfinance": "límite de llamadas agotado en esta ventana",
+    }))
+    assert texto == (
+        "Todas las fuentes fallaron para «cotización». Yahoo Finance ha llegado a su tope de llamadas gratuitas "
+        "(el de cada minuto se recupera solo: prueba dentro de un momento); Finnhub y Twelve Data, sin clave en el "
+        "archivo .env."
+    )
+    # El motivo de un proveedor viene firmado con su código: el nombre, una sola vez.
+    assert str(AllProvidersFailedError("financials", {"edgar": "edgar: HTTP 503"})) == (
+        "Todas las fuentes fallaron para «estados financieros». SEC EDGAR: HTTP 503."
+    )
+
+
+def test_todo_tipo_de_dato_y_toda_fuente_tienen_nombre():
+    from app.config import PROVIDER_RATE_LIMITS
+    from app.etiquetas import FUENTES, TIPOS_DE_DATO
+
+    assert set(DEFAULT_SOURCE_ORDER) == set(TIPOS_DE_DATO)
+    assert set(PROVIDER_RATE_LIMITS) == set(FUENTES)

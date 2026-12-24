@@ -8,7 +8,7 @@ import { BloqueDatos, EstadoDato } from './EstadoDato'
 describe('EstadoDato', () => {
   it('enseña la fuente y su frescura', () => {
     render(<EstadoDato data={{ source: 'finnhub', as_of: '2026-10-08T14:00:00Z', cached: false, fetched_at: null }} freshness="delayed" />)
-    expect(screen.getByText('finnhub · retrasado ~15 min')).toBeInTheDocument()
+    expect(screen.getByText('Finnhub · retrasado ~15 min')).toBeInTheDocument()
   })
 
   it('un dato viejo se distingue y dice su antigüedad', () => {
@@ -19,7 +19,7 @@ describe('EstadoDato', () => {
       />,
     )
     // Nunca «en vivo» para una copia rescatada.
-    expect(screen.getByText(/DATO VIEJO · yfinance · hace 20 min/)).toBeInTheDocument()
+    expect(screen.getByText(/DATO VIEJO · Yahoo Finance · hace 20 min/)).toBeInTheDocument()
     expect(screen.queryByText(/en vivo/)).not.toBeInTheDocument()
   })
 
@@ -27,7 +27,7 @@ describe('EstadoDato', () => {
     const { container } = render(
       <EstadoDato data={{ source: 'finnhub', as_of: '2026-10-08T14:00:00Z', cached: false, fetched_at: null }} freshness="delayed" />,
     )
-    expect(container.querySelector('[title]')?.getAttribute('title')).toBe('Fuente: finnhub · dato del 8 oct 2026, 10:00\u00a0ET')
+    expect(container.querySelector('[title]')?.getAttribute('title')).toBe('Fuente: Finnhub · dato del 8 oct 2026, 10:00\u00a0ET')
   })
 
   it('un dato viejo sin antigüedad no dice «hace 0 min» (revisión de la Fase 1)', () => {
@@ -37,15 +37,15 @@ describe('EstadoDato', () => {
         freshness="live"
       />,
     )
-    expect(screen.getByText(/DATO VIEJO · yfinance · antigüedad desconocida/)).toBeInTheDocument()
+    expect(screen.getByText(/DATO VIEJO · Yahoo Finance · antigüedad desconocida/)).toBeInTheDocument()
   })
 
   it('desconocido y error se ven distintos de un dato válido (ítem 2.1)', () => {
     const base = { source: 'edgar', as_of: '2026-10-08T14:00:00Z', cached: false, fetched_at: null }
     const { rerender } = render(<EstadoDato data={{ ...base, estado: 'desconocido', aviso: 'sin respuesta' }} />)
-    expect(screen.getByText('DATO DESCONOCIDO · edgar')).toBeInTheDocument()
+    expect(screen.getByText('DATO DESCONOCIDO · SEC EDGAR')).toBeInTheDocument()
     rerender(<EstadoDato data={{ ...base, estado: 'error' }} />)
-    expect(screen.getByText('ERROR EN EL DATO · edgar')).toBeInTheDocument()
+    expect(screen.getByText('ERROR EN EL DATO · SEC EDGAR')).toBeInTheDocument()
   })
 })
 

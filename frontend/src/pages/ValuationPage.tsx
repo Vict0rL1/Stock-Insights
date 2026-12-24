@@ -846,7 +846,7 @@ export function ValuationPage() {
               </p>
             )}
             <p className="mt-2 text-[11px] text-slate-400">
-              Estados financieros de {data.entradas.source}, ejercicio{' '}
+              Estados financieros de {etiqueta(data.entradas.source)}, ejercicio{' '}
               {String(data.entradas.fiscal_year)}; proyección a {data.entradas.years} años{tuya('years')}.
               Crecimiento histórico (
               <Ventana anos={data.entradas.crecimiento_historico.years} />):{' '}

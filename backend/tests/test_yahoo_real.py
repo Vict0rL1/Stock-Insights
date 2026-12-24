@@ -13,7 +13,7 @@ import pandas as pd
 import pytest
 
 from app.providers import edgar
-from app.providers.base import DataNotFoundError
+from app.providers.base import DataNotFoundError, ProviderError, RateLimitError
 from app.providers.yfinance_provider import YFinanceProvider
 
 
@@ -183,3 +183,72 @@ def test_berkshire_en_cartera_y_dentro_del_etf_es_la_misma_empresa():
     fila = next(e for e in r["exposicion"] if e["symbol"] == "BRK.B")
     assert (fila["directa_pct"], fila["indirecta_pct"], fila["total_pct"]) == (10.0, 1.0, 11.0)
     assert r["duplicadas"] == ["BRK.B"]
+
+
+# --- «No existe» y «falló» no son lo mismo -----------------------------------------
+
+
+class _ErrorHttp(Exception):
+    """Como el HTTPError de curl_cffi que lanza yfinance: lleva la respuesta."""
+
+    def __init__(self, estado: int):
+        super().__init__(f"HTTP Error {estado}: ")
+        self.response = SimpleNamespace(status_code=estado)
+
+
+def _con_info_que_falla(monkeypatch, error: Exception, historico):
+    class Ticker:
+        def __init__(self, _):
+            pass
+
+        @property
+        def info(self):
+            raise error
+
+        def history(self, **_):
+            if isinstance(historico, Exception):
+                raise historico
+            return historico
+
+    monkeypatch.setattr("yfinance.Ticker", Ticker)
+    return YFinanceProvider()
+
+
+def test_yfinance_no_se_traga_los_fallos():
+    """Por defecto contesta a un 401 con una ficha vacía, como si no hubiera datos."""
+    import yfinance as yf
+
+    from app.providers.yfinance_provider import _yf
+
+    _yf()
+    assert yf.config.debug.hide_exceptions is False
+
+
+@pytest.mark.parametrize("metodo", ["get_fundamentals", "get_profile", "get_etf_data"])
+def test_un_401_de_una_empresa_que_existe_es_un_fallo_y_se_reintenta(monkeypatch, metodo):
+    # Una ráfaga: Yahoo rechaza la credencial. Disney salía «sin fundamentales en ninguna fuente».
+    proveedor = _con_info_que_falla(monkeypatch, _ErrorHttp(401), SPY)
+    with pytest.raises(ProviderError) as exc:
+        getattr(proveedor, metodo)("DIS")
+    assert not isinstance(exc.value, (DataNotFoundError, RateLimitError))
+
+
+@pytest.mark.parametrize("error", [_ErrorHttp(401), _ErrorHttp(404)])
+def test_un_simbolo_que_no_existe_se_sabe_aunque_yahoo_conteste_401(monkeypatch, error):
+    from yfinance.exceptions import YFPricesMissingError
+
+    proveedor = _con_info_que_falla(monkeypatch, error, YFPricesMissingError("NOEXISTE99", ""))
+    with pytest.raises(DataNotFoundError):
+        proveedor.get_fundamentals("NOEXISTE99")
+
+
+def test_con_la_red_caida_no_se_afirma_que_no_existe(monkeypatch):
+    proveedor = _con_info_que_falla(monkeypatch, ConnectionError("sin red"), ConnectionError("sin red"))
+    with pytest.raises(ProviderError) as exc:
+        proveedor.get_fundamentals("DIS")
+    assert not isinstance(exc.value, DataNotFoundError)
+
+
+def test_un_429_de_yahoo_es_un_limite_no_un_fallo_que_reintentar(monkeypatch):
+    with pytest.raises(RateLimitError):
+        _con_info_que_falla(monkeypatch, _ErrorHttp(429), SPY).get_fundamentals("DIS")

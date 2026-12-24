@@ -122,7 +122,7 @@ def evaluar(analisis: dict, ahora: datetime, reglas: dict | None = None) -> dict
         factores.append(_f(
             "contraste_proveedores", "Acuerdo entre proveedores",
             OK if dif <= DESACUERDO_PRECIO else DEBIL,
-            f"{precio['fuente']} y {hist['fuente']} difieren un {fmt_pct(dif)}",
+            f"{etiqueta(precio['fuente'])} y {etiqueta(hist['fuente'])} difieren un {fmt_pct(dif)}",
         ))
     else:
         factores.append(_f(

@@ -820,7 +820,7 @@
         "id": "frescura_fundamentales"
        },
        {
-        "detalle": "finnhub y yfinance difieren un 0,0 %",
+        "detalle": "Finnhub y Yahoo Finance difieren un 0,0 %",
         "estado": "ok",
         "factor": "Acuerdo entre proveedores",
         "id": "contraste_proveedores"
@@ -2290,7 +2290,7 @@
         "id": "frescura_fundamentales"
        },
        {
-        "detalle": "finnhub y yfinance difieren un 0,0 %",
+        "detalle": "Finnhub y Yahoo Finance difieren un 0,0 %",
         "estado": "ok",
         "factor": "Acuerdo entre proveedores",
         "id": "contraste_proveedores"
@@ -6235,7 +6235,7 @@
         "id": "frescura_fundamentales"
        },
        {
-        "detalle": "finnhub y yfinance difieren un 0,0 %",
+        "detalle": "Finnhub y Yahoo Finance difieren un 0,0 %",
         "estado": "ok",
         "factor": "Acuerdo entre proveedores",
         "id": "contraste_proveedores"

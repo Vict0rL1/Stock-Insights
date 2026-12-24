@@ -303,7 +303,7 @@ def test_la_ficha_calculada_entra_si_se_pide_y_sin_precio_objetivo(session_facto
     assert ficha["fecha"] == creado.isoformat()
     prompt = llm.llamadas[0][1]
     assert "Decisión del motor: Comprar; confianza media." in prompt
-    assert "Precio: 100,00\u00a0USD (finnhub" in prompt and "Stop de la regla: 90,00\u00a0USD." in prompt
+    assert "Precio: 100,00\u00a0USD (Finnhub" in prompt and "Stop de la regla: 90,00\u00a0USD." in prompt
     assert "147,63" not in prompt
 
 

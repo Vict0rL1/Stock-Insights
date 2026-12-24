@@ -422,7 +422,7 @@ def test_el_calendario_caido_no_se_sirve_como_lista_vacia():
     r = _calendario(_Calendario(falla=True))
     assert r["events"] is None and r["total"] is None
     # El motivo, para la pantalla: sin el código del tipo de dato.
-    assert r["error"] == "ninguna fuente respondió (finnhub: límite de llamadas)"
+    assert r["error"] == "Todas las fuentes fallaron para «calendario de resultados». Finnhub: límite de llamadas."
 
 
 def test_el_calendario_dice_cuantos_hay_antes_de_recortar():

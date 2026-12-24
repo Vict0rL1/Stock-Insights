@@ -95,7 +95,7 @@ describe('índices y sectores con dato viejo o sin dato (revisión del 2.1)', ()
     }))
     render(<MemoryRouter><DashboardPage /></MemoryRouter>)
     const sp = (await screen.findByText('S&P 500')).parentElement!
-    expect(sp.textContent).toContain('DATO VIEJO · yfinance · hace 20 min')
+    expect(sp.textContent).toContain('DATO VIEJO · Yahoo Finance · hace 20 min')
     expect(screen.getByText('Nasdaq 100').parentElement!.textContent).toContain('sin dato: ninguna fuente dio precio')
     expect((await screen.findByText(/^Tecnología:/)).textContent).toContain('DATO VIEJO')
     expect(screen.getByText('Sin dato (ninguna fuente dio precio): Energía.')).toBeInTheDocument()
@@ -157,11 +157,11 @@ describe('cotizaciones de Mercado con fecha, fuente y color de lo que se lee (re
     render(<MemoryRouter><DashboardPage /></MemoryRouter>)
     // 20:00 UTC del 11 sept son las 16:00 ET: el cierre del viernes, no «hoy».
     expect((await screen.findByText('S&P 500')).parentElement!.textContent).toContain(
-      'finnhub · dato del 11 sept 2026, 16:00\u00a0ET',
+      'Finnhub · dato del 11 sept 2026, 16:00\u00a0ET',
     )
-    expect(screen.getByText('VIX').parentElement!.textContent).toContain('yfinance · dato del 12 sept 2026, 10:35\u00a0ET')
+    expect(screen.getByText('VIX').parentElement!.textContent).toContain('Yahoo Finance · dato del 12 sept 2026, 10:35\u00a0ET')
     // `findByText` normaliza el espacio duro de «16:00 ET» a uno normal.
-    expect(await screen.findByText('finnhub, twelvedata · dato del 11 sept 2026, 16:00 ET')).toBeInTheDocument()
+    expect(await screen.findByText('Finnhub, Twelve Data · dato del 11 sept 2026, 16:00 ET')).toBeInTheDocument()
     expect(document.body.textContent).not.toMatch(/Sectores hoy/)
   })
 
@@ -178,7 +178,7 @@ describe('cotizaciones de Mercado con fecha, fuente y color de lo que se lee (re
     }))
     render(<MemoryRouter><DashboardPage /></MemoryRouter>)
     expect(
-      await screen.findByText('finnhub · datos del 11 sept 2026, 16:00 ET al 12 sept 2026, 10:35 ET'),
+      await screen.findByText('Finnhub · datos del 11 sept 2026, 16:00 ET al 12 sept 2026, 10:35 ET'),
     ).toBeInTheDocument()
   })
 })

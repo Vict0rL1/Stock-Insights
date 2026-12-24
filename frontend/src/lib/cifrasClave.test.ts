@@ -36,7 +36,7 @@ describe('cifras clave', () => {
     expect(per.frase).toBe(
       'Al precio de hoy pagas 55,8 veces lo que ganó por acción en su último ejercicio. Cuanto más alto, más crecimiento da por hecho el mercado.',
     )
-    expect(per.fuente).toBe('precio de finnhub y BPA de EDGAR (ejercicio 2025)')
+    expect(per.fuente).toBe('precio de Finnhub y BPA de EDGAR (ejercicio 2025)')
     expect(crecimiento).toMatchObject({ termino: 'crecimiento_implicito', valor: `30,1${NBSP}%` })
     // Con los supuestos con que se calcula: no es una previsión.
     expect(crecimiento.frase).toBe(
