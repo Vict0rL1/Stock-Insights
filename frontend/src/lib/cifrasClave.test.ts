@@ -47,6 +47,13 @@ describe('cifras clave', () => {
     )
   })
 
+  it('de algo que ya no cotiza, el PER no es «al precio de hoy» (Kenvue, 24 dic)', () => {
+    const a = structuredClone(analisis(completa))
+    Object.assign(a.mercado.precio, { ya_no_cotiza: true, publicado: '2026-10-30T20:00:00+00:00' })
+    expect(cifrasClave(a)[2].frase).toMatch(/^A su último precio \(30 oct 2026: no ha vuelto a cotizar\) se pagaban .* veces/)
+    expect(cifrasClave(analisis(completa))[2].frase).toMatch(/^Al precio de hoy pagas/)
+  })
+
   it('un motivo que ya acaba en punto no deja dos («…en el archivo .env..», 24 dic)', () => {
     const a = structuredClone(analisis(vacia))
     a.fundamentales = { ...a.fundamentales, motivo: 'SEC EDGAR, sin clave en el archivo .env.', metricas: {}, trimestre: null } as typeof a.fundamentales

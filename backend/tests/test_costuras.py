@@ -6,7 +6,7 @@ escala está un histórico guardado. Cada prueba cita lo que se veía."""
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -119,8 +119,25 @@ def test_un_historico_de_antes_del_desdoblamiento_no_gira_la_tendencia(splits, c
         return {"splits": splits}
 
     historia, barras = _historia("2024-05-31T12:00:00+00:00", 900.0)
-    salida, duda = analisis_empresa._barras_de_hoy(SimpleNamespace(get=get), "NVDA", historia, barras, cotizacion)
+    salida, duda = analisis_empresa.barras_de_hoy(SimpleNamespace(get=get), "NVDA", historia, barras, cotizacion)
     assert (salida[-1]["close"], duda) == (cierre, dudoso)
+
+
+def test_el_informe_no_cruza_un_historico_viejo_con_las_cuentas_de_hoy(pedir):  # noqa: F811
+    """El BPA va ya en la escala nueva y el histórico, bajado antes del 25×1, en la vieja: la
+    mediana de sus múltiplos salía 25 veces más alta."""
+    cuentas, splits, precio = BOOKING
+    hoy, bpa = AHORA.date(), 161.0 / 25
+    barras = [{"ts": (hoy - timedelta(days=30 * k)).isoformat(), "close": 23.3 * bpa / 1.1 ** (k / 12) * 25}
+              for k in range(48, -1, -1)]
+
+    class DeAntes(Servicio):
+        def get(self, tipo, params=None, **kw):
+            r = super().get(tipo, params, **kw)
+            return {**r, "as_of": "2026-04-01T12:00:00+00:00"} if tipo == "price_history" and r else r
+
+    pe = pedir(DeAntes(cuentas, splits, precio, barras=barras)).get("/api/deep-dive/X").json()["valuation"]["multiples"]["pe"]
+    assert 20 < pe["median"] < 30
 
 
 def test_lo_escrito_antes_de_abrir_se_compara_en_su_escala(monkeypatch):
@@ -189,3 +206,17 @@ def test_una_portada_no_se_compara_ni_se_paga(montar, session_factory):  # noqa:
         f.verificacion, f.doc_hash = {"documento": "comunicado"}, "otro"
         s.commit()
     assert c.get("/api/earnings/AAPL").json()["comparaciones"] == []
+
+
+# --- La misma empresa escrita de dos formas ----------------------------------------------------
+
+
+def test_la_ficha_reconoce_tu_berkshire_se_escriba_como_se_escriba(cartera):  # noqa: F811
+    c, servicio, factory = cartera
+    for forma in ("BRK.B", "BRK-B"):
+        servicio.cotiza(forma, 585.0)
+    _lote(factory, "BRK.B", 3.0, 470.0, 432.4, registrado=EN_JUNIO, abierta=EN_JUNIO)
+    for forma in ("BRK-B", "BRK.B"):
+        r = c.get(f"/api/empresa/{forma}/analisis?pares=false").json()
+        assert r["analisis"]["symbol"] == "BRK.B" and r["analisis"]["decision"]["owned"] is True
+        assert [p["symbol"] for p in r["repaso"]["posiciones"]] == ["BRK.B"]

@@ -51,9 +51,10 @@ from app.db.models import (
 from app.deps import get_service
 from app.etiquetas import lista_en_texto, nombre_de_pais
 from app.formato import decimales_precio, fmt_dinero, fmt_fecha, fmt_frente, fmt_num, fmt_precio, plural
+from app.instrumentos import buscar_instrumento
 from app.providers.base import DataNotFoundError
 from app.providers.router import AllProvidersFailedError
-from app.simbolos import Simbolo, con_guion, con_punto, validar_simbolo
+from app.simbolos import Simbolo, con_punto, validar_simbolo
 
 router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
 watchlist_router = APIRouter(prefix="/api/watchlist", tags=["watchlist"])
@@ -69,9 +70,7 @@ def get_or_create_instrument(session: Session, symbol: str, service=None) -> Ins
     «BRK-B» en cartera, la lista no la reconocía y podía decir «Comprar» de algo que ya
     tienes (24 dic). La que ya esté anotada de la otra forma se usa tal cual."""
     symbol = validar_simbolo(symbol)
-    formas = [symbol, con_punto(symbol), con_guion(symbol)]
-    anotadas = {i.symbol: i for i in session.execute(select(Instrument).where(Instrument.symbol.in_(formas))).scalars()}
-    instrument = next((anotadas[f] for f in formas if f in anotadas), None)
+    instrument = buscar_instrumento(session, symbol)
     if instrument is not None:
         return instrument
 

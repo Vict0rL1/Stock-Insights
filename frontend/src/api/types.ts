@@ -2645,7 +2645,7 @@ export interface AnalisisEmpresa {
   analizado_en: string
   mercado: {
     estado: string
-    precio: { valor: number | null; moneda: string | null; fuente: string | null; publicado: string | null; estado: string; motivo: string | null }
+    precio: { valor: number | null; moneda: string | null; fuente: string | null; publicado: string | null; estado: string; motivo: string | null; ya_no_cotiza?: boolean }
     sma200: number | null
     vol_diaria_pct: number | null
   }

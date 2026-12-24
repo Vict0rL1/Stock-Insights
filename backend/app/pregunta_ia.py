@@ -35,13 +35,14 @@ from app import datos
 from app import snapshots as sn
 from app.analysis.markets import DEFAULT_MARKET, MARKETS, parametros_lista_diaria
 from app.cache.cache import con_estado
-from app.db.models import Instrument, LlmOutput
+from app.db.models import LlmOutput
 from app.etiquetas import etiqueta
 from app.formato import fmt_compacto, fmt_fecha, fmt_frente, fmt_num, fmt_pct, fmt_precio, plural
 from app.llm.base import LLMProvider, LLMUnavailableError, una_a_la_vez
 from app.llm.coste import coste_estimado, coste_real
 from app.llm.pregunta_llm import MAX_PREGUNTA, SYSTEM, ZONA_MERCADO, construir_prompt, limpiar_pregunta
 from app.llm.signal_llm import FRONTERAS_ETIQUETA
+from app.instrumentos import buscar_instrumento
 from app.providers.base import DataNotFoundError
 from app.providers.router import AllProvidersFailedError
 from app.registro import log
@@ -490,7 +491,7 @@ def _bloque_ficha(session: Session, simbolo: str, lista: dict | None,
     if snap is not None:
         lineas.append(f"Último análisis de su ficha (congelado el {_fecha_dato(sn.iso_utc(snap.creado_en))}):")
         lineas.extend(_texto_analisis((snap.contexto or {}).get("analisis") or {}))
-    instrumento = session.execute(select(Instrument).where(Instrument.symbol == simbolo)).scalar_one_or_none()
+    instrumento = buscar_instrumento(session, simbolo)
     nombre = getattr(instrumento, "name", None)
     return {
         "clave": "ficha",

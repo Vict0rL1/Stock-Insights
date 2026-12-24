@@ -54,6 +54,7 @@ from app.analysis.valuation import PERFIL_DE_OTRA_FECHA, SIN_PERFIL, base_de_acc
 from app.db.models import Instrument, Thesis, ThesisTrigger
 from app.etiquetas import etiqueta
 from app.formato import fmt_pct, plural
+from app.instrumentos import buscar_instrumento
 from app.providers.base import DataNotFoundError
 from app.providers.router import TODAS_FALLARON, AllProvidersFailedError
 from app.registro import log
@@ -136,7 +137,7 @@ def _crecimiento(nuevo: dict, viejo: dict) -> float | None:
 # --- Secciones ----------------------------------------------------------------
 
 
-def _barras_de_hoy(service, symbol: str, historia: dict | None, barras: list[dict],
+def barras_de_hoy(service, symbol: str, historia: dict | None, barras: list[dict],
                    cotizacion: float | None) -> tuple[list[dict], bool]:
     """(las barras en la escala de acciones de hoy, si no se sabe que lo estén).
 
@@ -173,7 +174,7 @@ def seccion_mercado(service, symbol: str, ahora: datetime) -> tuple[dict, dict]:
     # y la del mismo día solo si se descargó antes (su cierre llega por la tarde).
     obtenida = (historia or {}).get("as_of")
     barras = [b for b in barras if pit.barra_disponible(b.get("ts"), ahora, obtenida)]
-    barras, dudoso = _barras_de_hoy(service, symbol, historia, barras, datos.precio((quote or {}).get("price")))
+    barras, dudoso = barras_de_hoy(service, symbol, historia, barras, datos.precio((quote or {}).get("price")))
     resumen = _price_summary(pd.Series([float(b["close"]) for b in barras], dtype="float64")) if barras else None
 
     if quote is not None and pit.descargado_a_tiempo(quote.get("as_of"), ahora) is False:
@@ -824,7 +825,10 @@ def analizar(
 
     ahora = ahora or datetime.now(timezone.utc)
     symbol = symbol.strip().upper()
-    instrument = session.execute(select(Instrument).where(Instrument.symbol == symbol)).scalar_one_or_none()
+    instrument = buscar_instrumento(session, symbol)
+    if instrument is not None:
+        # Como está anotada: su posición, su repaso y sus instantáneas van con ese símbolo.
+        symbol = instrument.symbol
 
     mercado, bloque_precio = seccion_mercado(service, symbol, ahora)
     financials, fallo_f = _traer(service, "financials", symbol=symbol)

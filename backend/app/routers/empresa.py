@@ -95,7 +95,8 @@ def analisis(
     # llegado a tu stop» con el mismo precio (revisión 15, costuras H1): si la
     # decisión y el repaso discrepan, la ficha avisa con el repaso. Fuera de
     # `analisis`: no se congela, es de ahora, como en Hoy.
-    respuesta["repaso"] = repaso_con_la_lista_guardada(session, service, simbolos={symbol})
+    respuesta["repaso"] = repaso_con_la_lista_guardada(
+        session, service, simbolos={respuesta["analisis"]["symbol"]})
     return respuesta
 
 

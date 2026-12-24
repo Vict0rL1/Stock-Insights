@@ -35,10 +35,10 @@ from app.db.models import (
     EarningsAnalysis,
     EventActual,
     Expectation,
-    Instrument,
     Thesis,
     ThesisTrigger,
 )
+from app.instrumentos import buscar_instrumento
 from app.providers.base import DataNotFoundError
 from app.providers.router import AllProvidersFailedError
 from app.registro import log
@@ -575,7 +575,7 @@ def _anotar_modelo(x: dict, fin: str, previas: list[Expectation], sin: list[str]
 
 
 def _reglas_de_tesis(session: Session, symbol: str, trimestres: list[dict], ahora: datetime) -> list[dict]:
-    inst = session.execute(select(Instrument).where(Instrument.symbol == symbol)).scalar_one_or_none()
+    inst = buscar_instrumento(session, symbol)
     if inst is None:
         return []
     salida = []
@@ -774,7 +774,7 @@ def evaluar(session: Session, evento: CatalystEvent, ahora: datetime | None = No
     """El evento frente a sus expectativas. Con `ahora`, solo lo registrado
     entonces: el resumen de un análisis del 1 de noviembre leía el guidance
     anotado el 5 y contaba expectativas del 10 (revisión de A4)."""
-    inst = session.execute(select(Instrument).where(Instrument.symbol == evento.symbol)).scalar_one_or_none()
+    inst = buscar_instrumento(session, evento.symbol)
     disparadores = []
     if inst is not None:
         for tesis in session.execute(select(Thesis).where(Thesis.instrument_id == inst.id)).scalars():

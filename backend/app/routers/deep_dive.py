@@ -8,6 +8,7 @@ puedas leer el informe entero sin gastar nada en Claude.
 from __future__ import annotations
 
 from app import desdoblamientos
+from app.analisis_empresa import barras_de_hoy
 from app.formato import fmt_compacto, fmt_fecha, fmt_frente, fmt_num, fmt_pct, fmt_precio
 from app.llm.signal_llm import FRONTERAS_ETIQUETA
 
@@ -172,10 +173,13 @@ def deep_dive(
     filings_payload, filings_caidos = _consultar(service, "filings", symbol=symbol)
     filings_payload = filings_payload or {}
 
+    # El histórico vive horas en la caché y las cuentas van ya en la escala de hoy: con un
+    # desdoblamiento entre medias, los múltiplos de cada año saldrían multiplicados.
+    barras, _ = barras_de_hoy(service, symbol, history, (history or {}).get("bars", []), (quote or {}).get("price"))
     valuation = valuation_vs_history(
         periods,
         filings_payload.get("filings", []),
-        (history or {}).get("bars", []),
+        barras,
         (quote or {}).get("price"),
         years=history_years,
         fuente_precios=(history or {}).get("source"),
