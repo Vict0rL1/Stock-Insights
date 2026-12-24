@@ -1346,6 +1346,11 @@ más importaban: con Finnhub colgado, abrir la lista guardada tardaba 33 s; con 
 enseñaba las compras y el registro del día se guardaba sin ellas; la IA podía decir «Comprar» de una acción que
 Explorar tenía aplazada; y sin red, el calendario tapaba el aviso de que el precio era viejo.
 
+Una segunda ronda miró solo esos arreglos y encontró ocho más: la lista esperaba 2 s y los reintentos duran 3, así
+que con una clave rechazada decía siempre «Finnhub está tardando en contestar»; y con el calendario caído por la
+tarde, un día ya registrado decía que no lo estaba y una venta nueva no entraba. Cuatro salían de lo mismo, no
+recordar bien lo último que se supo: ahora hay una sola memoria, que apunta el resultado de cualquier consulta.
+
 ## Informe del repaso de seguridad (0.9)
 
 | Punto | Estado | Detalle |

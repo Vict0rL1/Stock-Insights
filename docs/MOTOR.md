@@ -348,11 +348,16 @@ hay que recuperar.
 La lista se guarda 6 h y un fallo puede durar un minuto: al servirla, si se puntuó sin
 calendario, se vuelve a preguntar y se deciden otra vez las filas que esperaban por él
 (`_calendario_al_servir`). Sin hacer esperar: como mucho 2 s, y tras un fallo no insiste
-hasta pasado un minuto (`calendario.volver_a_consultar`). El calendario no compite por
-la cuota con la puntuación, que va de fondo: es una llamada y decide la lista entera.
-Un día con compras aplazadas no se congela, como con una fuente caída: guardaba solo lo
-de «Evitar» y constaba como registrado. Se congela con la primera lista que se puntúe
-con el calendario, y mientras tanto se dice (`instantaneas.sin_congelar`).
+hasta pasado un minuto (`calendario.volver_a_consultar`); si la respuesta no llega a
+tiempo, el motivo es el último que se supo, lo preguntara la lista, la ficha o quien
+fuera. El calendario no compite por la cuota con la puntuación, que va de fondo: es una
+llamada y decide la lista entera.
+
+Si las compras van aplazadas y el día aún no tiene registro, no se congela, como con una
+fuente caída: guardaba solo lo de «Evitar» y constaba como registrado. Se congela con la
+primera lista que se puntúe con el calendario, y mientras tanto se dice
+(`instantaneas.sin_congelar`). Con el día ya registrado se congela como siempre: no
+cambia lo de la mañana y una venta de la tarde entra.
 
 El filtro de la media de 200 sesiones es el que evita el error caro de este
 tipo de modelo: comprar algo *barato porque sigue cayendo*. Una empresa puede

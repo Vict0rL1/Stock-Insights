@@ -519,7 +519,7 @@ function SummaryStrip({
           ? 'sin lista corta'
           : sinSitio > 0
             ? `${sinSitio === ideas ? 'ninguna cabe' : `${sinSitio} sin sitio`} hoy en tu cartera`
-            : acciones.aplazadas > 0
+            : acciones.aplazadas > 0 && acciones.comprar === 0
               ? `${fmtNum(acciones.aplazadas, 0)} ${plural(acciones.aplazadas, 'espera', 'esperan')} al calendario de resultados`
               : `de ${acciones.comprar} que califican`,
       vista: 'ideas',
@@ -1710,8 +1710,9 @@ export function TodayPage({ incrustada = false }: { incrustada?: boolean } = {})
             </div>
           ) : view === 'ideas' && data.shortlist ? (
             <div className="space-y-4">
-              {/* Con compras aplazadas, el aviso de arriba ya dice lo mismo. */}
-              {!aplazadas && (
+              {/* Con todas las compras aplazadas, el aviso de arriba ya dice lo mismo. Si
+                  queda alguna, la nota habla de ellas. */}
+              {(!aplazadas || acciones.comprar > 0) && (
                 <p className="text-xs leading-relaxed text-slate-500">
                   {data.shortlist.nota}
                 </p>

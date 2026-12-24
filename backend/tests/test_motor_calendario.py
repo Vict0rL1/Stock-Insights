@@ -216,6 +216,60 @@ def test_reintentar_pregunta_siempre(session_factory):
     assert calendario.consultar(sv, date(2026, 12, 24), 7).falta is None
 
 
+def test_con_una_clave_rechazada_el_motivo_es_la_clave_y_no_que_tarda(session_factory, monkeypatch):
+    """El router reintenta durante 3 s y la lista espera 2: con un 401 al instante, cada
+    visita se rendía antes de saberlo y Explorar decía «Finnhub está tardando en contestar»."""
+    monkeypatch.setattr(calendario, "ESPERA_AL_SERVIR", 0.02)
+    monkeypatch.setattr(calendario, "REPETIR_TRAS_UN_FALLO", 0)
+    fh = _Finnhub()
+    fh.fallo = "finnhub: API key inválida o sin permiso"
+    router = DataRouter({"finnhub": fh}, RateLimiter(session_factory, {"finnhub": (1000, 60)}), sleep=lambda s: time.sleep(0.1))
+    sv, dia = MarketDataService(router, CacheStore(session_factory)), date(2026, 12, 24)
+    # Recién arrancada la app no se sabe nada: vale el motivo con que se guardó la lista.
+    assert calendario.volver_a_consultar(sv, dia, 7, "Finnhub: HTTP 502.").motivo == "Finnhub: HTTP 502."
+    time.sleep(0.5)
+    for _ in range(2):
+        cal = calendario.volver_a_consultar(sv, dia, 7, "Finnhub: HTTP 502.")
+        assert cal.falta == CALENDARIO_CAIDO and cal.motivo == "Finnhub: API key inválida o sin permiso."
+
+
+def test_lo_que_consigue_otra_pantalla_vale_para_la_lista(session_factory):
+    fh = _Finnhub()
+    fh.fallo = "finnhub: HTTP 502"
+    sv, dia = _servicio_real(session_factory, fh), date(2026, 12, 24)
+    assert calendario.volver_a_consultar(sv, dia, 7).falta == CALENDARIO_CAIDO
+    fh.fallo = None
+    calendario.consultar(sv, dia, 7)  # la ficha, antes de que pase el minuto
+    assert calendario.volver_a_consultar(sv, dia, 7).falta is None
+
+
+def test_dos_ventanas_de_dias_no_se_pisan_la_memoria(session_factory):
+    """En América, por la tarde, la ficha ya cuenta desde mañana (UTC) y la lista desde hoy."""
+    fh = _Finnhub()
+    fh.fallo = "finnhub: HTTP 502"
+    sv, hoy = _servicio_real(session_factory, fh), date(2026, 12, 24)
+    for dia in (hoy, hoy + timedelta(days=1)):
+        assert calendario.volver_a_consultar(sv, dia, 7).falta == CALENDARIO_CAIDO
+    antes = fh.llamadas
+    for dia in (hoy, hoy + timedelta(days=1), hoy):
+        calendario.volver_a_consultar(sv, dia, 7)
+    assert fh.llamadas == antes
+
+
+def test_sin_hilos_libres_no_se_queda_atascada(monkeypatch):
+    """Guardaba la consulta antes de arrancar el hilo: si no arrancaba, nadie la contestaba
+    nunca y las compras seguían aplazadas con Finnhub ya sano."""
+    sv = ServicioFalso(AHORA)
+
+    def sin_hilos(self):
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as m:
+        m.setattr(threading.Thread, "start", sin_hilos)
+        assert calendario.volver_a_consultar(sv, AHORA.date(), 7).falta == CALENDARIO_CAIDO
+    assert calendario.volver_a_consultar(sv, AHORA.date(), 7).falta is None
+
+
 def test_una_lista_guardada_no_espera_a_un_finnhub_colgado(monkeypatch):
     monkeypatch.setattr(calendario, "ESPERA_AL_SERVIR", 0.05)
     suelta = threading.Event()
@@ -308,6 +362,47 @@ def test_un_dia_con_las_compras_aplazadas_no_consta_como_registrado(session_fact
         assert {x.accion for x in s.query(DecisionSnapshot)} == {"comprar", "evitar"}
 
 
+def test_con_el_dia_ya_registrado_una_caida_por_la_tarde_no_lo_niega(session_factory):
+    """Decía «aún no se registra» con las diez decisiones de la mañana guardadas, y una
+    venta que aparecía por la tarde no entraba."""
+    with session_factory() as s:
+        manana = _puntuar(s, Lista())
+        tarde = _puntuar(s, Lista(), fallo="finnhub: HTTP 502")
+    assert manana["instantaneas"]["guardadas"] > 0
+    assert tarde["instantaneas"]["sin_congelar"] is None and tarde["instantaneas"]["ya_existian"] > 0
+
+
+def test_puntuar_y_servir_en_la_misma_peticion_pregunta_una_vez(session_factory):
+    with session_factory() as s:
+        sv = Lista()
+        servida = _servir(s, sv, _puntuar(s, sv, fallo="finnhub: API key inválida o sin permiso"))
+    assert sv.pedidos == 1 and servida["calendario_sin_consultar"] == "Finnhub: API key inválida o sin permiso."
+
+
+def test_sin_clave_no_se_vuelve_a_decidir_lo_que_no_puede_cambiar(session_factory, sin_memoria, monkeypatch):
+    """Es como se instala la app: eran las 500 filas en cada visita, para decir lo mismo."""
+    from app.routers import signals
+
+    with session_factory() as s:
+        sv, d = Lista(), {f: _puntuar(s, Lista(), fallo=f) for f in (SIN_CLAVE, "finnhub: HTTP 502")}
+        assert _acciones(d[SIN_CLAVE], "comprar") and not _acciones(d["finnhub: HTTP 502"], "comprar")
+        monkeypatch.setattr(signals, "_decision_segura", lambda *a, **kw: pytest.fail("no hacía falta"))
+        for fallo, lista in d.items():
+            assert _servir(s, sv, lista, fallo=fallo)["signals"]
+
+
+def test_la_que_vendes_con_el_calendario_caido_dice_por_que_espera(session_factory, sin_memoria):
+    with session_factory() as s:
+        sv = Lista()
+        d = _puntuar(s, sv)
+        compras = _acciones(d, "comprar")
+        una = next(x for x in d["signals"] if x["symbol"] in compras)
+        una["decision"] = {**una["decision"], "owned": True, "action": "mantener"}
+        servida = _servir(s, sv, d, fallo="finnhub: HTTP 502")
+    assert _acciones(servida, "comprar") == compras - {una["symbol"]}
+    assert servida["calendario_sin_consultar"] == "Finnhub: HTTP 502."
+
+
 def test_cuando_el_calendario_vuelve_la_lista_guardada_ya_no_aplaza(session_factory, sin_memoria):
     """La lista vive 6 h: un fallo de un minuto al puntuar la dejaba sin compras toda la tarde."""
     with session_factory() as s:
@@ -341,7 +436,8 @@ def test_poner_o_quitar_la_clave_cambia_la_lista_guardada(session_factory, sin_m
         con = _servir(s, sv, avisa, fallo=None,
                       eventos=[{"symbol": una, "date": datetime.now(timezone.utc).date().isoformat()}])
         assert _acciones(con, "comprar") == _acciones(avisa, "comprar") - {una}
-        caida = _puntuar(s, sv, fallo="finnhub: HTTP 502")
+        caida = _puntuar(s, Lista(), fallo="finnhub: HTTP 502")  # otra: `sv` devolvería la guardada
+        assert _acciones(caida, "comprar") == set()
         assert _acciones(_servir(s, sv, caida, fallo=SIN_CLAVE), "comprar") == _acciones(avisa, "comprar")
 
 
@@ -369,14 +465,19 @@ def test_la_ia_no_cambia_la_lista_por_no_tener_el_calendario_guardado(session_fa
 
     with session_factory() as s:
         d = _puntuar(s, Lista(), fallo=SIN_CLAVE)
-        assert _acciones(_servir(s, SoloLoGuardado(object()), d), "comprar") == _acciones(d, "comprar")
+        assert _acciones(_servir(s, SoloLoGuardado(Lista()), d), "comprar") == _acciones(d, "comprar")
         # Y la aplazada sigue aplazada, también la que has vendido después de puntuarla.
         caida = _puntuar(s, Lista(), fallo="finnhub: HTTP 502")
         compras = _acciones(d, "comprar")
         vendida = next(x for x in caida["signals"] if x["symbol"] in compras)
         vendida["decision"] = {**vendida["decision"], "owned": True, "action": "mantener"}
-        servida = _servir(s, SoloLoGuardado(object()), caida)
+        servida = _servir(s, SoloLoGuardado(Lista()), caida)
         assert _acciones(servida, "comprar") == set() and _acciones(servida, "vigilar") >= compras
+        # Puntuada sin clave y, con una clave puesta que falla, aplazada en Explorar: la IA,
+        # que no puede preguntar, sabe lo mismo que supo Explorar.
+        sv = Lista()
+        assert _acciones(_servir(s, sv, d, fallo="finnhub: HTTP 502"), "comprar") == set()
+        assert _acciones(_servir(s, SoloLoGuardado(sv), d), "comprar") == set()
     texto = _bloque_lista(caida, "valido", "us_sp500")["texto"]
     assert "ninguna empresa pasa las reglas" not in texto and "no se pudo consultar el calendario" in texto
 

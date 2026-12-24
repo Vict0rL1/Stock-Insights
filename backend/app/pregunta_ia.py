@@ -82,6 +82,7 @@ class SoloLoGuardado:
     """
 
     def __init__(self, service):
+        self.servicio = service  # el de verdad, solo para lo que ya se sabe (`app/calendario.py`)
         self.cache = getattr(service, "cache", None)
 
     def get(self, data_type: str, **kwargs) -> dict:

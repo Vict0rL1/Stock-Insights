@@ -1346,23 +1346,32 @@ def decisiones_con_la_cartera_de_ahora(
     ]
 
 
-def _calendario_al_servir(payload: dict, senales: list[dict], service: MarketDataService) -> calendario.Calendario | None:
-    """El calendario de ahora, si alguna fila de la lista guardada se decidió sin él; si
-    no, None.
+def _decididas_sin_calendario(senales: list[dict]) -> list[dict]:
+    return [d for s in senales if (d := s.get("decision") or {}).get("sin_calendario") and not d.get("owned")]
 
-    Un fallo de Finnhub de un minuto, justo al puntuar, dejaba todas las compras aplazadas
-    las 6 h de la caché —una semana, la caducada— mientras la ficha ya decía «Comprar». Si
-    nadie puede preguntar («Pregúntale a la IA» solo lee lo guardado), lo que ya sabía la
-    lista: con otra cosa, a la IA le llegaba «Comprar» lo que Explorar tenía aplazado."""
-    decididas_sin_el = [d for s in senales if (d := s.get("decision") or {}).get("sin_calendario")]
-    if not decididas_sin_el:
+
+def _calendario_al_servir(
+    payload: dict, senales: list[dict], posiciones: dict[str, dict], service: MarketDataService
+) -> calendario.Calendario | None:
+    """El calendario de ahora, si algo de la lista guardada depende de él; si no, None.
+
+    Depende lo que se decidió sin él y lo que has vendido desde entonces. Un fallo de
+    Finnhub de un minuto, justo al puntuar, dejaba todas las compras aplazadas las 6 h de
+    la caché —una semana, la caducada— mientras la ficha ya decía «Comprar».
+
+    Si nadie puede preguntar («Pregúntale a la IA» solo lee lo guardado) ni se sabe nada,
+    lo que sabía la lista: con otra cosa, a la IA le llegaba «Comprar» lo que Explorar
+    tenía aplazado."""
+    sin_el = _decididas_sin_calendario(senales)
+    vendidas = any((s.get("decision") or {}).get("owned") and s.get("symbol") not in posiciones for s in senales)
+    if not sin_el and not vendidas:
         return None
-    cal = calendario.volver_a_consultar(service, date.today(), DIAS_RESULTADOS)
-    if cal.falta != calendario.NO_CONSULTADO:
-        return cal
-    aplazo = any(d.get("aplazada_por_calendario") for d in decididas_sin_el)
-    return calendario.Calendario(
-        cal.fechas, CALENDARIO_CAIDO if aplazo else calendario.SIN_CLAVE, payload.get("calendario_sin_consultar"))
+    motivo = payload.get("calendario_sin_consultar")
+    cal = calendario.volver_a_consultar(service, date.today(), DIAS_RESULTADOS, motivo)
+    if cal.falta == calendario.NO_CONSULTADO and sin_el:
+        aplazo = any(d.get("aplazada_por_calendario") for d in sin_el)
+        return calendario.Calendario(cal.fechas, CALENDARIO_CAIDO if aplazo else calendario.SIN_CLAVE, motivo)
+    return cal
 
 
 def _con_el_calendario_de_ahora(
@@ -1372,7 +1381,17 @@ def _con_el_calendario_de_ahora(
 
     Todas, no solo las compras: una de «Evitar» conservaba en «¿Qué la cambiaría?» «poder
     consultar el calendario» horas después de haberlo consultado. Las tuyas no dependen de
-    él. Es la misma función pura, con el precio y la puntuación de la lista."""
+    él. Es la misma función pura, con el precio y la puntuación de la lista.
+
+    Solo si algo puede cambiar. Sin clave de Finnhub, que es como se instala la app, son
+    las 500 filas en cada visita para volver a decir lo mismo."""
+    sin_el = _decididas_sin_calendario(senales)
+    if cal.falta == CALENDARIO_CAIDO:
+        cambia = bool(cal.fechas) or any(d.get("action") == "comprar" for d in sin_el)
+    else:
+        cambia = cal.falta is None or any(d.get("aplazada_por_calendario") for d in sin_el)
+    if not cambia:
+        return senales
     return [
         {**s, "decision": _decision_segura(s, None, reglas, clase=clase, resultados=cal)}
         if (d := s.get("decision") or {}).get("sin_calendario") and not d.get("owned") else s
@@ -1444,13 +1463,14 @@ def con_la_cartera_de_ahora(payload: dict, session: Session, service: MarketData
     reglas = _stored_rule_backtest(session, clase=clase)
     validacion = estado_de_las_reglas(reglas, clase)
     senales = _con_las_reglas_de_ahora(payload.get("signals") or [], reglas)
-    cal = _calendario_al_servir(payload, senales, service)
+    cal = _calendario_al_servir(payload, senales, posiciones, service)
     if cal is not None:
         senales = _con_el_calendario_de_ahora(senales, cal, reglas, clase)
     senales = decisiones_con_la_cartera_de_ahora(senales, posiciones, session, service, clase, resultados=cal)
     servida = {
         **{k: v for k, v in payload.items() if k != "calendario_sin_consultar"},
-        **({"calendario_sin_consultar": cal.motivo} if cal is not None and cal.falta else {}),
+        **({"calendario_sin_consultar": cal.motivo} if cal is not None and cal.falta not in (
+            None, calendario.NO_CONSULTADO) else {}),
         "signals": [{**s} for s in senales],
         "shortlist": _lista_corta_dimensionada(
             senales, posiciones, efectivo["usd"], efectivo.get("detalle"), efectivo_motivo=efectivo.get("motivo"),
@@ -1736,8 +1756,11 @@ def _today(
     # Por lo mismo, tampoco con las compras aplazadas porque el calendario ha fallado:
     # se guardaba solo lo que decía «Evitar» y el día constaba como registrado, aunque
     # a los cinco minutos la misma lista ya enseñara sus ideas (24 dic).
+    #
+    # Con el día ya registrado se congela como siempre: la primera decisión de cada una
+    # gana, así que no añade compras ni las quita, y una venta de esta tarde sí entra.
     aplazadas = sum(1 for s in ranked if s["decision"].get("aplazada_por_calendario"))
-    if complete and aplazadas:
+    if complete and aplazadas and not snapshots.dia_registrado(session, f"hoy:{market}", datetime.now(timezone.utc)):
         payload["instantaneas"] = {
             "guardadas": 0, "ya_existian": 0, "error": None,
             "sin_congelar": (

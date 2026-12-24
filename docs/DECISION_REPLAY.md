@@ -51,7 +51,8 @@ cuota no pudo dar, sus cuentas o su precio (`fallidas`, `router.fallo_de_las_fue
 con EDGAR dando 503 y Finnhub sin cuota para un sector entero, la lista salía `complete`
 y «evitar» salía de 442 empresas en vez de 502; FE quedaba congelado como «evitar»
 y, al volver las fuentes el mismo día, la lista entera decía A (revisión 15, H1).
-Ni una con las compras aplazadas porque el calendario de resultados ha fallado.
+Ni una con las compras aplazadas porque el calendario de resultados ha fallado, si el
+día aún no tiene registro.
 «No la tengo» no se arregla reintentando; una caída, sí. Un día sin lista
 completa no tiene instantánea de la lista, y Explorar lo dice junto a la
 cobertura parcial («La decisión de hoy aún no se registra en el historial…»). El análisis de empresa

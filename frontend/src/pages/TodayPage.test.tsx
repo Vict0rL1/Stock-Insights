@@ -71,6 +71,25 @@ describe('Hoy sin candidatas', () => {
     expect(document.body.textContent).not.toContain(hoy.shortlist.nota)
   })
 
+  it('con una sola aplazada entre muchas compras, la nota y el recuento siguen hablando de las demás', async () => {
+    const completas = (hoyCompleto as { rutas: Record<string, { status: number; json: unknown }> }).rutas
+    const hoy = structuredClone(Object.entries(completas).find(([r]) => r.startsWith('/api/signals/today'))![1].json) as {
+      signals: { decision: Record<string, unknown> }[]
+      shortlist: { nota: string }
+    }
+    const fila = hoy.signals[hoy.signals.length - 1]
+    fila.decision = { ...fila.decision, action: 'vigilar', aplazada_por_calendario: true }
+    vi.stubGlobal('fetch', vi.fn(async (e: RequestInfo | URL) => {
+      const url = typeof e === 'string' ? e : e instanceof URL ? e.pathname + e.search : e.url
+      const r = url.startsWith('/api/signals/today') ? { status: 200, json: hoy } : completas[url]
+      return new Response(JSON.stringify(r ? r.json : {}), { status: r ? r.status : 404 })
+    }))
+    render(<MemoryRouter><TodayPage /></MemoryRouter>)
+    await screen.findByText(/^1 empresa cumple las reglas de compra, pero espera/)
+    expect(screen.getByText(hoy.shortlist.nota)).toBeInTheDocument()
+    expect(screen.queryByText('1 espera al calendario de resultados')).toBeNull()
+  })
+
   it('una lista guardada sin la banda en `thresholds` la nombra sin suponer su cifra', () => {
     expect(bandaDeEntrada({ favorable: 0.35, desfavorable: -0.35 })).toBe('con el margen de su banda')
     expect(bandaDeEntrada({ favorable: 0.35, desfavorable: -0.35, banda_tendencia_entrar_pct: 2.5 })).toBe('+ 2,5\u00a0%')
