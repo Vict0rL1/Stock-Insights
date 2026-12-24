@@ -85,12 +85,25 @@ def _metricas(monkeypatch, **info) -> dict:
     return _proveedor(monkeypatch, info=info)[0].get_fundamentals("X")["metrics"]
 
 
-def test_los_multiplos_que_mezclan_monedas_faltan_en_vez_de_mentir(monkeypatch):
-    # Sony: 153.000 M$ de capitalización entre ingresos en yenes.
+def test_el_ps_que_mezcla_monedas_falta_en_vez_de_mentir(monkeypatch):
+    # Sony: 153.000 M$ de capitalización entre ingresos en yenes. Su P/B, en cambio,
+    # sí lo da bien Yahoo: cuadra con el PER por el ROE.
     m = _metricas(monkeypatch, currency="USD", financialCurrency="JPY", trailingPE=19.69,
                   priceToSalesTrailing12Months=0.011791075, priceToBook=2.849, returnOnEquity=0.15)
-    assert m["ps_ttm"] is None and m["pb"] is None
+    assert m["ps_ttm"] is None and m["pb"] == 2.849
     assert m["pe_ttm"] == 19.69 and m["roe"] == 0.15  # estos no cruzan monedas
+
+
+@pytest.mark.parametrize("symbol, pe, roe, pb, bueno", [
+    # PER, ROE y P/B que dio Yahoo el 24-dic, y si el P/B es el de verdad.
+    ("ASML", 33.96, 0.65636, 1172.06, False), ("TM", 10.167, 0.11584, 17.673, False),
+    ("SAP", 25.22, 0.18178, 63.547, False), ("TSM", 22.851, 0.4186, 67.2, False),
+    ("TD", 15.417, 0.13527, 2.038, True), ("SHOP.TO", 114.87, 0.16833, 18.404, True),
+    ("NVO", 9.944, 0.58384, 5.291, True), ("NIO", None, -0.0958, 9.64, False),
+])
+def test_con_monedas_distintas_el_pb_se_coteja_con_el_per_y_el_roe(monkeypatch, symbol, pe, roe, pb, bueno):
+    m = _metricas(monkeypatch, currency="USD", financialCurrency="EUR", trailingPE=pe, returnOnEquity=roe, priceToBook=pb)
+    assert m["pb"] == (pb if bueno else None), symbol
 
 
 def test_los_peniques_no_son_otra_moneda_que_la_libra(monkeypatch):
@@ -252,3 +265,117 @@ def test_con_la_red_caida_no_se_afirma_que_no_existe(monkeypatch):
 def test_un_429_de_yahoo_es_un_limite_no_un_fallo_que_reintentar(monkeypatch):
     with pytest.raises(RateLimitError):
         _con_info_que_falla(monkeypatch, _ErrorHttp(429), SPY).get_fundamentals("DIS")
+
+
+# --- Lo que se guarda y lo que no --------------------------------------------------
+
+
+def test_una_descarga_a_medias_se_reintenta_y_si_sigue_a_medias_no_se_guarda(monkeypatch):
+    from app import validacion
+
+    dias = pd.bdate_range("2025-12-24", periods=251)
+    pedidos: list[str] = []
+
+    def download(tickers, **_):
+        # Yahoo corta tras el cuarto símbolo; a la segunda trae MSFT y nada más.
+        pedidos.append(tickers)
+        lista = tickers.split()
+        dan = lista[:4] if len(pedidos) == 1 else ["MSFT"]
+        return pd.concat({s: pd.DataFrame({"Close": [100.0 if s in dan else float("nan")] * 251}, index=dias)
+                          for s in lista}, axis=1)
+
+    monkeypatch.setattr("yfinance.download", download)
+    grupo = ["AAPL", "KO", "CVX", "V", "MSFT", "PEP", "JNJ", "PG", "XOM", "JPM"]
+    r = YFinanceProvider().get_bulk_momentum(grupo)
+    assert pedidos[1] == "MSFT PEP JNJ PG XOM JPM"  # solo las que faltaban
+    assert [s for s, p in r["prices"].items() if p] == ["AAPL", "KO", "CVX", "V", "MSFT"]
+    with pytest.raises(validacion.PayloadInvalido, match="a medias: sin precio 5 de 10"):
+        validacion.validar("bulk_momentum", r)
+
+
+def test_los_desdoblamientos_del_ano_vienen_con_la_descarga_masiva(monkeypatch):
+    dias = pd.bdate_range("2025-12-24", periods=251)
+    splits = [0.0] * 251
+    splits[70] = 25.0
+
+    def download(_tickers, **kw):
+        assert kw["actions"] is True
+        return pd.concat({"BKNG": pd.DataFrame({"Close": [150.0] * 251, "Stock Splits": splits}, index=dias),
+                          "KO": pd.DataFrame({"Close": [60.0] * 251, "Stock Splits": [0.0] * 251}, index=dias)}, axis=1)
+
+    monkeypatch.setattr("yfinance.download", download)
+    r = YFinanceProvider().get_bulk_momentum(["BKNG", "KO"])
+    assert r["splits"] == {"BKNG": [{"fecha": dias[70].strftime("%Y-%m-%d"), "factor": 25.0}]}
+
+
+def test_unas_pocas_sin_precio_no_tiran_la_descarga():
+    from app import validacion
+
+    p = {"prices": {f"S{i}": (None if i < 3 else {"last": 1.0}) for i in range(10)}, "momentum": {}}
+    assert validacion.validar("bulk_momentum", p) is p
+
+
+def test_que_no_llegue_ninguna_no_es_que_no_existan(monkeypatch):
+    monkeypatch.setattr("yfinance.download", lambda *_, **__: pd.DataFrame())
+    with pytest.raises(ProviderError) as exc:
+        YFinanceProvider().get_bulk_momentum(["AAPL", "KO"])
+    assert not isinstance(exc.value, DataNotFoundError)
+
+
+def _etf(monkeypatch, error: Exception | None, info=None):
+    ficha = info if info is not None else {"quoteType": "ETF", "longName": "Fondo"}
+
+    class Ticker:
+        def __init__(self, _):
+            self.info = ficha
+
+        @property
+        def funds_data(self):
+            raise error
+
+    monkeypatch.setattr("yfinance.Ticker", Ticker)
+    return YFinanceProvider()
+
+
+def test_un_429_al_leer_la_composicion_es_un_fallo_no_un_fondo_vacio(monkeypatch):
+    """Se guardaba siete días como «valido» y sin holdings."""
+    with pytest.raises(RateLimitError):
+        _etf(monkeypatch, _ErrorHttp(429)).get_etf_data("SPY")
+
+
+def test_un_fondo_que_no_publica_su_composicion_lo_dice(monkeypatch):
+    d = _etf(monkeypatch, KeyError("topHoldings")).get_etf_data("GLD")
+    assert d["top_holdings"] == [] and "no publica" in d["composicion_error"]
+
+
+def test_una_ficha_sin_tipo_no_dice_que_no_sea_un_etf(monkeypatch):
+    with pytest.raises(ProviderError) as exc:
+        _etf(monkeypatch, None, info={"trailingPegRatio": None}).get_etf_data("XIU.TO")
+    assert not isinstance(exc.value, DataNotFoundError)
+
+
+# --- Desdoblamientos y divisas -------------------------------------------------------
+
+
+def test_los_desdoblamientos_llegan_con_su_dia_y_su_factor(monkeypatch):
+    barras = SPY.assign(**{"Stock Splits": [0.0, 10.0, 0.0]})
+    r = _proveedor(monkeypatch, barras=barras)[0].get_splits("NVDA")
+    assert r["splits"] == [{"fecha": "2026-12-22", "factor": 10.0}]
+    assert _proveedor(monkeypatch, barras=SPY)[0].get_splits("KO")["splits"] == []
+
+
+def test_el_tipo_de_cambio_de_yahoo_va_en_la_direccion_de_la_serie_de_fred(monkeypatch):
+    from app import validacion
+
+    cad, pedidos = _proveedor(monkeypatch, barras=_barras([("2026-12-22", 1.4281), ("2026-12-23", 1.4247)], "Europe/London"))
+    r = validacion.validar("macro", cad.get_macro("DEXCAUS", "2026-12-01"))
+    assert pedidos == ["CAD=X"] and r["points"][-1] == {"ts": "2026-12-23", "value": 1.4247}
+    eur, pedidos = _proveedor(monkeypatch, barras=_barras([("2026-12-23", 1.0866)], "Europe/London"))
+    assert eur.get_macro("DEXUSEU", "2026-12-01")["points"][0]["value"] == 1.0866 and pedidos == ["EURUSD=X"]
+
+
+def test_yahoo_no_finge_tener_las_demas_series_de_fred():
+    from app.providers.base import NotSupportedError
+
+    with pytest.raises(NotSupportedError):
+        YFinanceProvider().get_macro("T10Y2Y", "2026-01-01")

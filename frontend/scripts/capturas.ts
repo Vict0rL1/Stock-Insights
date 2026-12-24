@@ -7,11 +7,11 @@
  * backend de demostración (`backend/tests/fixtures/servidor_demo.py`, datos
  * ficticios del paquete de casos extremos y una base temporal: nunca tu
  * app.db), sirve el build con `vite preview` y fotografía cada pantalla a
- * 1440 px y a 390 px. Usa su propio puerto (8077) y no pisa la app si la
+ * 1440, 820 y 390 px. Usa su propio puerto (8077) y no pisa la app si la
  * tienes abierta.
  *
- * Salida: <carpeta>/<escenario>/<pantalla>_<ancho>.png. El conjunto «antes» del
- * plan está en docs/revision/.
+ * Salida: <carpeta>/<escenario>/<pantalla>_<ancho>.png. No se versionan: se
+ * regeneran cuando hacen falta.
  *
  * Si una pantalla no se puede fotografiar —no carga, sigue «Cargando…» o no
  * existe el botón que había que pulsar— se sigue con las demás y al final se

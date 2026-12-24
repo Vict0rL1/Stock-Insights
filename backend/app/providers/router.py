@@ -38,12 +38,15 @@ DEFAULT_SOURCE_ORDER: dict[str, list[str]] = {
     # Solo yfinance: Twelve Data recorta a 5000 barras sin avisar, y un recorte
     # silencioso aquí se leería como «esta posición no existía en 2008».
     "price_history_long": ["yfinance"],
+    "splits": ["yfinance"],
     "profile": ["finnhub", "yfinance"],
     "fundamentals": ["finnhub", "yfinance"],
     "financials": ["edgar"],
     "filings": ["edgar"],
     "filing_document": ["edgar"],
-    "macro": ["fred"],
+    # Yahoo solo tiene los tipos de cambio: sin clave de FRED, o con FRED caído, una
+    # posición en Toronto se quedaba fuera del total de la cartera.
+    "macro": ["fred", "yfinance"],
     "news": ["finnhub"],
     "earnings_calendar": ["finnhub"],
     "peers": ["finnhub"],
@@ -87,13 +90,15 @@ def _explicar(data_type: str, reasons: dict[str, str]) -> str:
     sin_clave = [etiqueta(n) for n, m in reasons.items() if m.startswith("no configurado")]
     sin_cuota = [etiqueta(n) for n, m in reasons.items() if m == SIN_CUOTA]
     otras = [_con_nombre(n, m) for n, m in reasons.items()
-             if m != SIN_CUOTA and not m.startswith("no configurado")]
+             if m not in (SIN_CUOTA, NO_SOPORTA) and not m.startswith("no configurado")]
     partes = list(otras)
     if sin_cuota:
         partes.append(f"{lista_en_texto(sin_cuota)} {'ha' if len(sin_cuota) == 1 else 'han'} llegado a su tope de "
                       "llamadas gratuitas (el de cada minuto se recupera solo: prueba dentro de un momento)")
     if sin_clave:
         partes.append(f"{lista_en_texto(sin_clave)}, sin clave en el archivo .env")
+    if not partes:
+        partes.append("ninguna de las configuradas lo ofrece")
     return f"{TODAS_FALLARON} para «{etiqueta(data_type)}». " + "; ".join(partes) + "."
 
 
@@ -281,13 +286,19 @@ class DataRouter:
                     no_encontrado[name] = str(exc)
                     last_error = f"no encontrado: {exc}"
                     break
-                except (NotSupportedError, ProviderError) as exc:
+                except NotSupportedError:
+                    # Tiene el tipo de dato pero no este en concreto (una serie que
+                    # no es una divisa, noticias a una fecha pasada). No se llamó a
+                    # nadie: ni cuenta como fallo ni gasta cuota.
+                    last_error = NO_SOPORTA
+                    break
+                except ProviderError as exc:
                     self.limiter.record(name, data_type, "error")
                     last_error = str(exc)
                     log("proveedor").warning(
                         "%s/%s falló (intento %d): %s", name, data_type, attempt + 1, exc
                     )
-                    if isinstance(exc, NotSupportedError) or attempt == RETRY_ATTEMPTS:
+                    if attempt == RETRY_ATTEMPTS:
                         break
                     self._sleep(RETRY_BASE_DELAY * (2**attempt))
             reasons[name] = last_error or "error desconocido"

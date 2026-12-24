@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
+from sqlalchemy.dialects.sqlite import insert
 
 from app.config import CACHE_TTL_SECONDS
 from app.datos import Estado
@@ -162,28 +164,17 @@ class CacheStore:
         ttl = self.ttls.get(data_type, 300)
         now = self._now()
         key = params_hash(params)
+        # Una sola instrucción, no «mirar y luego insertar»: dos peticiones a la vez
+        # del mismo dato nuevo veían las dos que no había fila, y la segunda moría con
+        # un IntegrityError teniendo el dato en la mano. La cartera entera salía como
+        # «No se pudo cargar» (12 de 25 aperturas de Inicio, revisión del 24 dic).
+        valores = {"payload": payload, "fetched_at": now, "expires_at": now + timedelta(seconds=ttl)}
         with self.session_factory() as session:
-            row = session.execute(
-                select(ApiCache).where(
-                    ApiCache.provider == "router",
-                    ApiCache.endpoint == data_type,
-                    ApiCache.params_hash == key,
-                )
-            ).scalar_one_or_none()
-            if row is None:
-                row = ApiCache(
-                    provider="router",
-                    endpoint=data_type,
-                    params_hash=key,
-                    payload=payload,
-                    fetched_at=now,
-                    expires_at=now + timedelta(seconds=ttl),
-                )
-                session.add(row)
-            else:
-                row.payload = payload
-                row.fetched_at = now
-                row.expires_at = now + timedelta(seconds=ttl)
+            session.execute(
+                insert(ApiCache)
+                .values(provider="router", endpoint=data_type, params_hash=key, **valores)
+                .on_conflict_do_update(index_elements=["provider", "endpoint", "params_hash"], set_=valores)
+            )
             session.commit()
 
 
@@ -195,16 +186,30 @@ class MarketDataService:
         self.cache = cache
         # (tipo, huella de parámetros) → (cuándo falló, motivo por fuente).
         self._fallos: dict[tuple[str, str], tuple[datetime, dict]] = {}
+        # Uno por dato: quien llega mientras otro lo descarga espera y lo lee de la
+        # caché, en vez de pagar la misma descarga dos veces.
+        self._cerrojos: dict[tuple[str, str], threading.Lock] = {}
+        self._cerrojo_maestro = threading.Lock()
 
     def get(self, data_type: str, **kwargs) -> dict:
         # Los kwargs con "_" son directivas para el router (p. ej. _order),
         # no parámetros del dato: quedan fuera de la clave de caché.
         cache_params = {k: v for k, v in kwargs.items() if not k.startswith("_")}
+        clave = (data_type, params_hash(cache_params))
         cached = self.cache.get(data_type, cache_params)
-        if cached is not None:
+        if cached is None:
+            with self._cerrojo_maestro:
+                cerrojo = self._cerrojos.setdefault(clave, threading.Lock())
+            with cerrojo:
+                return self._descargar(data_type, cache_params, clave, kwargs)
+        cached["estado"] = Estado.VALIDO.value
+        return cached
+
+    def _descargar(self, data_type: str, cache_params: dict, clave_fallo: tuple[str, str], kwargs: dict) -> dict:
+        cached = self.cache.get(data_type, cache_params)
+        if cached is not None:  # lo trajo otro mientras se esperaba
             cached["estado"] = Estado.VALIDO.value
             return cached
-        clave_fallo = (data_type, params_hash(cache_params))
         recordado = self._fallos.get(clave_fallo)
         if recordado is not None:
             cuando, motivos = recordado

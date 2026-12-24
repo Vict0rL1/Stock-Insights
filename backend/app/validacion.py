@@ -219,7 +219,41 @@ def _cadena_opciones(p: dict) -> dict:
     return p
 
 
+def _splits(p: dict) -> dict:
+    """Un factor que no es un número positivo no se puede aplicar a nada: se rechaza
+    entero, en vez de dejar una lista corta que se lea como «no hubo más»."""
+    if not isinstance(p.get("splits"), list):
+        raise PayloadInvalido("desdoblamientos sin lista")
+    for s in p["splits"]:
+        factor = datos.numero(s.get("factor")) if isinstance(s, dict) else None
+        if factor is None or factor <= 0 or not s.get("fecha"):
+            raise PayloadInvalido(f"desdoblamiento ilegible: {s!r}")
+    return p
+
+
+# Qué parte de un grupo puede faltar en la descarga masiva sin rechazarla. En el
+# S&P 500 faltan de verdad unas pocas; con más de una de cada tres, lo que pasó es
+# que Yahoo cortó a mitad.
+FALTAN_COMO_MUCHO = 1 / 3
+
+
+def _descarga_masiva(p: dict) -> dict:
+    """Una descarga cortada a mitad no es la respuesta. Se guardaba seis horas: la
+    lista puntuaba solo a las que habían llegado —y como la nota es relativa al
+    grupo, cambiaba también la de ellas— sin volver a preguntar aunque Yahoo se
+    recuperase al minuto (revisión del 24 dic)."""
+    precios = p.get("prices")
+    if not isinstance(precios, dict) or len(precios) < 3:
+        return p  # con uno o dos símbolos, que falte uno no dice nada del resto
+    faltan = [s for s, v in precios.items() if v is None]
+    if len(faltan) > len(precios) * FALTAN_COMO_MUCHO:
+        raise PayloadInvalido(f"descarga a medias: sin precio {len(faltan)} de {len(precios)} símbolos")
+    return p
+
+
 VALIDADORES = {
+    "splits": _splits,
+    "bulk_momentum": _descarga_masiva,
     "financials": _financieros,
     "options_chain": _cadena_opciones,
     "quote": _quote,

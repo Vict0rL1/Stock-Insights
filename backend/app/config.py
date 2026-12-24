@@ -85,6 +85,8 @@ CACHE_TTL_SECONDS: dict[str, int] = {
     # 2008 no se revisa: solo cambia la cola. Refrescarlo cada 6 h como el
     # corto sería descargar veinte años para enterarse del cierre de ayer.
     "price_history_long": 7 * 24 * 3600,
+    # Desdoblamientos: 24 h. El día que ocurre uno, el precio cambia de escala.
+    "splits": 24 * 3600,
     "profile": 24 * 3600,        # perfil de la empresa: 24 h
     "fundamentals": 24 * 3600,   # fundamentales TTM: 24 h
     "financials": 24 * 3600,     # estados financieros EDGAR: 24 h

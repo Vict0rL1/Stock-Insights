@@ -30,7 +30,7 @@ el término no es el de esta tabla o si su definición usa algo de la columna «
 | Valor en bolsa de la empresa | capitalización | | Precio por acciones en circulación. |
 | Calidad de la evidencia de una decisión | confianza | | Alta, media o baja; no es la probabilidad de acertar. |
 | Lo que tienes de un valor | posición | | Varios lotes del mismo símbolo son una posición. |
-| Todo lo que tienes | cartera | | «Mi cartera» (`/cartera`) junta Portafolio, Cartera, Tesis y Vigilancia en tres sub-pestañas (fase 3, 3.1 y 3.2); el menú deja de nombrar «Portafolio» cuando entra la navegación nueva. |
+| Todo lo que tienes | cartera | | «Mi cartera» (`/cartera`) junta Portafolio, Cartera, Tesis y Vigilancia en tres sub-pestañas (fase 3, 3.1 y 3.2). |
 | Lista de valores seguidos | lista de seguimiento | | En Mi cartera › Tesis y vigilancia ya se llama así; quedan «watchlist» en textos de otras pantallas y del backend. |
 | Previsión que publica la propia empresa | guidance de la dirección | | Extraída por IA con cita verificada; nunca se presenta como dato calculado. |
 | Ganancia o pérdida | P&L | | «realizado» (posiciones cerradas) y «no realizado» (abiertas). |

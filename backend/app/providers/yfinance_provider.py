@@ -17,6 +17,7 @@ from app.providers.base import (
     BASIC_FUNDAMENTAL_KEYS,
     DataNotFoundError,
     DataProvider,
+    NotSupportedError,
     ProviderError,
     RateLimitError,
     iso_utc,
@@ -39,6 +40,11 @@ _INFO_MAP = {
     "fiftyTwoWeekHigh": "week52_high",
     "fiftyTwoWeekLow": "week52_low",
 }
+
+# Cómo se pide la descarga masiva, la primera vez y la segunda.
+_MASIVA = {"period": "1y", "interval": "1d", "auto_adjust": True, "progress": False,
+           # `actions`: los desdoblamientos del año vienen en la misma respuesta.
+           "group_by": "ticker", "threads": True, "actions": True}
 
 _INTERVAL_MAP = {"1day": "1d", "1week": "1wk", "1month": "1mo"}
 
@@ -122,6 +128,11 @@ def _price_summary(closes) -> dict | None:
     }
 
 
+def _lista_de_splits(columna) -> list[dict]:
+    """La columna «Stock Splits» (0 los días normales) como la espera `app/desdoblamientos.py`."""
+    return [{"fecha": ts.strftime("%Y-%m-%d"), "factor": float(v)} for ts, v in columna.items() if v and v == v]
+
+
 def _clean(value):
     if value is None:
         return None
@@ -159,9 +170,20 @@ def _traducir(exc: Exception, symbol: str, que: str) -> Exception:
     return ProviderError(f"yfinance: {exc}")
 
 
+def _sin_datos_de_fondo() -> type[Exception]:
+    from yfinance.exceptions import YFDataException
+
+    return YFDataException
+
+
 # Un P/B de 0,001 no existe: es Yahoo dividiendo el precio de una clase entre el
 # valor contable de otra (BRK-B: 585 $ entre los 536.413 $ de la clase A).
 PB_MINIMO_CREIBLE = 0.02
+# Precio/valor contable = (precio/beneficio) × (beneficio/valor contable): el P/B
+# tiene que parecerse al PER por el ROE. Entre las que cotizan en una moneda y
+# publican en otra, las que Yahoo lee bien quedan a menos del doble (Sony, NVO, RY,
+# SHOP, UL) y las que lee mal, a cinco veces o más (ASML 53, Toyota 15, SAP 14).
+PB_FACTOR_COHERENTE = 3
 
 
 def _misma_moneda(info: dict) -> bool:
@@ -177,18 +199,27 @@ def _misma_moneda(info: dict) -> bool:
 def _multiplos_creibles(metrics: dict, info: dict) -> dict:
     """Quita los múltiplos que Yahoo calcula mal. Falta el dato, y se ve que falta.
 
-    - P/S y P/B de una empresa que cotiza en una moneda y publica en otra: Yahoo
-      divide dólares entre yenes. Con datos reales (24 dic), Sony salía con un P/S
-      de 0,012, Toyota de 0,005 y ASML con un P/B de 1.172. El screener y el
-      factor de valor los ponían en los extremos de cualquier lista.
+    - El P/S de una empresa que cotiza en una moneda y publica en otra: Yahoo divide
+      dólares entre yenes. Con datos reales (24 dic), Sony salía con un P/S de 0,012
+      y Toyota de 0,005, los más baratos de cualquier lista.
+    - Su P/B, solo si no cuadra con su PER y su ROE (o no hay con qué cotejarlo). El
+      valor contable sí lo convierte Yahoo casi siempre, pero no siempre: ASML salía
+      con un P/B de 1.172. Quitarlo en todas borraba el bueno de TD y Shopify.
     - Un P/B por debajo de `PB_MINIMO_CREIBLE`.
     - Un margen bruto de exactamente 0: es como Yahoo escribe «no aplica» en los
       bancos (JPM, RY, TD), y se leía como que no ganan nada antes de gastos.
     """
     limpias = dict(metrics)
-    if not _misma_moneda(info):
-        limpias["ps_ttm"] = limpias["pb"] = None
     pb = limpias.get("pb")
+    if not _misma_moneda(info):
+        limpias["ps_ttm"] = None
+        per, roe = limpias.get("pe_ttm"), limpias.get("roe")
+        esperado = per * roe if per is not None and roe is not None else None
+        if pb is not None and not (
+            esperado is not None and esperado > 0
+            and esperado / PB_FACTOR_COHERENTE <= pb <= esperado * PB_FACTOR_COHERENTE
+        ):
+            pb = limpias["pb"] = None
     if pb is not None and 0 < pb < PB_MINIMO_CREIBLE:
         limpias["pb"] = None
     if limpias.get("gross_margin") == 0:
@@ -203,6 +234,8 @@ class YFinanceProvider(DataProvider):
             "quote",
             "price_history",
             "price_history_long",
+            "splits",
+            "macro",
             "options_chain",
             "profile",
             "fundamentals",
@@ -343,6 +376,39 @@ class YFinanceProvider(DataProvider):
             "bars": bars,
             "desde": bars[0]["ts"],
             "hasta": bars[-1]["ts"],
+            "as_of": iso_utc(),
+        }
+
+    def get_splits(self, symbol: str) -> dict:
+        try:
+            df = self._ticker(symbol).history(period="max", interval="1d", auto_adjust=False, actions=True)
+        except Exception as exc:
+            raise _traducir(exc, symbol, "desdoblamientos") from exc
+        return {
+            "symbol": symbol.upper(),
+            "splits": _lista_de_splits(df["Stock Splits"]) if "Stock Splits" in getattr(df, "columns", []) else [],
+            "as_of": iso_utc(),
+        }
+
+    def get_macro(self, series_id: str, start: str) -> dict:
+        """Solo los tipos de cambio, con la forma y la DIRECCIÓN de la serie de FRED
+        que sustituyen: «CAD=X» son dólares canadienses por uno de EE. UU., como
+        DEXCAUS; «EURUSD=X», dólares por euro, como DEXUSEU (`fx.SERIES`). La banda de
+        cordura los comprueba igual en la frontera (`validacion._macro`)."""
+        moneda = fx.moneda_de_serie(series_id)
+        if moneda is None:
+            raise NotSupportedError(f"yfinance: {series_id} no es un tipo de cambio")
+        par = f"{moneda}=X" if fx.SERIES[moneda]["por_usd"] else f"{moneda}USD=X"
+        try:
+            df = self._ticker(par).history(start=start, interval="1d", auto_adjust=False)
+        except Exception as exc:
+            raise _traducir(exc, par, "tipo de cambio") from exc
+        cierres = df["Close"].dropna() if df is not None and not df.empty else []
+        if len(cierres) == 0:
+            raise DataNotFoundError(f"yfinance: sin tipo de cambio para {moneda}")
+        return {
+            "series_id": series_id,
+            "points": [{"ts": ts.strftime("%Y-%m-%d"), "value": float(v)} for ts, v in cierres.items()],
             "as_of": iso_utc(),
         }
 
@@ -496,22 +562,39 @@ class YFinanceProvider(DataProvider):
         if not symbols:
             return {"momentum": {}, "prices": {}, "as_of": iso_utc()}
         try:
-            data = _yf().download(
-                " ".join(con_guion(s) for s in symbols),
-                period="1y",
-                interval="1d",
-                auto_adjust=True,
-                progress=False,
-                group_by="ticker",
-                threads=True,
-            )
+            data = _yf().download(" ".join(con_guion(s) for s in symbols), **_MASIVA)
         except Exception as exc:
             raise ProviderError(f"yfinance: descarga masiva falló: {exc}") from exc
         if data is None or data.empty:
-            raise DataNotFoundError("yfinance: sin datos para el universo")
+            if len(symbols) > 1:
+                # Que no exista NINGUNA empresa de un grupo no es creíble: Yahoo no
+                # contestó. Como «no existe» no se podía servir la copia de hace un rato.
+                raise ProviderError("yfinance: la descarga masiva llegó vacía")
+            raise DataNotFoundError(f"yfinance: sin datos para {symbols[0]}")
 
+        out, prices, splits = self._leer_masiva(data, symbols)
+        # Las que llegaron vacías se piden una vez más: con Yahoo racionando, la mitad
+        # de un sector volvía sin precio y al segundo intento estaba.
+        faltan = [s for s in symbols if prices[s] is None]
+        if faltan and len(faltan) < len(symbols):
+            try:
+                segunda = _yf().download(" ".join(con_guion(s) for s in faltan), **_MASIVA)
+            except Exception as exc:  # noqa: BLE001 — la primera ya vale por sí sola
+                logger.warning("yfinance: el segundo intento de %d símbolos falló: %s", len(faltan), exc)
+            else:
+                if segunda is not None and not segunda.empty:
+                    otras, otros_precios, otros_splits = self._leer_masiva(segunda, faltan)
+                    out.update(otras)
+                    prices.update(otros_precios)
+                    splits.update(otros_splits)
+        # `splits`: solo los que tuvieron alguno en el año; el resto, «ninguno».
+        return {"momentum": out, "prices": prices, "splits": splits, "as_of": iso_utc()}
+
+    @staticmethod
+    def _leer_masiva(data, symbols: list[str]) -> tuple[dict[str, float | None], dict[str, dict | None], dict[str, list]]:
         out: dict[str, float | None] = {}
         prices: dict[str, dict | None] = {}
+        splits: dict[str, list] = {}
         for symbol in symbols:
             # Una descarga de 500 empresas contra un scraper no oficial trae
             # rarezas: tickers ausentes, columnas duplicadas, series vacías.
@@ -526,6 +609,9 @@ class YFinanceProvider(DataProvider):
                 closes = (data[con_guion(symbol)]["Close"] if agrupado else data["Close"]).dropna()
 
                 prices[symbol] = _price_summary(closes)
+                hoja = data[con_guion(symbol)] if agrupado else data
+                if "Stock Splits" in hoja and (suyos := _lista_de_splits(hoja["Stock Splits"])):
+                    splits[symbol] = suyos
 
                 # ~252 sesiones/año, ~21/mes: de t−12m a t−1m (se excluye el
                 # último mes para evitar la reversión de corto plazo).
@@ -538,7 +624,7 @@ class YFinanceProvider(DataProvider):
                 logger.warning("yfinance: datos inesperados para %s", symbol)
                 out[symbol] = None
                 prices[symbol] = None
-        return {"momentum": out, "prices": prices, "as_of": iso_utc()}
+        return out, prices, splits
 
     def get_etf_data(self, symbol: str) -> dict:
         """Composición de ETF vía Yahoo. Es la única fuente gratuita razonable
@@ -547,6 +633,9 @@ class YFinanceProvider(DataProvider):
         pueden traer retraso. Todo es best-effort: lo que falte queda en None.
         """
         info = self._info(symbol, "ficha")
+        if not info.get("quoteType"):
+            # Una ficha sin tipo no dice que no sea un ETF: dice que no llegó.
+            raise ProviderError(f"yfinance: la ficha de {symbol} llegó sin decir qué es")
         if info.get("quoteType") != "ETF":
             raise DataNotFoundError(f"yfinance: {symbol} no es un ETF según Yahoo")
 
@@ -568,13 +657,15 @@ class YFinanceProvider(DataProvider):
             sector_weights = {
                 k: v for k, v in (funds.sector_weightings or {}).items() if v
             }
-        except Exception as exc:  # noqa: BLE001 — yfinance lanza de todo
-            # Sin composición se reporta vacío, no se inventa — pero DICIENDO que
-            # falló. Antes era un `pass` mudo, y «este ETF no tiene holdings» era
-            # indistinguible de «no se pudieron leer», con lo que el solapamiento
-            # entre dos ETFs salía 0 % en vez de desconocido.
-            composicion_error = f"no se pudo leer la composición: {exc}"
-            logger.warning("yfinance: composición de %s falló: %s", symbol, exc)
+        except (KeyError, IndexError, _sin_datos_de_fondo()):
+            # Yahoo no la publica (el oro de GLD, los bonos de BND). Es una respuesta,
+            # y se dice; el solapamiento con él es desconocido, no 0 %.
+            composicion_error = "Yahoo no publica la composición de este fondo"
+        except Exception as exc:
+            # Un fallo no es «sin composición»: guardado así, un 429 de un minuto
+            # dejaba a SPY siete días sin composición (revisión del 24 dic). Como
+            # fallo, no se guarda y se sirve la última copia buena.
+            raise _traducir(exc, symbol, "composición") from exc
 
         expense = _clean(info.get("netExpenseRatio"))
         return {

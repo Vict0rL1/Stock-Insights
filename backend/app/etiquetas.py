@@ -347,6 +347,7 @@ TIPOS_DE_DATO: dict[str, str] = {
     "quote": "cotización",
     "price_history": "histórico de precios",
     "price_history_long": "histórico largo de precios",
+    "splits": "desdoblamientos",
     "profile": "perfil de la empresa",
     "fundamentals": "múltiplos y ratios",
     "financials": "estados financieros",

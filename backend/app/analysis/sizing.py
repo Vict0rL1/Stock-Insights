@@ -554,7 +554,7 @@ def dimensionar(
 
     # Y aquí lo que faltaba: DECIR si el tope se ha podido comprobar.
     #
-    # Este límite ya se rompió una vez (`e0067d7`): estaba escrito y nunca se
+    # Este límite ya se rompió una vez (`37a93cd`): estaba escrito y nunca se
     # ejecutaba porque `dimensionar` recibía `retornos` vacío. Se arregló el
     # sitio que llamaba, no la función — así que seguía bastando con que las
     # series no llegaran para que el tope desapareciera sin dejar rastro.

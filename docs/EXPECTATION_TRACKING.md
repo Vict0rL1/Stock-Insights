@@ -24,7 +24,7 @@ reglas.
 | `guidance` | previsiones extraídas de un 8-K/10-Q ya analizado, **solo con la cita verificada** | `generado_por: ia` (la cifra la extrajo una IA; métrica, periodo y unidades los asigna el código) |
 | `modelo_interno` | mismo trimestre del año anterior × (1 + mediana del crecimiento interanual de 4 trimestres); márgenes = media de 4 trimestres | fuente «app: modelo interno v2» (antes de la revisión 13, «v1»); método, insumos y cierre del trimestre estimado (`trimestre_objetivo_fin`) en `detalle` |
 | `reglas` | los puntos de invalidación métricos de la tesis, invertidos (la tesis exige margen ≥ 18 %) | `trigger_id`, `tesis_id`, valor previo |
-| `usuario` | KPIs sectoriales u otras variables anotadas a mano | `generado_por: usuario` |
+| `usuario` | KPIs sectoriales u otras variables anotadas a mano (solo por la API: aún no hay pantalla) | `generado_por: usuario` |
 
 Cada fuente tiene su columna en la lectura y su propia calibración.
 

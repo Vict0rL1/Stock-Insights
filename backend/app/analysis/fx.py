@@ -4,8 +4,7 @@ Hasta ahora la app sumaba `market_value` de todas las posiciones sin mirar en
 qué moneda estaba cada una. Una posición canadiense y otra estadounidense se
 sumaban como si un dólar fuera lo mismo que el otro, y eso no daba un aviso ni
 un hueco: daba **un número perfectamente creíble y equivocado**, del que luego
-cuelgan los pesos, el presupuesto de riesgo y la concentración. El propio
-TODO.md lo tenía marcado como lo primero que había que arreglar.
+cuelgan los pesos, el presupuesto de riesgo y la concentración.
 
 ## La trampa de FRED, que es donde se rompe esto de verdad
 
@@ -161,6 +160,11 @@ DIAS_FRESCO = 7
 
 
 _MONEDA_DE_SERIE = {info["serie"]: moneda for moneda, info in SERIES.items()}
+
+
+def moneda_de_serie(serie: str) -> str | None:
+    """«DEXCAUS» → «CAD». None si la serie no es un tipo de cambio de la tabla."""
+    return _MONEDA_DE_SERIE.get(serie)
 
 
 class SinTipo(Exception):

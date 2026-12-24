@@ -140,7 +140,7 @@ Cómo quedó (fase B):
 ## Tests y golden master
 
 - **Golden master:** no cambia. No se toca ninguna regla, umbral ni cálculo; en 3.3 el
-  golden `dcf_ficha` debe seguir dando igual (condición de FIX_PLAN).
+  golden `dcf_ficha` debe seguir dando igual.
 - **Frontend:** se reescriben `Layout.test.tsx` (menú) y las pruebas que navegan por ruta
   (`cargas.test.tsx`, `VigilanciaPage.test.tsx`); un test por redirección; tests de Inicio
   (cada tarjeta carga sola, avisos, guía que se oculta y se recuerda), de Explorar

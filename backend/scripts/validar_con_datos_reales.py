@@ -249,7 +249,7 @@ def informe_markdown(filas: list[dict], *, cuando: datetime, simbolos: list[str]
         lineas.append(f"| {f['estado']} | {_celda(f['comprobacion'])} | {_celda(f['detalle'])} | "
                       f"{_celda(_a_mano(f['comprobacion']))} |")
     lineas += ["", "## Comprobaciones a mano", "",
-               "Lo que ningún script puede ver por ti (§13 de `docs/REVISION_GENERAL.md`):", ""]
+               "Lo que ningún script puede ver por ti (también en `TODO.md`):", ""]
     lineas += [f"- [ ] {x}" for x in COMPROBACIONES_MANUALES]
     return "\n".join(lineas) + "\n"
 
