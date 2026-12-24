@@ -293,6 +293,21 @@ def test_una_descarga_a_medias_se_reintenta_y_si_sigue_a_medias_no_se_guarda(mon
         validacion.validar("bulk_momentum", r)
 
 
+def test_los_desdoblamientos_del_ano_vienen_con_la_descarga_masiva(monkeypatch):
+    dias = pd.bdate_range("2025-12-24", periods=251)
+    splits = [0.0] * 251
+    splits[70] = 25.0
+
+    def download(_tickers, **kw):
+        assert kw["actions"] is True
+        return pd.concat({"BKNG": pd.DataFrame({"Close": [150.0] * 251, "Stock Splits": splits}, index=dias),
+                          "KO": pd.DataFrame({"Close": [60.0] * 251, "Stock Splits": [0.0] * 251}, index=dias)}, axis=1)
+
+    monkeypatch.setattr("yfinance.download", download)
+    r = YFinanceProvider().get_bulk_momentum(["BKNG", "KO"])
+    assert r["splits"] == {"BKNG": [{"fecha": dias[70].strftime("%Y-%m-%d"), "factor": 25.0}]}
+
+
 def test_unas_pocas_sin_precio_no_tiran_la_descarga():
     from app import validacion
 

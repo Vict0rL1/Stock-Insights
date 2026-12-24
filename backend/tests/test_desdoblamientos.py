@@ -73,3 +73,45 @@ def test_un_factor_ilegible_se_rechaza_entero():
     for malo in ({"splits": None}, {"splits": [{"fecha": "2024-06-10", "factor": 0}]}, {"splits": [{"factor": 2}]}):
         with pytest.raises(validacion.PayloadInvalido):
             validacion.validar("splits", malo)
+
+
+# --- Las cuentas de EDGAR en la escala del precio --------------------------------------
+
+# Booking: 25×1 el 6-abr-2026, después de presentar el 10-K de 2025.
+BKNG = [{"fecha": "2026-04-06", "factor": 25.0}]
+
+
+def _periodo(ano: str, presentado: str, bpa: float, acciones: float) -> dict:
+    f = {"presentado": presentado}
+    return {"fiscal_year": ano, "end_date": f"{ano}-12-31", "filed_at": presentado, "revenue": 26.9e9,
+            "eps_diluted": bpa, "shares_outstanding": acciones, "fuentes": {"eps_diluted": f, "shares_outstanding": f}}
+
+
+def test_el_bpa_y_las_acciones_van_en_la_escala_del_precio():
+    cuentas = {"periods": [_periodo("2025", "2026-02-20", 165.6, 32.3e6)], "quarters": []}
+    p = de.ajustar_cuentas(cuentas, BKNG)["periods"][0]
+    assert p["eps_diluted"] == pytest.approx(6.624) and p["shares_outstanding"] == pytest.approx(807.5e6)
+    assert p["revenue"] == 26.9e9  # el importe total no cambia
+    assert p["desdoblamiento"] == "se desdobló 25×1 el 6 abr 2026"
+    assert cuentas["periods"][0]["eps_diluted"] == 165.6  # una copia: lo cacheado no se toca
+
+
+def test_un_10k_posterior_al_desdoblamiento_ya_trae_la_escala_nueva():
+    p = de.ajustar_cuentas({"periods": [_periodo("2026", "2027-02-20", 7.1, 800e6)]}, BKNG)["periods"][0]
+    assert (p["eps_diluted"], p["shares_outstanding"]) == (7.1, 800e6) and "desdoblamiento" not in p
+
+
+def test_cada_cifra_con_su_propia_fecha_de_presentacion():
+    # Las acciones salen de una portada posterior al BPA.
+    p = _periodo("2025", "2026-02-20", 165.6, 807.5e6)
+    p["fuentes"]["shares_outstanding"] = {"presentado": "2026-05-05"}
+    a = de.ajustar_cuentas({"periods": [p]}, BKNG)["periods"][0]
+    assert a["eps_diluted"] == pytest.approx(6.624) and a["shares_outstanding"] == 807.5e6
+
+
+def test_sin_poder_consultarlos_las_cuentas_lo_dicen():
+    cuentas = {"periods": [_periodo("2025", "2026-02-20", 165.6, 32.3e6)]}
+    a = de.ajustar_cuentas(cuentas, None)
+    assert a["desdoblamientos_sin_comprobar"] is True and a["periods"] == cuentas["periods"]
+    assert "desdoblamientos_sin_comprobar" not in de.ajustar_cuentas(cuentas, [])
+    assert de.ajustar_cuentas(None, []) is None

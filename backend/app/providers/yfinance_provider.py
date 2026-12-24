@@ -43,7 +43,8 @@ _INFO_MAP = {
 
 # Cómo se pide la descarga masiva, la primera vez y la segunda.
 _MASIVA = {"period": "1y", "interval": "1d", "auto_adjust": True, "progress": False,
-           "group_by": "ticker", "threads": True}
+           # `actions`: los desdoblamientos del año vienen en la misma respuesta.
+           "group_by": "ticker", "threads": True, "actions": True}
 
 _INTERVAL_MAP = {"1day": "1d", "1week": "1wk", "1month": "1mo"}
 
@@ -125,6 +126,11 @@ def _price_summary(closes) -> dict | None:
         "spark": [precio(v) for v in spark],
         "points": len(valores),
     }
+
+
+def _lista_de_splits(columna) -> list[dict]:
+    """La columna «Stock Splits» (0 los días normales) como la espera `app/desdoblamientos.py`."""
+    return [{"fecha": ts.strftime("%Y-%m-%d"), "factor": float(v)} for ts, v in columna.items() if v and v == v]
 
 
 def _clean(value):
@@ -378,11 +384,9 @@ class YFinanceProvider(DataProvider):
             df = self._ticker(symbol).history(period="max", interval="1d", auto_adjust=False, actions=True)
         except Exception as exc:
             raise _traducir(exc, symbol, "desdoblamientos") from exc
-        columna = df["Stock Splits"] if "Stock Splits" in getattr(df, "columns", []) else []
         return {
             "symbol": symbol.upper(),
-            "splits": [{"fecha": ts.strftime("%Y-%m-%d"), "factor": float(v)}
-                       for ts, v in (columna.items() if len(columna) else []) if v and v == v],
+            "splits": _lista_de_splits(df["Stock Splits"]) if "Stock Splits" in getattr(df, "columns", []) else [],
             "as_of": iso_utc(),
         }
 
@@ -568,7 +572,7 @@ class YFinanceProvider(DataProvider):
                 raise ProviderError("yfinance: la descarga masiva llegó vacía")
             raise DataNotFoundError(f"yfinance: sin datos para {symbols[0]}")
 
-        out, prices = self._leer_masiva(data, symbols)
+        out, prices, splits = self._leer_masiva(data, symbols)
         # Las que llegaron vacías se piden una vez más: con Yahoo racionando, la mitad
         # de un sector volvía sin precio y al segundo intento estaba.
         faltan = [s for s in symbols if prices[s] is None]
@@ -579,15 +583,18 @@ class YFinanceProvider(DataProvider):
                 logger.warning("yfinance: el segundo intento de %d símbolos falló: %s", len(faltan), exc)
             else:
                 if segunda is not None and not segunda.empty:
-                    otras, otros_precios = self._leer_masiva(segunda, faltan)
+                    otras, otros_precios, otros_splits = self._leer_masiva(segunda, faltan)
                     out.update(otras)
                     prices.update(otros_precios)
-        return {"momentum": out, "prices": prices, "as_of": iso_utc()}
+                    splits.update(otros_splits)
+        # `splits`: solo los que tuvieron alguno en el año; el resto, «ninguno».
+        return {"momentum": out, "prices": prices, "splits": splits, "as_of": iso_utc()}
 
     @staticmethod
-    def _leer_masiva(data, symbols: list[str]) -> tuple[dict[str, float | None], dict[str, dict | None]]:
+    def _leer_masiva(data, symbols: list[str]) -> tuple[dict[str, float | None], dict[str, dict | None], dict[str, list]]:
         out: dict[str, float | None] = {}
         prices: dict[str, dict | None] = {}
+        splits: dict[str, list] = {}
         for symbol in symbols:
             # Una descarga de 500 empresas contra un scraper no oficial trae
             # rarezas: tickers ausentes, columnas duplicadas, series vacías.
@@ -602,6 +609,9 @@ class YFinanceProvider(DataProvider):
                 closes = (data[con_guion(symbol)]["Close"] if agrupado else data["Close"]).dropna()
 
                 prices[symbol] = _price_summary(closes)
+                hoja = data[con_guion(symbol)] if agrupado else data
+                if "Stock Splits" in hoja and (suyos := _lista_de_splits(hoja["Stock Splits"])):
+                    splits[symbol] = suyos
 
                 # ~252 sesiones/año, ~21/mes: de t−12m a t−1m (se excluye el
                 # último mes para evitar la reversión de corto plazo).
@@ -614,7 +624,7 @@ class YFinanceProvider(DataProvider):
                 logger.warning("yfinance: datos inesperados para %s", symbol)
                 out[symbol] = None
                 prices[symbol] = None
-        return out, prices
+        return out, prices, splits
 
     def get_etf_data(self, symbol: str) -> dict:
         """Composición de ETF vía Yahoo. Es la única fuente gratuita razonable

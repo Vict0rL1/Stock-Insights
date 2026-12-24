@@ -89,6 +89,52 @@ def describir(splits, momento) -> str | None:
     return " y ".join(partes) or None
 
 
+# Lo que va por acción en las cuentas de EDGAR, y cómo se lleva a la escala de hoy.
+_CAMPOS_DE_CUENTAS = {"eps_diluted": por_accion, "shares_outstanding": acciones}
+
+
+def _ajustar_periodo(periodo: dict, splits) -> dict:
+    fuentes = periodo.get("fuentes") or {}
+    ajustado = dict(periodo)
+    dichos = set()
+    for campo, llevar in _CAMPOS_DE_CUENTAS.items():
+        if datos.numero(periodo.get(campo)) is None:
+            continue
+        # La escala es la del día en que se PRESENTÓ esa cifra, no la del cierre: un
+        # 10-K posterior al desdoblamiento ya trae el BPA nuevo.
+        presentado = (fuentes.get(campo) or {}).get("presentado") or periodo.get("filed_at") or periodo.get("end_date")
+        factor = factor_desde(splits, presentado)
+        if factor != 1.0:
+            ajustado[campo] = llevar(periodo[campo], factor)
+            dichos.add(describir(splits, presentado))
+    if dichos:
+        ajustado["desdoblamiento"] = " y ".join(sorted(d for d in dichos if d))
+    return ajustado
+
+
+def ajustar_cuentas(financials: dict | None, splits) -> dict | None:
+    """Los estados financieros con el BPA y las acciones en la escala del precio.
+
+    El precio viene ajustado por los desdoblamientos y las cuentas, como se
+    presentaron. Booking (25×1 en abril de 2026, tras su último 10-K) salía con un
+    PER de 0,9 en vez de 23, y el DCF por acción de Netflix, entre 224 y 1.020 en
+    vez de entre 23 y 104 (revisión del 24 dic). Los importes totales no cambian.
+
+    `splits`: los de `de_servicio` (la ficha) o los de la descarga masiva (la lista:
+    un año, sin gastar una llamada por empresa). None, no se sabe: las cuentas van
+    como llegaron y lo dicen (`desdoblamientos_sin_comprobar`). Devuelve una copia."""
+    if financials is None:
+        return None
+    salida = dict(financials)
+    if splits is None:
+        salida["desdoblamientos_sin_comprobar"] = True
+        return salida
+    for bloque in ("periods", "quarters"):
+        if financials.get(bloque):
+            salida[bloque] = [_ajustar_periodo(p, splits) for p in financials[bloque]]
+    return salida
+
+
 def de_servicio(service, symbol: str) -> list[dict] | None:
     """Los desdoblamientos de un símbolo por el servicio de datos (caché de 24 h).
 
