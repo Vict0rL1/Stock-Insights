@@ -15,7 +15,7 @@ import pytest
 import time_machine
 
 from app import cuota
-from app.db.models import DecisionSnapshot, Instrument, Position
+from app.db.models import ApiCallLog, DecisionSnapshot, Instrument, Position
 from app.providers.base import DataNotFoundError, DataProvider, ProviderError, iso_utc
 from tests.test_motor_descarga_masiva import (  # noqa: F401  (`mercado_pequeno` es autouse)
     HOY,
@@ -199,6 +199,37 @@ def test_agotar_la_cuota_propia_espera_en_vez_de_puntuar_con_lo_viejo(session_fa
     reloj.shift(timedelta(hours=26))
     d.sv.router.limiter.limits["edgar"] = ((0, 60),)
     assert lista(d.sf, d.sv)["cuentas_viejas"] == 18 and sum(esperas) == cuota.ESPERA_POR_PASADA
+
+
+@pytest.mark.parametrize("contestaba", [False, True])
+def test_una_fuente_caida_que_agota_el_tope_no_hace_esperar(session_factory, reloj, monkeypatch, contestaba):
+    """Con Yahoo sin contestar, Inicio gasta sus 60 llamadas en reintentos: «falta cuota»,
+    pero esperar no trae nada, y «Actualizar» pasaba de 2 s a 74. Si las últimas aún
+    contestaron, se espera una vez y, al ver que falla, no más."""
+    esperas = []
+    monkeypatch.setattr(cuota.time, "sleep", lambda s: (esperas.append(s), reloj.shift(s)))
+    d = Dia(session_factory, reloj)
+    d.puntuar()
+    d.sv.router.limiter.limits["yfinance"] = ((45, 60),)
+    reloj.move_to(datetime.combine(HOY, time(15), timezone.utc))
+    with d.sf() as s:
+        s.add_all(ApiCallLog(provider="yfinance", endpoint="quote", status="ok" if contestaba else "error")
+                  for _ in range(45))
+        s.commit()
+    tarde = d.puntuar(yahoo_cae=True)
+    assert {s["price"]["estado"] for s in tarde["signals"]} == {"viejo"}
+    assert sum(esperas) <= (62 if contestaba else 0)
+
+
+def test_en_cripto_no_se_pide_un_calendario_que_no_usa(session_factory, reloj, monkeypatch):
+    from app.routers import signals
+
+    de_antes = signals.load_market
+    monkeypatch.setattr(signals, "load_market", lambda k: {**de_antes(k), "asset_class": "cripto", "solo_momentum": True})
+    d = Dia(session_factory, reloj, Finnhub(ProviderError("finnhub: HTTP 502")))
+    d.puntuar()
+    texto = d.a_las(15, yahoo_cae=True)["instantaneas"]["sin_congelar"]
+    assert "se calcule con precios actuales" in texto and "calendario" not in texto
 
 
 def test_un_fallo_de_verdad_no_espera(dia, monkeypatch):

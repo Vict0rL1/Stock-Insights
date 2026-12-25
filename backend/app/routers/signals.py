@@ -1760,7 +1760,8 @@ def _today(
     origen, ahora = f"hoy:{market}", datetime.now(timezone.utc)
     if complete:
         payload["instantaneas"] = _registrar_el_dia(
-            session, payload, origen, ahora, calendario_caido=resultados.falta == CALENDARIO_CAIDO)
+            session, payload, origen, ahora,
+            calendario_caido=resultados.falta == CALENDARIO_CAIDO and market_data.get("asset_class") != "cripto")
     elif snapshots.dia_registrado(session, origen, ahora):
         # Lo de esta mañana ya cuenta: «aún no se registra» sería falso.
         payload["instantaneas"] = {"guardadas": 0, "ya_existian": 0, "error": None, "sin_congelar": None}

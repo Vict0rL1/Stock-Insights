@@ -324,7 +324,7 @@ class MarketDataService:
             f"Dato viejo: todas las fuentes han fallado y se sirve la última "
             f"copia, de hace {minutos} min. Motivo del fallo: {motivo}"
         )
-        if solo_falta_cuota(motivo):
+        if any(not self.router.limiter.viene_fallando(fuente) for fuente in solo_falta_cuota(motivo)):
             rescate["sin_cuota"] = True  # se recupera sola en un minuto (`app/cuota.py`)
         # Con lo suyo si ya no cotizaba: la copia es de hace unos minutos; el precio
         # que lleva dentro, no.

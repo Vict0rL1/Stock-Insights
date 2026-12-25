@@ -72,6 +72,7 @@ para dejar sin registro el mercado entero los seis días que dura su copia.
 
 **Agotar el tope propio de llamadas** tampoco es una caída: puntuar espera a que se
 recupere, hasta 70 s por pasada (`app/cuota.py`), en vez de tirar de la copia de ayer.
+Solo si la fuente venía contestando: una caída también agota el tope, con sus reintentos.
 
 **Con el día ya registrado** la primera decisión de cada empresa gana, como siempre: sin
 calendario entra lo que no depende de él, y con cuentas o precios viejos, solo una venta
