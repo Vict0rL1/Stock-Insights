@@ -85,18 +85,45 @@ def _vigilar(periodos, punto=PUNTO):
     return tw.vigilar([punto], {"ratios": derive_ratio_series(periodos)})
 
 
-def test_una_tesis_cruzada_no_vuelve_a_intacta_cuando_el_patrimonio_se_hace_negativo():
+def test_una_tesis_cruzada_sigue_cruzada_cuando_el_patrimonio_se_hace_negativo():
+    """Primero volvía a «intacta» y después quedaba «sin comprobar»: las dos apagaban el
+    «Revisar» de la posición justo al empeorar (decisión de Victor, 25 dic)."""
     assert tw.estado_de_la_tesis(_vigilar(ANTES)) == "puntos_cruzados"
     despues = _vigilar(DESPUES)
-    assert tw.estado_de_la_tesis(despues) == "sin_comprobar"
+    assert tw.estado_de_la_tesis(despues) == "puntos_cruzados" and despues["sin_medir"] == 0
     d = despues["disparadores"][0]
-    assert not d["salta"] and not d["medible"]
-    assert "patrimonio neto negativo" in d["motivo"] and "sin comprobar" in d["motivo"]
-    assert "no se pudo calcular" not in d["motivo"]  # el dato está: lo que no hay es lectura
-    # Ni una serie de años anteriores «bajando» al lado de un punto que ya no se mide.
+    # Las pantallas piden las dos cosas para decir «cruzado» (`avisos.ts`, Inicio, Vigilancia).
+    assert d["salta"] and d["medible"] and "valor" not in d
+    assert d["detalle"] == (
+        "Deuda / capital no tiene lectura en el último ejercicio (patrimonio neto negativo: la deuda/capital no mide el "
+        "apalancamiento). Es peor que pasar de cualquier umbral, así que cuenta como cruzado; el punto salta si sube por "
+        "encima de 3,00.")
+    # Ni una serie de años anteriores «bajando» al lado de un año que no tiene cifra.
     assert "serie" not in d and "tendencia" not in d
-    # Ni el resumen de encima diciendo que falta un dato.
-    assert "el ratio no tiene lectura" in despues["nota"]
+
+
+def _punto(op="gt", umbral=3.0, metrica="debt_to_equity", **config):
+    return {**PUNTO, "config": {"metrica": metrica, "op": op, "umbral": umbral, "unidad": "veces", **config}}
+
+
+@pytest.mark.parametrize("punto, equity, salta", [
+    (_punto("gte"), -1_790 * M, True),
+    (_punto(umbral=50.0), -1_790 * M, True),
+    (_punto(), 0.0, True),  # sin nada de capital, tampoco hay cifra más alta
+    (_punto("lt"), -1_790 * M, False),  # «baja de 3» no lo cumple una empresa peor
+    (_punto("lte"), -1_790 * M, False),
+    (_punto("gt", 0.5, "roe"), -1_790 * M, False),  # en el ROE el signo no dice si es mejor
+    (_punto(), None, False),  # el patrimonio no está en el filing: es un dato que falta
+])
+def test_solo_cruza_el_punto_que_vigila_que_la_deuda_suba(punto, equity, salta):
+    d = _vigilar([*ANTES, _ejercicio(2025, equity)], punto)["disparadores"][0]
+    assert (d["salta"], d["medible"]) == (salta, salta)
+
+
+def test_un_punto_sin_unidad_guardada_cruza_con_las_dos_lecturas_y_conserva_la_duda():
+    d = _vigilar(DESPUES, _punto(umbral=0.025, unidad=None))["disparadores"][0]
+    assert d["salta"] and d["lecturas"] == {"guardado": 0.025, "escrito": 2.5}
+    assert "el umbral guardado, 0,025, puede ser 2,5 escrito por ti. Con las dos lecturas salta" in d["aviso"]
 
 
 def test_un_ano_intermedio_en_negativo_no_se_salta_sin_decirlo():
@@ -114,17 +141,21 @@ def test_un_ano_intermedio_en_negativo_no_se_salta_sin_decirlo():
 
 def test_un_punto_sin_medir_entre_otros_tambien_dice_que_puede_no_tener_lectura():
     margen = {"id": 2, "kind": "metrica", "config": {"metrica": "operating_margin", "op": "lt", "umbral": 0.10}}
-    nota = tw.vigilar([PUNTO, margen], {"ratios": derive_ratio_series(DESPUES)})["nota"]
+    nota = tw.vigilar([_punto("lt", 0.10, "roe"), margen], {"ratios": derive_ratio_series(DESPUES)})["nota"]
     assert "1 no se pudo comprobar (falta un dato, el ratio no tiene lectura o" in nota
 
 
-def test_que_cambio_lo_cuenta_como_riesgo_nuevo_no_como_confirmado():
+def test_que_cambio_lo_cuenta_como_invalidacion_y_no_como_confirmado():
     def tesis(periodos):
         v = _vigilar(periodos)
         return {"id": 1, "cuerpo_sha256": "x", "estado": tw.estado_de_la_tesis(v), "disparadores": v["disparadores"]}
+    sana = [_ejercicio(2024, 40_000 * M)]  # 1,35 veces: el punto no se había cruzado
+    r = comparar_tesis(tesis(sana), tesis([*sana, _ejercicio(2025, -1_790 * M)]))
+    assert r["confirmados"] == r["nuevos_riesgos"] == []
+    assert "patrimonio neto negativo" in r["invalidaciones"][0]["detalle"]
+    # Si ya estaba cruzado, sigue cruzado: no es una novedad ni «vuelve a cumplirse».
     r = comparar_tesis(tesis(ANTES), tesis(DESPUES))
-    assert r["confirmados"] == []
-    assert "patrimonio neto negativo" in r["nuevos_riesgos"][0]["motivo"]
+    assert r["invalidaciones"] == r["confirmados"] == r["nuevos_riesgos"] == []
 
 
 def test_un_punto_de_roe_no_salta_por_un_patrimonio_negativo():
