@@ -274,6 +274,9 @@ class Alert(Base):
     last_error: Mapped[str | None] = mapped_column(Text)
     consecutive_errors: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     error_notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Desde la 0015. Saltó con la app abierta y la vigilancia aún no lo ha avisado:
+    # {motivo, fuente, fecha} de ese momento (`vigilancia.dejar_avisos_pendientes`).
+    aviso_pendiente: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
 
 
 class Thesis(Base):
@@ -775,8 +778,8 @@ class AvisoEnviado(Base):
     - `resumen`, el día en ET («2026-11-30»): cuándo se intentó (`avisado_en`), los
       intentos y el resultado en `detalle`.
     - `dia`, el día en ET: las pasadas de ese día, las que fallaron, los avisos que no
-      se pudieron enviar y cuándo se pudo mirar cada alerta (`detalle`), para que el
-      resumen lo diga.
+      se pudieron enviar y cuándo se pudo mirar cada alerta y cada stop (`detalle`),
+      para que el resumen lo diga.
 
     No es un registro inmutable como las instantáneas: es estado de trabajo, y se
     actualiza en su sitio.

@@ -2091,8 +2091,13 @@ def list_alerts(
         select(Alert, Instrument).join(Instrument, Alert.instrument_id == Instrument.id)
     ).all()
     ahora = datetime.now(timezone.utc)
-    out = []
-    buscar = lambda symbol: service.get("quote", symbol=symbol)  # noqa: E731 — con su estado
+    out, nuevas = [], {}
+    cotizaciones: dict[str, dict] = {}
+
+    def buscar(symbol):  # la respuesta entera: trae su estado, su fuente y su hora
+        cotizaciones[symbol] = service.get("quote", symbol=symbol)
+        return cotizaciones[symbol]
+
     for alert, instrument in rows:
         # La MISMA evaluación que el cron (`app.vigilancia`), sin reintentos:
         # una petición del navegador no debe quedarse dormida esperando.
@@ -2105,6 +2110,8 @@ def list_alerts(
         r = vigilancia.evaluar_y_registrar(
             alert, instrument.symbol, price, fallo, detalle, ahora, consulta=consulta, sumar_errores=False)
         veredicto = r["veredicto"]
+        if r["nueva"]:
+            nuevas[alert.id] = r
         out.append(
             {
                 "id": alert.id,
@@ -2132,6 +2139,8 @@ def list_alerts(
                 "consecutive_errors": alert.consecutive_errors or 0,
             }
         )
+    # Salta aquí, pero el correo lo manda la vigilancia, en su próxima pasada.
+    vigilancia.dejar_avisos_pendientes(session, nuevas, cotizaciones)
     session.commit()
 
     return {

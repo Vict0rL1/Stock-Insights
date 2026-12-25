@@ -29,8 +29,11 @@ import time
 from datetime import datetime, timedelta
 from typing import Callable
 
+from sqlalchemy import select, update
+
 from app import datos, desdoblamientos
 from app.analysis import alertas
+from app.db.models import Alert, Instrument
 from app.formato import ZONA_MERCADO, fmt_fecha, fmt_num, fmt_precio
 from app.providers.base import DataNotFoundError
 from app.providers.router import AllProvidersFailedError
@@ -251,6 +254,49 @@ def evaluar_y_registrar(
             "error": alerta.last_error}
 
 
+def dejar_avisos_pendientes(session, nuevas: dict[int, dict], cotizaciones: dict[str, dict | None]) -> None:
+    """Las alertas que acaban de saltar con la app abierta, para que la vigilancia mande
+    su correo. No hace commit: quien llama lo hace enseguida.
+
+    Una alerta salta una vez y abrir la app también la evalúa: si le tocaba a una pestaña
+    que nadie miraba, el correo no llegaba nunca (decisión de Victor, 25 dic). Se guarda
+    el motivo de ESE momento con la fuente y la hora de su precio, porque al mandarlo el
+    precio ya puede ser otro.
+
+    `nuevas`: por id, lo que devolvió `evaluar_y_registrar`. La que ya consta saltada en
+    la base la ha avisado una pasada que corría a la vez (al despertar el Mac, `launchd`
+    y tú llegáis juntos): apuntarla mandaba dos correos de lo mismo. Mirarlo y apuntar van
+    en una instrucción, que coge la base antes de mirar; en dos, la pasada cabía en medio."""
+    for id_, r in nuevas.items():
+        q = cotizaciones.get(r["symbol"]) or {}
+        session.execute(
+            update(Alert).where(Alert.id == id_, Alert.triggered_at.is_(None)).values(aviso_pendiente={
+                "motivo": r["veredicto"]["motivo"], "fuente": q.get("source"), "fecha": q.get("as_of")}),
+            execution_options={"synchronize_session": False})
+
+
+def recoger_avisos_pendientes(session, ya_avisadas: set[int]) -> list[dict]:
+    """Lo que dejó `dejar_avisos_pendientes`, como lo quiere `avisos.aviso_de_alertas`, y
+    lo da por avisado. No hace commit: quien llama lo hace ANTES de avisar, como con todo
+    lo demás. `ya_avisadas`: las que esta misma pasada también ha visto saltar."""
+    filas = session.execute(
+        select(Alert, Instrument.symbol).join(Instrument, Alert.instrument_id == Instrument.id)
+        .where(Alert.aviso_pendiente.is_not(None)).order_by(Alert.triggered_at)
+    ).all()
+    pendientes = []
+    for alerta, symbol in filas:
+        p, alerta.aviso_pendiente = alerta.aviso_pendiente, None
+        if alerta.id not in ya_avisadas:
+            pendientes.append({
+                "id": alerta.id, "symbol": symbol,
+                "veredicto": {"motivo": (
+                    f"{p['motivo']} (saltó el {fmt_fecha(alertas.como_utc(alerta.triggered_at), hora=True, zona=ZONA_MERCADO)}, "
+                    "con la app abierta)")},
+                "cotizacion": {"source": p.get("fuente"), "as_of": p.get("fecha")},
+            })
+    return pendientes
+
+
 def rearmar(alerta, condicion: dict, ahora: datetime) -> None:
     """Vuelve a poner en guardia una alerta que ya saltó. No hace commit.
 
@@ -272,6 +318,7 @@ def rearmar(alerta, condicion: dict, ahora: datetime) -> None:
     alerta.last_result = None
     alerta.last_error = None
     alerta.consecutive_errors = 0
+    alerta.aviso_pendiente = None  # la has visto: la acabas de volver a pedir
 
 
 def necesita_aviso_de_error(alerta, ahora: datetime) -> bool:
