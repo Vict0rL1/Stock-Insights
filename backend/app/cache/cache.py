@@ -22,7 +22,7 @@ from app.datos import Estado
 from app.db.models import ApiCache
 from app.providers.base import DataNotFoundError
 from app.formato import ZONA_MERCADO, fmt_fecha
-from app.providers.router import SIN_CUOTA, AllProvidersFailedError
+from app.providers.router import SIN_CUOTA, AllProvidersFailedError, solo_falta_cuota
 from app.registro import log
 
 # Cuánto después de caducar se puede rescatar un dato si todas las fuentes
@@ -324,6 +324,8 @@ class MarketDataService:
             f"Dato viejo: todas las fuentes han fallado y se sirve la última "
             f"copia, de hace {minutos} min. Motivo del fallo: {motivo}"
         )
+        if solo_falta_cuota(motivo):
+            rescate["sin_cuota"] = True  # se recupera sola en un minuto (`app/cuota.py`)
         # Con lo suyo si ya no cotizaba: la copia es de hace unos minutos; el precio
         # que lleva dentro, no.
         return con_estado(data_type, rescate, Estado.VIEJO)

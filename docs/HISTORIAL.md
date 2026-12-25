@@ -1351,6 +1351,17 @@ que con una clave rechazada decía siempre «Finnhub está tardando en contestar
 tarde, un día ya registrado decía que no lo estaba y una venta nueva no entraba. Cuatro salían de lo mismo, no
 recordar bien lo último que se supo: ahora hay una sola memoria, que apunta el resultado de cualquier consulta.
 
+**Con EDGAR caído, el día no se guarda en el historial** (decisión de Victor, 25 dic). La lista se puntúa entonces
+con la última copia de las cuentas, de hasta una semana, y se congelaba como la decisión del día. Se sirve igual,
+pero ya no cuenta para medir si la app acierta. Al mirarlo salió el mismo hueco con los precios: rescatados de la
+caché, sus compras no pasan de «Vigilar» y el día constaba registrado sin ellas. Las tres causas (cuentas, precios,
+calendario) se deciden ahora en un sitio, `signals._registrar_el_dia`.
+
+Dos revisores lo intentaron romper antes de subirlo. La primera versión se habría pasado de estricta: una sola
+empresa que EDGAR no diera dejaba seis días sin registro, y agotar el tope de llamadas que se pone la propia app,
+con EDGAR contestando a todo, contaba como una caída. Ahora hacen falta tres empresas y puntuar espera su turno
+(`app/cuota.py`). Y se quedaba corta: las cuentas viejas de Finnhub o Yahoo no contaban.
+
 ## Informe del repaso de seguridad (0.9)
 
 | Punto | Estado | Detalle |

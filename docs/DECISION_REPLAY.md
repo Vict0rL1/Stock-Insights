@@ -51,11 +51,33 @@ cuota no pudo dar, sus cuentas o su precio (`fallidas`, `router.fallo_de_las_fue
 con EDGAR dando 503 y Finnhub sin cuota para un sector entero, la lista salía `complete`
 y «evitar» salía de 442 empresas en vez de 502; FE quedaba congelado como «evitar»
 y, al volver las fuentes el mismo día, la lista entera decía A (revisión 15, H1).
-Ni una con las compras aplazadas porque el calendario de resultados ha fallado, si el
-día aún no tiene registro.
 «No la tengo» no se arregla reintentando; una caída, sí. Un día sin lista
 completa no tiene instantánea de la lista, y Explorar lo dice junto a la
-cobertura parcial («La decisión de hoy aún no se registra en el historial…»). El análisis de empresa
+cobertura parcial («La decisión de hoy aún no se registra en el historial…»).
+
+**Un día decidido con datos viejos tampoco se guarda** (`signals._registrar_el_dia`): el
+registro mide si la app acierta, y es mejor un hueco. Son tres casos, con la lista
+completa y servida igual:
+
+| Lo que falta | Por qué no vale para el registro |
+|---|---|
+| Las cuentas al día | EDGAR no contesta y se puntúa con la última copia, de hasta una semana (decisión de Victor, 25 dic). Igual si las viejas son las de Finnhub o Yahoo, de donde salen las canadienses que no están en EDGAR |
+| El calendario de resultados | Todas las compras van aplazadas: el día constaba registrado sin ellas |
+| Precios actuales | Yahoo no contesta y las compras de ese bloque no pasan de «Vigilar». Basta con un sector |
+
+Se registra con la primera lista del día que se calcule con lo que faltaba, y mientras
+tanto `sin_congelar` dice qué es. **Una o dos empresas sueltas** no son una fuente caída
+(hacen falta tres, `FALLOS_SEGUIDOS`): el día se registra sin esas filas. Con una bastaba
+para dejar sin registro el mercado entero los seis días que dura su copia.
+
+**Agotar el tope propio de llamadas** tampoco es una caída: puntuar espera a que se
+recupere, hasta 70 s por pasada (`app/cuota.py`), en vez de tirar de la copia de ayer.
+
+**Con el día ya registrado** la primera decisión de cada empresa gana, como siempre: sin
+calendario entra lo que no depende de él, y con cuentas o precios viejos, solo una venta
+tuya que salga de un precio de ahora (stop perforado o tendencia perdida).
+
+El análisis de empresa
 se congela cuando cambia algo **material**: otra acción, otro resultado en alguna
 regla, un filing nuevo, la tesis editada, otro estado de calidad, de riesgo o de
 expectativas. Si solo se movió el precio, no: diez aperturas de la misma empresa

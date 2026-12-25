@@ -129,6 +129,12 @@ def fallo_de_las_fuentes(exc: Exception) -> bool:
     return any(not m.startswith(("no configurado", "no soporta")) for m in exc.reasons.values())
 
 
+def solo_falta_cuota(exc: Exception) -> bool:
+    """Si nadie ha fallado: solo se ha agotado el tope de llamadas que se pone la app."""
+    motivos = [m for m in getattr(exc, "reasons", {}).values() if not m.startswith(("no configurado", "no soporta"))]
+    return bool(motivos) and all(m == SIN_CUOTA for m in motivos)
+
+
 # --- La cuota, repartida entre la persona y el trabajo de fondo ---------------
 #
 # Puntuar el mercado pide cientos de fundamentales y gastaba la ventana entera:

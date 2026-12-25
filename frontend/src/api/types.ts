@@ -1125,14 +1125,15 @@ export interface EstadoReglas {
   como_ejecutar: string
 }
 
-/** Lo que se congeló de la lista al calcularla (`snapshots.congelar_lista_diaria`).
- *  Solo la primera lista que cubre el mercado congela; las demás dicen por qué no. */
+/** Lo que se congeló de la lista al calcularla (`signals._registrar_el_dia`): la primera
+ *  que cubre el mercado sin datos viejos; las demás dicen por qué no. */
 export interface InstantaneasDeLista {
   guardadas: number
   ya_existian: number
   /** La congelación falló (el detalle está en el log del backend): el día queda sin foto. */
   error: string | null
-  /** Por qué no se congeló (lista parcial: pendientes o fallidas); null si se congeló. */
+  /** Por qué el día sigue sin registro (lista parcial, o puntuada con datos viejos); null
+   *  si se congeló o si ya lo tenía. */
   sin_congelar: string | null
 }
 
