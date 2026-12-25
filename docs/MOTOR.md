@@ -409,7 +409,7 @@ stop de 90,615 se servía 90,61 y se escribía «90,62»; decisión de Victor, 3
 - **Zona de entrada:** ±2 % sobre el último cierre. Perseguir un precio que ya
   se escapó cambia la relación riesgo/beneficio de la operación.
 - **Stop:** 2 desviaciones mensuales (volatilidad diaria de 63 sesiones ×
-  √21), acotado **según la clase de activo**: acciones 8-25 %, ETFs 6-20 %,
+  √21, también en cripto: decisión de Victor, 25 dic), acotado **según la clase de activo**: acciones 8-25 %, ETFs 6-20 %,
   cripto 15-60 %. Los topes no son un adorno: con el rango de las acciones
   aplicado a cripto, Bitcoin (27 %), Ethereum (37 %) y cualquier altcoin (60 %)
   se pegaban **todas** al tope de 25 % — el stop dejaba de dimensionarse por

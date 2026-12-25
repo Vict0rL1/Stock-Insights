@@ -74,6 +74,8 @@ BANDA_ENTRADA_PCT = 2.0      # zona de compra alrededor del último cierre
 # como debe ser cuando la penalización por equivocarse es asimétrica.
 BANDA_TENDENCIA_ENTRAR_PCT = 2.0
 BANDA_TENDENCIA_SALIR_PCT = 1.0
+# También en cripto, que cotiza todos los días: con 30, el stop de Bitcoin pasaba del −32,6 %
+# al −39 % y su tamaño del 3,1 % al 2,6 %. Se queda en 21 (decisión de Victor, 25 dic).
 SESIONES_MES = 21
 
 ACCIONES = {
