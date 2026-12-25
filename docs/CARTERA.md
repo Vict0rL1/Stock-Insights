@@ -101,9 +101,12 @@ descarga fallida.
 **Un ratio sin lectura tampoco es «no cruzado».** Con el patrimonio negativo, el ROE y la
 deuda/capital cambian de signo: ABBV pasó de 20,19 veces a −20,64, el punto «> 3» decía que
 no se había cruzado y la tesis volvía sola a «intacta» justo al empeorar. Un punto de
-cualquiera de los dos con patrimonio cero o negativo, o de ROIC con el capital invertido no
-positivo, queda sin comprobar con ese motivo (`sin_lectura` en los ratios de
-`fundamentals.py`). Y si alguno de los cuatro últimos ejercicios no tiene lectura, el punto va
+**deuda/capital por encima de X** con patrimonio cero o negativo cuenta como **cruzado**: es
+peor que cualquier umbral, y sin comprobar la posición perdía el «Revisar» (decisión de
+Victor, 25 dic; `thesis_watch.PEOR_SIN_LECTURA`). Va sin cifra y con el porqué. Uno de
+deuda/capital por debajo de X, uno de ROE, o uno de ROIC con el capital invertido no positivo
+quedan sin comprobar con ese motivo (`sin_lectura` en los ratios de `fundamentals.py`). Y si
+alguno de los cuatro últimos ejercicios no tiene lectura, el punto va
 sin `serie` ni `tendencia`: los años que quedan se saltan justo el peor. Lo mismo un
 crecimiento cuyo último ejercicio no trae la partida: queda sin comprobar, en vez de medirse
 hasta el último año que la tuviera. El del BPA lleva todos los ejercicios a la misma escala,

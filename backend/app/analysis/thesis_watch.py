@@ -171,6 +171,22 @@ def lecturas_de_unidad(config: dict) -> dict | None:
     return {"guardado": umbral, "escrito": escrito}
 
 
+# Los ratios que, sin lectura, están peor que en cualquier cifra: un punto «> X» sobre
+# ellos cuenta como cruzado. Con patrimonio cero o negativo no queda capital con que
+# comparar la deuda. El ROE y el ROIC no están: ahí el signo no dice si es mejor o peor.
+PEOR_SIN_LECTURA = frozenset({"debt_to_equity"})
+
+
+def _duda_de_unidad(guardado: str, escrito: str) -> str:
+    return (f"Punto guardado sin unidad, y el formulario viejo guardaba los ratios divididos entre 100: "
+            f"el umbral guardado, {guardado}, puede ser {escrito} escrito por ti.")
+
+
+def _aviso_de_unidad(guardado: str, escrito: str, salta: bool) -> str:
+    return (f"{_duda_de_unidad(guardado, escrito)} Con las dos lecturas {'salta' if salta else 'no salta'}; "
+            "para quitar la duda, confirma cuál escribiste.")
+
+
 def _comprobar_umbral(valor: float | None, config: dict, etiqueta: str,
                       sin_lectura: str | None = None) -> dict | None:
     op = config.get("op")
@@ -185,6 +201,22 @@ def _comprobar_umbral(valor: float | None, config: dict, etiqueta: str,
     # Las dos lecturas viajan aunque falte el dato: confirmar la unidad no
     # depende de que este ejercicio se pueda medir.
     con_lecturas = {"lecturas": dudosa} if dudosa else {}
+    if valor is None and sin_lectura and config.get("metrica") in PEOR_SIN_LECTURA and op in ("gt", "gte"):
+        # Decisión de Victor, 25 dic. Quedaba sin comprobar, y la posición perdía el
+        # «Revisar» justo cuando el dato empeoraba: ABBV pasó de 20,19 veces a deber más
+        # de lo que tiene. Sin `valor`: no hay cifra que enseñar, y se dice por qué.
+        _, u_txt, e_txt = escribir_cifras(config["metrica"], umbral, umbral, dudosa["escrito"] if dudosa else umbral)
+        return {
+            "salta": True,
+            "medible": True,
+            "umbral": umbral,
+            "detalle": (
+                f"{etiqueta} no tiene lectura en el último ejercicio ({sin_lectura}). Es peor que pasar de cualquier "
+                f"umbral, así que cuenta como cruzado; el punto salta si {OPERADORES[op][0]} {u_txt}."
+            ),
+            **({"aviso": _aviso_de_unidad(u_txt, e_txt, True)} if dudosa else {}),
+            **con_lecturas,
+        }
     if valor is None and sin_lectura:
         # Con el patrimonio negativo el ratio cambia de signo: ABBV pasó de 20,19 a
         # −20,64, el punto «> 3» decía «todavía no lo cruza» y la tesis volvía sola
@@ -227,8 +259,6 @@ def _comprobar_umbral(valor: float | None, config: dict, etiqueta: str,
         # «Deuda / capital = 0,01: con 0,01 saltaría» (revisión 4).
         otra = prueba(valor, escrito)
         v_txt, u_txt, e_txt = escribir_cifras(metrica, valor, umbral, escrito, ceros=False)
-        lecturas = (f"Punto guardado sin unidad, y el formulario viejo guardaba los ratios divididos entre 100: "
-                    f"el umbral guardado, {u_txt}, puede ser {e_txt} escrito por ti.")
         # Se quita la duda confirmando la unidad en Tesis y vigilancia
         # (`PATCH /api/theses/triggers/{id}/unidad`), que conserva el punto y su
         # fecha; antes había que borrarlo y crearlo de nuevo, y el nuevo salía de
@@ -238,14 +268,13 @@ def _comprobar_umbral(valor: float | None, config: dict, etiqueta: str,
                 "salta": False,
                 "medible": False,
                 "motivo": (
-                    f"{lecturas} {etiqueta} = {v_txt}: con {u_txt} {'saltaría' if salta else 'no saltaría'} "
+                    f"{_duda_de_unidad(u_txt, e_txt)} {etiqueta} = {v_txt}: con {u_txt} {'saltaría' if salta else 'no saltaría'} "
                     f"y con {e_txt}, {'sí' if otra else 'no'}. Queda sin comprobar hasta que confirmes cuál "
                     "escribiste."
                 ),
                 **con_lecturas,
             }
-        aviso = (f"{lecturas} Con las dos lecturas {'salta' if salta else 'no salta'}; para quitar la duda, "
-                 "confirma cuál escribiste.")
+        aviso = _aviso_de_unidad(u_txt, e_txt, salta)
 
     # El umbral entero (0,015, no «0,02»; revisión 4) y el valor de su lado.
     v_txt, u_txt = escribir_cifras(metrica, valor, umbral)

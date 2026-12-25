@@ -24,6 +24,8 @@ para eso está siempre encendido.
   Avisa, por el escritorio y por correo (`notify.avisar`), de lo NUEVO: una alerta
   que salta, un stop que entra en perforado, y lo que lleva varias revisiones sin
   poder comprobarse (con enfriamiento de 24 h).
+- **A cualquier hora**: avisa de las alertas que saltaron con la app abierta desde la
+  pasada anterior. Lo dejó apuntado la app, así que no descarga nada.
 - **Tras el cierre** (la primera pasada desde las 16:10 ET de un día laborable):
   un correo con el resumen del día, uno al día. Si toca fuera de sesión (el Mac
   despertó a las 19:00), repasa los stops para él: es lo único que descarga.
@@ -234,6 +236,8 @@ def _revisar_stops(service, ahora: datetime) -> dict:
     return {
         "repaso": repaso,
         "cantidades": cantidades,
+        # Desde cuándo hay un stop que mirar: al anotar su primer lote, no al comprarlo.
+        "desde": {s: min(al.como_utc(x.registrado_en or x.opened_at) for x in lotes) for s, lotes in abiertos.items()},
         **cambios,
         "cuenta": {
             "posiciones": len(abiertas),
@@ -265,7 +269,8 @@ def _mandar_resumen(ahora: datetime, stops: dict | None, envios: _Envios, servic
         # como sin comprobar en vez de no decir nada de ellas.
         cantidades = stops["cantidades"] if stops else {
             s: p["quantity"] for s, p in posiciones_para_decidir(session, service=service).items()}
-    asunto, texto = av.resumen_del_dia(ahora, stops["repaso"] if stops else None, cantidades, alertas, del_dia)
+    a_ratos = av.stops_a_ratos(stops["repaso"].get("posiciones") or [], stops["desde"], dia, del_dia) if stops else []
+    asunto, texto = av.resumen_del_dia(ahora, stops["repaso"] if stops else None, cantidades, alertas, del_dia, a_ratos)
     r = envios.enviar({"titulo": asunto, "cuerpo": asunto, "asunto": asunto, "texto": texto}, "resumen",
                       escritorio=False)
     with SessionLocal() as session:
@@ -334,12 +339,22 @@ def revisar(solo_cache: bool = False, avisar: bool = True, siempre: bool = False
             # Sin recuento: no se sabe cuántas hay ni cómo están, y la pestaña lo dice.
             salida["stops"] = {"posiciones": None, "perforadas": None, "sin_comprobar": None, "error": motivo}
 
-    # 4. Los avisos de lo nuevo.
+    # 4. Los avisos de lo nuevo. También, sea la hora que sea, el de las alertas que
+    #    saltaron con la app abierta: no hay nada que descargar para mandarlo.
     salida["atascadas"] = [s for s, _, _ in atascadas]
+    pendientes = []
     if avisar:
-        if salida["nuevas"]:
-            salida["notificacion"] = envios.enviar(av.aviso_de_alertas(salida["nuevas"], cotizaciones, ahora),
-                                                   "alertas")
+        try:
+            with SessionLocal() as session:
+                pendientes = vigilancia.recoger_avisos_pendientes(session, {r["id"] for r in salida["nuevas"]})
+                session.commit()
+        except Exception as exc:  # noqa: BLE001 — quedan pendientes para la próxima, y se dice
+            log("alertas").exception("vigilancia: no se pudo mirar qué alertas saltaron con la app abierta")
+            pendientes = []
+            fallos.append(f"no se pudo mirar qué alertas saltaron con la app abierta ({vigilancia.motivo_de(exc)})")
+        if salida["nuevas"] or pendientes:
+            salida["notificacion"] = envios.enviar(
+                av.aviso_de_alertas([*salida["nuevas"], *pendientes], cotizaciones, ahora), "alertas")
         if atascadas:
             salida["notificacion_de_errores"] = envios.enviar(av.aviso_de_alertas_atascadas(atascadas, ahora),
                                                               "atascos")
@@ -349,13 +364,21 @@ def revisar(solo_cache: bool = False, avisar: bool = True, siempre: bool = False
         if stops and stops["sin_comprobar"]:
             salida["aviso_de_stops_sin_comprobar"] = envios.enviar(
                 av.aviso_de_stops_sin_comprobar(stops["sin_comprobar"], ahora), "atascos")
+    salida["avisadas_de_la_app"] = [p["symbol"] for p in pendientes]
     if stops:
         salida["stops_perforados"] = [f["symbol"] for f in stops["perforados"]]
 
     # 5. El registro del día, con lo que falló, antes del resumen que lo cuenta.
     sin_comprobar = [f"{r['symbol']} (alerta)" for r in salida["no_evaluables"]]
+    # De cada stop, por qué no se pudo mirar en esta pasada; None si se pudo, o si no había
+    # ninguno: con coste 0 lo pones tú, y lo de antes de ponerlo no es un rato sin mirar.
+    mirados: dict[str, str | None] = {}
     if stops:
         rotos = stops["repaso"].get("error")
+        mirados = {s: rotos for s in stops["cantidades"]} if rotos else {
+            f["symbol"]: (f.get("motivo") or "no se pudo comprobar")
+            if f.get("estado") == "sin_comprobar" and f.get("stop") is not None else None
+            for f in stops["repaso"].get("posiciones") or []}
         sin_comprobar += [f"{s} (stop)" for s in (stops["cantidades"] if rotos else
                           [f["symbol"] for f in stops["repaso"].get("posiciones") or []
                            if f.get("estado") == "sin_comprobar"])]
@@ -363,7 +386,8 @@ def revisar(solo_cache: bool = False, avisar: bool = True, siempre: bool = False
         with SessionLocal() as session:
             # Sin alertas revisadas no fue completa: el resumen no puede decir que se miraron.
             av.anotar_en_el_dia(session, ahora, completa=completa and not error_alertas, fallos=fallos,
-                                avisos_fallidos=envios.fallidos, sin_comprobar=sin_comprobar, alertas=resultados)
+                                avisos_fallidos=envios.fallidos, sin_comprobar=sin_comprobar, alertas=resultados,
+                                stops=mirados)
             session.commit()
     except Exception:  # noqa: BLE001 — sin registro del día, el resumen lo dirá con menos detalle
         log("alertas").exception("vigilancia: no se pudo apuntar la pasada en el registro del día")
@@ -441,6 +465,8 @@ def _imprimir(salida: dict) -> None:
         aviso = salida.get(clave)
         if aviso and aviso.get("motivo"):
             print(f"  (aviso de {que}: {aviso['motivo']})")
+    if salida.get("avisadas_de_la_app"):
+        print(f"  Avisadas ahora, de las que saltaron con la app abierta: {', '.join(salida['avisadas_de_la_app'])}.")
     cuenta = salida.get("stops")
     if cuenta and cuenta.get("posiciones") is not None:
         print(f"  Stops: {cuenta['posiciones']} posiciones, {cuenta['perforadas']} perforadas, "

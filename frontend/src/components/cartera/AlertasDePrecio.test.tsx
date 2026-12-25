@@ -141,15 +141,15 @@ describe('una alerta que ya saltó', () => {
     ])
     render(<AlertasDePrecio />)
     const fila = (await screen.findByText('KO')).closest('li') as HTMLElement
-    expect(fila).toHaveTextContent('Saltó el 6 oct 2026, 11:00 ET y ya no avisa.')
+    expect(fila).toHaveTextContent('Saltó el 6 oct 2026, 11:00 ET y ya no vigila.')
     fireEvent.click(within(fila).getByRole('button', { name: 'Volver a vigilar' }))
     expect(await screen.findByText('La alerta de KO ya había saltado: se ha puesto a vigilar otra vez.')).toBeVisible()
-    expect(screen.queryByText(/ya no avisa/)).toBeNull()
+    expect(screen.queryByText(/ya no vigila/)).toBeNull()
     expect(pedidas).toEqual([{ symbol: 'KO', op: 'lt', price: 110 }])
   })
 
   // Con KO a 105, el backend la rearma y la recarga de la lista la gasta en el acto: se
-  // leía «se ha puesto a vigilar otra vez» y, en la fila, «Saltó… y ya no avisa».
+  // leía «se ha puesto a vigilar otra vez» y, en la fila, «Saltó… y ya no vigila».
   it.each([
     ['volver a pedir una gastada', { duplicada: true, rearmada: true }, [GASTADA]],
     ['crear una nueva', { duplicada: false, rearmada: false }, []],
@@ -167,7 +167,7 @@ describe('una alerta que ya saltó', () => {
     fireEvent.change(screen.getByPlaceholderText('Ticker'), { target: { value: 'KO' } })
     fireEvent.change(screen.getByPlaceholderText('Precio'), { target: { value: '110' } })
     fireEvent.click(screen.getByRole('button', { name: 'Crear alerta' }))
-    const dice = 'KO a 105,00, por debajo de 110,00: la alerta ha saltado ahora mismo y no vuelve a avisar.'
+    const dice = 'KO a 105,00, por debajo de 110,00: la alerta ha saltado ahora mismo y ya no vigila.'
     expect(await screen.findByText(dice)).toBeVisible()
     expect(screen.queryByText(/se ha puesto a vigilar/)).toBeNull()
     expect(screen.getByText(/Saltó el 24 dic 2026/)).toBeVisible()

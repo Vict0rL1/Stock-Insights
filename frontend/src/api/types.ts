@@ -608,7 +608,7 @@ export interface PriceAlert {
   triggered: boolean | null
   estado: 'ok' | 'sin_precio' | 'error' | 'condicion_invalida' | 'desactivada'
   motivo: string
-  /** Cuándo saltó. Una alerta salta UNA vez: con esto puesto ya no avisa, se cumpla
+  /** Cuándo saltó. Una alerta salta UNA vez: con esto puesto ya no vigila, se cumpla
    *  hoy la condición o no, hasta que se vuelve a pedir. */
   triggered_at: string | null
   /** Cuándo se comprobó por última vez (cron o pestaña). */

@@ -124,7 +124,7 @@ function YaSalto({ a, rearmar }: { a: PriceAlert; rearmar: () => void }) {
   if (!a.active || !a.triggered_at) return null
   return (
     <p className="mt-0.5 text-xs text-slate-500">
-      Saltó el {fmtFecha(a.triggered_at, { hora: true, zona: ZONA_MERCADO })} y ya no avisa.
+      Saltó el {fmtFecha(a.triggered_at, { hora: true, zona: ZONA_MERCADO })} y ya no vigila.
       {/* Cumplida ahora mismo, rearmarla la haría saltar otra vez al momento. */}
       {a.triggered !== true && (
         <button onClick={rearmar} className="ml-1 font-medium text-sky-700 underline hover:text-sky-900">
@@ -141,12 +141,12 @@ type Respuesta = Awaited<ReturnType<typeof api.addAlert>>
  *  DESPUÉS de pedirla (`null` si no se pudo recargar).
  *
  *  Con la respuesta del POST a secas se leía «se ha puesto a vigilar otra vez» encima
- *  de una fila que decía «Saltó el 24 dic… y ya no avisa»: con KO a 105, «KO baja de
+ *  de una fila que decía «Saltó el 24 dic… y ya no vigila»: con KO a 105, «KO baja de
  *  110» ya se cumple, y recargar la lista la gasta al momento. Lo mismo al crear una
  *  nueva que ya se cumple. */
 function avisoDeLaPedida(r: Respuesta & { symbol: string }, lista: PriceAlert[] | null): string | null {
   const alerta = lista?.find((a) => a.id === r.id)
-  if (alerta?.triggered_at) return `${alerta.motivo}: la alerta ha saltado ahora mismo y no vuelve a avisar.`
+  if (alerta?.triggered_at) return `${alerta.motivo}: la alerta ha saltado ahora mismo y ya no vigila.`
   if (r.rearmada) return `La alerta de ${r.symbol} ya había saltado: se ha puesto a vigilar otra vez.`
   // Con el formulario vacío y sin decir nada, pedir una que ya estaba se leía como creada.
   if (r.duplicada) return `Ya tenías esa alerta de ${r.symbol}, y sigue vigilada.`

@@ -1362,6 +1362,19 @@ empresa que EDGAR no diera dejaba seis días sin registro, y agotar el tope de l
 con EDGAR contestando a todo, contaba como una caída. Ahora hacen falta tres empresas y puntuar espera su turno
 (`app/cuota.py`). Y se quedaba corta: las cuentas viejas de Finnhub o Yahoo no contaban.
 
+**Tres avisos que se callaban** (decisión de Victor, 25 dic). Los tres salieron de la revisión del 24 y
+esperaban su sí:
+
+- *Tesis con patrimonio negativo.* «Deuda/capital > 3» quedaba sin comprobar cuando la empresa pasaba a deber
+  más de lo que tiene, y la posición perdía el «Revisar». Ahora está cruzado. Solo ese ratio y solo hacia
+  arriba: en un ROE sin lectura el signo no dice si es mejor.
+- *Correo de una alerta que salta con la app abierta.* La gastaba la pantalla y la vigilancia ya no avisaba. Se
+  descartó que la app no la gastara, porque sin vigilancia programada no quedaría cuándo saltó, y también una
+  marca de «ya avisada», que obligaba a rellenar las de antes para no mandar el correo de las de octubre: se
+  guarda lo que falta por avisar, con el precio de ese momento.
+- *Ratos sin vigilar de los stops.* El resumen los decía de las alertas y no de los stops, que son los que
+  mandan vender.
+
 ## Informe del repaso de seguridad (0.9)
 
 | Punto | Estado | Detalle |

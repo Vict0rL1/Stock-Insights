@@ -51,7 +51,7 @@ El comando se programa a todas horas y **decide solo** qué toca (`app/avisos.py
 |---|---|
 | Lunes a viernes, 9:30–16:20 | Revisión completa: alertas y stops, y avisa de lo nuevo. Los 20 minutos tras el cierre captan el precio de las 16:00. |
 | Laborable, desde las 16:10 | Además, el resumen del día, una vez (ver abajo). |
-| Resto (noches, fines de semana) | Nada: no descarga nada. Solo deja la marca. Si el resumen del día sigue pendiente (el Mac despertó a las 19:00), repasa los stops para él: es lo único que descarga. |
+| Resto (noches, fines de semana) | No descarga nada. Deja la marca y avisa de las alertas que saltaron con la app abierta, que ya están apuntadas. Si el resumen del día sigue pendiente (el Mac despertó a las 19:00), repasa los stops para él: es lo único que descarga. |
 
 `--siempre` fuerza la revisión completa a cualquier hora. El cron de antes
 (`*/15 13-21 * * 1-5`) iba en la hora de la máquina y había que ajustarlo a mano: en un
@@ -113,6 +113,16 @@ vigilar parte del día». Las que ya saltaron otro día se cuentan aparte: no vi
 no conoce los festivos ni las medias sesiones, un portátil cerrado la tarde de un cierre
 adelantado también sale.
 
+**Ni un stop** (decisión de Victor, 25 dic). Con el portátil cerrado de 9:45 a 16:12, KO salía
+«por encima del stop» con el precio del cierre y sin una palabra de las seis horas; con él
+abierto, una caída a mediodía habría mandado «tu regla dice vender». Las posiciones que acaban
+por encima, pero con un rato sin mirar, llevan «sin vigilar parte del día» en su línea y en el
+asunto, y abajo, juntas las del mismo rato: «AAPL, KO (stops): no los miró la vigilancia entre
+las 09:45 y las 16:00 ET». La cuenta es la de las alertas (`avisos.mirada`, los mismos 50
+minutos, `detalle.stops`), con dos diferencias: un repaso a las 19:00 para el resumen pendiente
+no cubre la tarde, y el rato cuenta desde que anotaste la posición o le pusiste su primer stop. Una perforada o una sin
+comprobar no lo llevan: ya dicen algo peor.
+
 Un aviso por cada cosa nueva: los de una misma pasada van juntos en un correo por tipo
 (los stops que se perforan a la vez, en uno). Los textos viven en `app/avisos.py` y pasan
 por los mismos tests de fugas y de glosario que el resto de la app.
@@ -123,12 +133,21 @@ por los mismos tests de fugas y de glosario que el resto de la app.
 que la rearmas. Si se notificara en cada pasada, una alerta cumplida un lunes
 mandaría un aviso cada quince minutos toda la semana, y a los dos días estarían
 todas silenciadas — que es la única forma segura de no enterarse de la siguiente.
-Vale para la app también: si se cumple con Inicio o Mi cartera abiertos, salta ahí,
-la pantalla lo enseña y la vigilancia ya no manda correo.
 
-El sello se pone **antes** de intentar la notificación, no después. Si el aviso
-falla, la alerta queda igualmente registrada como saltada y se ve en la app:
-peor que un aviso perdido es un aviso repetido cada quince minutos hasta que lo
+**Si salta con la app abierta, el correo llega igual** (decisión de Victor, 25 dic). Inicio y
+Mi cartera también evalúan las alertas, y una pestaña que se recarga sola no prueba que la
+hayas visto: la gastaba, y la vigilancia ya no avisaba. Ahora la app deja apuntado en la
+propia alerta (`aviso_pendiente`, migración 0015) el motivo con la fuente y la hora de su
+precio, y la siguiente pasada lo manda, sea la hora que sea porque no descarga nada: «MSFT a
+505,00, por encima de 500,00 (saltó el 1 dic 2026, 10:20 ET, con la app abierta)». También el de
+una que ya se cumplía al crearla. Se apunta aunque no tengas la vigilancia programada: la
+primera pasada que haya las manda juntas, con su fecha. Rearmarla borra lo pendiente, y si la
+app y una pasada la ven saltar a la vez sale un solo correo. Las que ya habían saltado antes de
+la 0015 no mandan nada.
+
+El sello se pone **antes** de intentar la notificación, no después, y lo pendiente se
+borra también antes. Si el aviso falla, la alerta queda igualmente registrada como saltada
+y se ve en la app: peor que un aviso perdido es un aviso repetido cada quince minutos hasta que lo
 silencias todo. Hay un test para ese invariante, porque no se ve desde fuera.
 
 **Rearmarla es un gesto tuyo:** «Volver a vigilar» en Mi cartera, o pedir la misma

@@ -20,6 +20,9 @@ estarían todas silenciadas — que es la única forma segura de no enterarse de
 siguiente. Para volver a armarla hay que rearmarla a mano, que es una decisión,
 no un descuido: «Volver a vigilar» en Mi cartera, o crear la misma otra vez
 (`app.vigilancia.rearmar`).
+
+Da igual quién la vea saltar. Si es la app abierta, deja el correo apuntado y lo manda la
+siguiente pasada (`app.vigilancia.dejar_avisos_pendientes`).
 """
 
 from __future__ import annotations
