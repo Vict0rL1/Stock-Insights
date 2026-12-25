@@ -237,7 +237,7 @@ universo.
 
 **Una lista parcial no congela instantáneas.** La decisión del día
 (`decision_snapshots`, la primera gana y es inmutable) se congela con la primera
-lista que cubre el mercado entero (`complete`; las empresas que ninguna fuente
+lista que cubre el mercado entero sin datos viejos (`complete`; las empresas que ninguna fuente
 tiene no lo impiden, las que una fuente caída no pudo dar sí), y la respuesta
 parcial lo dice en `instantaneas.sin_congelar` (`null` cuando se congeló), con lo
 que falta contado por su causa («22 sin datos por un fallo de las fuentes, que se
@@ -353,11 +353,8 @@ tiempo, el motivo es el último que se supo, lo preguntara la lista, la ficha o 
 fuera. El calendario no compite por la cuota con la puntuación, que va de fondo: es una
 llamada y decide la lista entera.
 
-Si las compras van aplazadas y el día aún no tiene registro, no se congela, como con una
-fuente caída: guardaba solo lo de «Evitar» y constaba como registrado. Se congela con la
-primera lista que se puntúe con el calendario, y mientras tanto se dice
-(`instantaneas.sin_congelar`). Con el día ya registrado se congela como siempre: no
-cambia lo de la mañana y una venta de la tarde entra.
+Con las compras aplazadas el día no se registra en el historial, como con cualquier dato
+viejo (`docs/DECISION_REPLAY.md`, «Cuándo se crea una instantánea nueva»).
 
 El filtro de la media de 200 sesiones es el que evita el error caro de este
 tipo de modelo: comprar algo *barato porque sigue cayendo*. Una empresa puede

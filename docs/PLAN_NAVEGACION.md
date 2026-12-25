@@ -116,7 +116,7 @@ recupera la fila que estaba desplegada.
    menor, para enseñar resultados en segundos, y las pasadas automáticas que ya existen
    (`MAX_PASADAS_AUTO`) completan el resto con la barra «312 de 502 empresas». Una lista
    parcial no congela instantáneas: la decisión del día sale de la primera que cubre el
-   mercado (revisión 14, `docs/DECISION_REPLAY.md`). Tampoco cubre el mercado una lista
+   mercado sin datos viejos (revisión 14, `docs/DECISION_REPLAY.md`). Tampoco cubre el mercado una lista
    con empresas que las fuentes no pudieron dar (`fallidas`): las pasadas las
    reintentan hasta el tope, y la línea de progreso dice cuántas quedan sin analizar por
    un fallo y, en Explorar, que la decisión de hoy aún no se registra (revisión 15).

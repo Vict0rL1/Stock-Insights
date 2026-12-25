@@ -16,7 +16,7 @@
  * - Con `instantaneas` (Explorar): si la decisión del día no quedó registrada,
  *   una línea que lo dice. Antes solo lo decía el API (`sin_congelar`) y el día
  *   se quedaba sin foto sin que ninguna pantalla lo contara (revisión 15, H4).
- * - Lista completa y nada en marcha: nada, salvo que su registro fallara.
+ * - Lista completa y nada en marcha: nada, salvo que el día no quedara registrado.
  *
  * Un fallo no se dice aquí: lo dice `ErrorDeCarga` con su «Reintentar».
  */
@@ -62,8 +62,9 @@ function porQueParcial(pendientes: number | null, fallidas: number | null): stri
 
 /** Si la decisión de hoy no quedó registrada en el historial, por qué, en una
  *  línea sobria. La lista parcial no congela (`signals._today`): solo la primera
- *  que cubre el mercado; y una congelación que falla deja el día sin foto. El
- *  detalle técnico del fallo está en el log del backend, no en pantalla. */
+ *  que cubre el mercado y no se puntuó con datos viejos; y una congelación que falla
+ *  deja el día sin foto. El detalle técnico del fallo está en el log del backend, no en
+ *  pantalla. */
 function textoDelRegistro(i: InstantaneasDeLista | undefined, completa: boolean): string | null {
   if (!i) return null
   if (i.error) {
@@ -72,14 +73,11 @@ function textoDelRegistro(i: InstantaneasDeLista | undefined, completa: boolean)
   }
   if (!completa && i.sin_congelar) {
     return 'La decisión de hoy aún no se registra en el historial: se registra con la primera lista ' +
-      'que cubra el mercado entero.'
+      'que cubra el mercado entero sin datos viejos.'
   }
-  // Completa y sin registrar: las compras van aplazadas porque ha fallado el calendario.
-  if (i.sin_congelar) {
-    return 'La decisión de hoy aún no se registra en el historial: se registra con la primera lista ' +
-      'que se calcule con el calendario de resultados («Actualizar»).'
-  }
-  return null
+  // Completa y sin registrar: se puntuó con algo viejo o sin el calendario, y el backend
+  // dice con qué (`signals._registrar_el_dia`).
+  return i.sin_congelar
 }
 
 function Barra({ puntuadas, total }: { puntuadas: number; total: number }) {

@@ -129,6 +129,14 @@ def fallo_de_las_fuentes(exc: Exception) -> bool:
     return any(not m.startswith(("no configurado", "no soporta")) for m in exc.reasons.values())
 
 
+def solo_falta_cuota(exc: Exception) -> list[str]:
+    """Las fuentes que solo han agotado el tope de llamadas que se pone la app; [] si alguna
+    ha fallado de otra forma."""
+    motivos = {n: m for n, m in getattr(exc, "reasons", {}).items()
+               if not m.startswith(("no configurado", "no soporta"))}
+    return list(motivos) if all(m == SIN_CUOTA for m in motivos.values()) else []
+
+
 # --- La cuota, repartida entre la persona y el trabajo de fondo ---------------
 #
 # Puntuar el mercado pide cientos de fundamentales y gastaba la ventana entera:
@@ -204,6 +212,15 @@ class RateLimiter:
                 if binding is None or candidate["remaining"] < binding["remaining"]:
                     binding = candidate
         return binding  # type: ignore[return-value]
+
+    def viene_fallando(self, provider: str) -> bool:
+        """Si sus tres últimas llamadas fallaron. Una fuente caída también agota el tope de
+        la app, con sus reintentos: que «falte cuota» no quiere decir que vaya a contestar."""
+        with self.session_factory() as session:
+            ultimas = session.execute(
+                select(ApiCallLog.status).where(ApiCallLog.provider == provider).order_by(ApiCallLog.id.desc()).limit(3)
+            ).scalars().all()
+        return len(ultimas) == 3 and all(estado != "ok" for estado in ultimas)
 
     def allow(self, provider: str) -> bool:
         uso = self.usage(provider)

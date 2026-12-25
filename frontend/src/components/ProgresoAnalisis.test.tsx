@@ -110,7 +110,7 @@ describe('ProgresoAnalisis', () => {
     expect(screen.getByRole('button', { name: 'Seguir completando' })).toBeInTheDocument()
   })
 
-  it('la lista parcial dice que la decisión de hoy aún no se registra; la completa, solo si falló', () => {
+  it('dice que la decisión de hoy aún no se registra: parcial, con datos viejos o si falló', () => {
     // Revisión 15, H4: `instantaneas.sin_congelar` (y el `error` de una
     // congelación fallida) solo los decía el API; el día se quedaba sin foto sin
     // que ninguna pantalla lo contara.
@@ -119,19 +119,18 @@ describe('ProgresoAnalisis', () => {
       <ProgresoAnalisis lista={con({ estado: 'lista', ocupado: false })} instantaneas={parcial} />,
     )
     expect(screen.getByRole('status')).toHaveTextContent(
-      'La decisión de hoy aún no se registra en el historial: se registra con la primera lista que cubra el mercado entero.',
+      'La decisión de hoy aún no se registra en el historial: se registra con la primera lista que cubra el mercado entero sin datos viejos.',
     )
     const completa = { ...base.progreso!, pendientes: 0, completa: true }
     const fallo = { guardadas: 0, ya_existian: 0, error: 'database is locked', sin_congelar: null }
     rerender(<ProgresoAnalisis lista={con({ estado: 'lista', ocupado: false, progreso: completa })} instantaneas={fallo} />)
     expect(screen.getByRole('status')).toHaveTextContent('La decisión de hoy no se pudo registrar en el historial')
     expect(screen.getByRole('status')).not.toHaveTextContent('database is locked')
-    // Completa, pero con las compras aplazadas porque el calendario de resultados ha fallado.
-    const aplazada = { guardadas: 0, ya_existian: 0, error: null, sin_congelar: '123 compras aplazadas por no poder consultar…' }
-    rerender(<ProgresoAnalisis lista={con({ estado: 'lista', ocupado: false, progreso: completa })} instantaneas={aplazada} />)
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'La decisión de hoy aún no se registra en el historial: se registra con la primera lista que se calcule con el calendario de resultados («Actualizar»).',
-    )
+    // Completa, pero puntuada con algo viejo: con qué, lo dice el backend.
+    const motivo = 'La decisión de hoy aún no se registra en el historial: se registra con la primera lista que se calcule con las cuentas al día («Actualizar»).'
+    const vieja = { guardadas: 0, ya_existian: 0, error: null, sin_congelar: motivo }
+    rerender(<ProgresoAnalisis lista={con({ estado: 'lista', ocupado: false, progreso: completa })} instantaneas={vieja} />)
+    expect(screen.getByRole('status')).toHaveTextContent(motivo)
     const bien = { guardadas: 5, ya_existian: 0, error: null, sin_congelar: null }
     rerender(<ProgresoAnalisis lista={con({ estado: 'lista', ocupado: false, progreso: completa })} instantaneas={bien} />)
     expect(container).toBeEmptyDOMElement()

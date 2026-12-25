@@ -279,7 +279,7 @@ describe('Hoy: la edad de la lista avanza y el día sin registro se dice (revisi
     pintar()
     expect(await screen.findByText(/Cobertura parcial: 240 de 502/, {}, { timeout: 3000 })).toBeInTheDocument()
     expect(screen.getByText(
-      'La decisión de hoy aún no se registra en el historial: se registra con la primera lista que cubra el mercado entero.',
+      'La decisión de hoy aún no se registra en el historial: se registra con la primera lista que cubra el mercado entero sin datos viejos.',
     )).toBeInTheDocument()
   })
 })

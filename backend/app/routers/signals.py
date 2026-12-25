@@ -72,11 +72,13 @@ from app.analysis.markets import (
 )
 from app.analysis.universes import get_universe, list_universes
 from app.cache.cache import MarketDataService
-from app.cuentas_edgar import CuentasDeEdgar
+from app.cuentas_edgar import FALLOS_SEGUIDOS, CuentasDeEdgar
+from app.cuota import ConTurno
 from app.db.engine import get_session
 from app.datos import Estado
 from app.db.models import Instrument, LlmOutput, WatchlistItem
 from app.deps import get_llm, get_service
+from app.etiquetas import lista_en_texto
 from app.formato import fmt_dinero, fmt_fecha, fmt_num, fmt_pct, plural
 from app.registro import log
 from app.llm.base import LLMProvider, LLMUnavailableError
@@ -827,7 +829,9 @@ def _score_symbols(
         raw_by_symbol[symbol] = build_raw_factors(
             dict(fundamentals["metrics"]), momentum_map.get(symbol), None
         )
-        context[symbol] = {"source": fundamentals["source"]}
+        context[symbol] = {"source": fundamentals["source"],
+                           # Las de Finnhub o Yahoo, que son las de las canadienses, igual.
+                           **({"cuentas_viejas": True} if fundamentals.get("estado") == Estado.VIEJO.value else {})}
 
     # Bitcoin salía con «un 60 % superaron a la mediana… sobre 120 observaciones» de
     # acciones puntuadas en valor, calidad y momentum; aquí solo hay momentum. Para
@@ -1554,7 +1558,8 @@ def _today(
     resultados = _proximos_resultados(service)
 
     fetch_budget = FetchBudget(budget)
-    edgar = CuentasDeEdgar(service)
+    con_turno = ConTurno(service)
+    edgar = CuentasDeEdgar(con_turno)
     ranked: list[dict] = []
     unavailable: list[dict] = []
     pending: list[str] = []
@@ -1569,7 +1574,7 @@ def _today(
         names = {c["symbol"]: c["name"] for c in companies}
         requested += len(symbols)
         scoring = _score_symbols(
-            service, session, symbols, budget=fetch_budget,
+            con_turno, session, symbols, budget=fetch_budget,
             solo_momentum=market_data.get("solo_momentum", False),
             edgar=edgar,
         )
@@ -1701,7 +1706,7 @@ def _today(
         # se reintentan, y con alguna la lista no está completa.
         "fallidas": len(fallidas),
         "complete": complete,
-        # Puntuadas con la última copia de sus cuentas porque EDGAR no contesta: el
+        # Puntuadas con la última copia de sus cuentas porque su fuente no contesta: el
         # Multifactor lo decía y la lista, con los mismos datos, no (24 dic).
         **({"cuentas_viejas": con_cuentas_viejas} if con_cuentas_viejas else {}),
         # Solo si no se sabe quién presenta resultados, y por qué. Si es un fallo, las
@@ -1731,7 +1736,7 @@ def _today(
             if fallidas else ""
         )
         + (
-            f" {fmt_num(con_cuentas_viejas, 0)} van con las últimas cuentas guardadas: EDGAR no responde ahora."
+            f" {fmt_num(con_cuentas_viejas, 0)} van con las últimas cuentas guardadas: no se han podido actualizar."
             if con_cuentas_viejas else ""
         ),
         "disclaimer": _aviso_de_la_lista(_frase_validacion(reglas)),
@@ -1752,28 +1757,14 @@ def _today(
     # medía cada día lo que dijo una lista a medias (revisión 14). Un día sin
     # lista completa se queda sin instantánea, y la respuesta dice por qué: un
     # hueco en el registro es mejor que una decisión tomada sobre una parte.
-    #
-    # Por lo mismo, tampoco con las compras aplazadas porque el calendario ha fallado:
-    # se guardaba solo lo que decía «Evitar» y el día constaba como registrado, aunque
-    # a los cinco minutos la misma lista ya enseñara sus ideas (24 dic).
-    #
-    # Con el día ya registrado se congela como siempre: la primera decisión de cada una
-    # gana, así que no añade compras ni las quita, y una venta de esta tarde sí entra.
-    aplazadas = sum(1 for s in ranked if s["decision"].get("aplazada_por_calendario"))
-    if complete and aplazadas and not snapshots.dia_registrado(session, f"hoy:{market}", datetime.now(timezone.utc)):
-        payload["instantaneas"] = {
-            "guardadas": 0, "ya_existian": 0, "error": None,
-            "sin_congelar": (
-                f"{fmt_num(aplazadas, 0)} {plural(aplazadas, 'compra aplazada', 'compras aplazadas')} por no poder "
-                "consultar el calendario de resultados: la decisión del día se congela con la primera lista que se "
-                "puntúe con él. Pulsa «Actualizar» más tarde para calcularla."
-            ),
-        }
-    elif complete:
-        payload["instantaneas"] = {
-            **snapshots.congelar_lista_diaria(session, payload, f"hoy:{market}", datetime.now(timezone.utc)),
-            "sin_congelar": None,
-        }
+    origen, ahora = f"hoy:{market}", datetime.now(timezone.utc)
+    if complete:
+        payload["instantaneas"] = _registrar_el_dia(
+            session, payload, origen, ahora,
+            calendario_caido=resultados.falta == CALENDARIO_CAIDO and market_data.get("asset_class") != "cripto")
+    elif snapshots.dia_registrado(session, origen, ahora):
+        # Lo de esta mañana ya cuenta: «aún no se registra» sería falso.
+        payload["instantaneas"] = {"guardadas": 0, "ya_existian": 0, "error": None, "sin_congelar": None}
     else:
         # Lo que falta, contado por su causa: con solo las fallidas, «0 pendientes»
         # no decía por qué no se congelaba (revisión 15, H1).
@@ -1786,7 +1777,7 @@ def _today(
             "sin_congelar": (
                 f"Lista parcial ({fmt_num(len(ranked), 0)} de {fmt_num(requested, 0)} empresas, "
                 f"{'; '.join(f for f in faltan if f)}): "
-                "la decisión del día se congela con la primera lista que cubra el mercado entero."
+                "la decisión del día se congela con la primera lista que cubra el mercado entero sin datos viejos."
             ),
         }
     # Después de congelar —las instantáneas guardan la traza entera—, la
@@ -1796,6 +1787,69 @@ def _today(
     service.cache.set("daily_picks", cache_params, payload)
     payload["cached"] = False
     return payload
+
+
+def _venta_por_precio(senal: dict) -> bool:
+    """Una posición tuya que se vende o se reduce por su precio, y no por su puntuación."""
+    d = senal.get("decision") or {}
+    regla = {"vender": "stop_perforado", "reducir": "tendencia_perdida"}.get(d.get("action"))
+    return bool(d.get("owned")) and any(
+        r.get("id") == regla and r.get("resultado") == "cumple" for r in d.get("reglas") or [])
+
+
+def _registrar_el_dia(
+    session: Session, payload: dict, origen: str, ahora: datetime, *, calendario_caido: bool = False
+) -> dict:
+    """Congela la decisión del día de una lista que cubre el mercado, o dice por qué no.
+
+    El registro sirve para medir si la app acierta, y es mejor un hueco que un día decidido
+    con datos viejos. No se registra si se puntuó con la última copia de las cuentas porque
+    su fuente no contesta (decisión de Victor, 25 dic, con EDGAR caído); ni con los precios
+    rescatados de la caché o las compras aplazadas por el calendario de resultados: ninguna
+    de esas compras pasa de «Vigilar», y el día constaba registrado sin ellas.
+
+    Una o dos empresas sueltas no son una fuente caída (`FALLOS_SEGUIDOS`, la misma cuenta
+    con que se da EDGAR por caída): el día se registra sin esas filas. Con una bastaba para
+    dejar sin registro el mercado entero los días que durase su copia, hasta seis.
+
+    Con el día ya registrado, la primera decisión de cada empresa gana. Sin calendario se
+    congela como siempre: no hay compras nuevas y lo demás no depende de él. Con cuentas o
+    precios viejos entra solo una venta tuya que no salga de ellos."""
+    def precio_viejo(s: dict) -> bool:
+        return (s.get("price") or {}).get("estado") == Estado.VIEJO.value
+
+    def cuentas_viejas(s: dict) -> bool:
+        return bool((s.get("context") or {}).get("cuentas_viejas"))
+
+    senales = payload["signals"]
+    faltan_cuentas = sum(map(cuentas_viejas, senales)) >= FALLOS_SEGUIDOS
+    faltan_precios = sum(map(precio_viejo, senales)) >= FALLOS_SEGUIDOS
+    aplazadas = any((s.get("decision") or {}).get("aplazada_por_calendario") for s in senales)
+    faltan = [que for que, falta in (
+        # Con el precio viejo manda el precio y nada va aplazado, pero también falta.
+        ("el calendario de resultados", aplazadas or (calendario_caido and faltan_precios)),
+        ("las cuentas al día", faltan_cuentas),
+        ("precios actuales", faltan_precios),
+    ) if falta]
+    if faltan and not snapshots.dia_registrado(session, origen, ahora):
+        return {
+            "guardadas": 0, "ya_existian": 0, "error": None,
+            "sin_congelar": "La decisión de hoy aún no se registra en el historial: se registra con la primera "
+                            f"lista que se calcule con {lista_en_texto(faltan)} («Actualizar»).",
+        }
+
+    def vale(s: dict) -> bool:
+        if precio_viejo(s):
+            return False
+        return _venta_por_precio(s) if faltan_cuentas or faltan_precios or cuentas_viejas(s) else True
+
+    corta = payload.get("shortlist") or {}
+    a_congelar = {
+        **payload,
+        "signals": [s for s in senales if vale(s)],
+        "shortlist": {**corta, **{k: [s for s in corta.get(k) or [] if vale(s)] for k in ("ideas", "evitar")}},
+    }
+    return {**snapshots.congelar_lista_diaria(session, a_congelar, origen, ahora), "sin_congelar": None}
 
 
 def _aligerar_trazas(payload: dict) -> None:
